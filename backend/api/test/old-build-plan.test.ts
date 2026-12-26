@@ -14,7 +14,7 @@ function input(): DayPlanInput {
 }
 
 it.each([["low", 20], ["steady", 60], ["good", 90]] as const)(
-  "旧入力の段階が%sで、future と easeToday なしでも0.2.0の集中・休憩・次の行動を読める", async (level, score) => {
+  "旧入力の段階が%sで、future と easeToday なしでも0.2.0の分割した集中・次の行動を読める", async (level, score) => {
     const plan = await buildDayPlan({ ...input(), level, score });
     const legacy = oldDayPlan.parse(JSON.parse(JSON.stringify(plan)));
     expect(legacy.level).toBe(level);
@@ -22,10 +22,16 @@ it.each([["low", 20], ["steady", 60], ["good", 90]] as const)(
     expect(legacy.actionCount).toBe(2);
     expect(legacy.pacing.eased).toBe(false);
     expect(legacy.nextAction).toEqual(plan.nextAction);
-    expect(legacy.blocks.map(b => [b.title, (b.end - b.start) / 60_000])).toEqual([["骨子", 5], ["本文", 45], ["休憩", 10]]);
+    expect(legacy.blocks.map(b => [b.title, (b.end - b.start) / 60_000])).toEqual([["骨子", 5], ["本文", 25], ["本文", 20]]);
     expect(legacy.nextAction).toMatchObject({ title: "骨子", start: legacy.blocks[0]?.start, nodeId: legacy.blocks[0]?.stepId });
     expect(legacy.events).toEqual(plan.events);
   });
+
+it("連続50分の後の休憩を0.2.0でも読める", async () => {
+  const plan = await buildDayPlan({ ...input(), events: [] });
+  const legacy = oldDayPlan.parse(JSON.parse(JSON.stringify(plan)));
+  expect(legacy.blocks.map(b => [b.title, (b.end - b.start) / 60_000])).toEqual([["骨子", 5], ["本文", 45], ["休憩", 10]]);
+});
 
 it("0.2.0向けの個数と理由を残し、5分の行動を分数にも反映する", async () => {
   const task = taskRow({ due_at: instant("16:00") });

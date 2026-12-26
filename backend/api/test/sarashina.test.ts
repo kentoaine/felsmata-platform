@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
-import { canSendToSarashina, embed } from "../src/sarashina";
+import { canSendToSarashina, embed, embeddingInput } from "../src/sarashina";
 
 const env = { SARASHINA_API_KEY: "fixture" };
 const title = "読書ゼミ";
@@ -13,19 +13,22 @@ describe("Sarashina に送れる文", () => {
     "2号館の図書館", "3番教室", "12月15日", "10:30", "渋谷駅前のカフェ", "◯◯大学", "桐生教授",
     "架空株式会社", "２０２６－１２－１５", "2026-1-2 10:30", "2026/12/15 09:00〜10:00", "2026-12-15T10:30:00+09:00",
     "管理番号 4111111111111112", "管理番号 400000000002", "管理番号 40000000000000000002",
+    "0000000", "1−2−3", "1 - 2 - 3", "２０２６-１２-１５のあとに1-2-3",
   ])("名称や日時を残す %#", text => {
     expect(canSendToSarashina(text)).toBe(true);
   });
 
   it.each([
+    "気分が落ち込んでいる", "うつ状態", "不眠の記録", "ＡＮＸＩＥＴＹ", "吐き気",
     "", "　", "体 調の話", "頭痛の記録", "通院の予定", "睡眠時間", "ＨＲＶを確認", "体\u200b温を測る",
     "座標 35.123, 139.456", "３５．１２３° Ｎ １３９．４５６° Ｅ", "lat=35.1", "検診の予約", "歯医者", "体重を記録",
     "連絡先 user+memo@example.invalid", "宛先 ａｂｃ＠ｅｘａｍｐｌｅ．ｉｎｖａｌｉｄ",
     "電話 ０３（００００）００００", "09000000000", "連絡先 ０５０−００００−００００", "0 3 0000 0000",
     "電話 +81 90 0000 0000", "＋８１（０）３－００００－００００", "12/15 +81-3-0000-0000",
     "番号 ４１１１ １１１１ １１１１ １１１１", "4000000000006", "4000000000000000006", "資料2 4111 1111 1111 1111 3",
-    "〒０００ー００００", "000-0000", "0000000", "東京都架空区", "北海道 架空町", "架空県例示村", "京都府架空市",
-    "二丁目", "３番地", "架空町１－２－３", "1−2−3", "1 - 2 - 3", "２０２６-１２-１５のあとに1-2-3", "101号室",
+    "〒０００ー００００", "000-0000", "東京都架空区", "北海道 架空町", "架空県例示村", "京都府架空市",
+    "二丁目", "３番地", "架空町１－２－３", "101号室",
+    encodeURIComponent("歯医者"), encodeURIComponent("クリニック"), "h%6Fspital", encodeURIComponent("呼吸数を記録"),
     "架空町１ー２ー３", "000ー0000", "架空町１ ー ２ ー ３",
     "架空市架空町 12-34", "架空区仮町12番3号", "000 Example Road", "連絡先 a@invalid", "＋１（２０２）５５５０１００",
     "blood pressure", "Heart-rate", "SpO2", "体脂肪を記録", "座標 00 00", "0°00′00″",
@@ -45,7 +48,7 @@ it.each(["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] as const)("1文字列を %s �
   const signal = new AbortController().signal;
   const result = await embed(env, title, task, signal);
   expect(upstream).toHaveBeenCalledExactlyOnceWith("https://api.sarashina.ai/v1/embeddings", {
-    method: "POST", redirect: "error", signal,
+    method: "POST", redirect: "manual", signal,
     headers: { Authorization: "Bearer fixture", "Content-Type": "application/json" },
     body: JSON.stringify({ model: "sarashina3-embedding", input: title, task_type: task }),
   });
@@ -115,4 +118,23 @@ it("鍵がなければ送らず、期限後に届いた正常な応答も使わ�
   expect(await embed(env, title, "RETRIEVAL_QUERY", controller.signal)).toBeUndefined();
   expect(upstream).toHaveBeenCalledOnce();
   expect(log.mock.calls).toEqual([["Sarashina", "embeddings", 0]]);
+});
+
+it.each([
+  "宛先は f.i+x@example.invalid", "メールは ｆｉｘ＠ｅｘａｍｐｌｅ．ｉｎｖａｌｉｄ", "電話は ０５０−００００−００００", "窓口 +81 (0)3 0000 0000",
+  "住所：架空県例示市中央町1丁目2番3号 架空荘101号室", "架空町 1-2-3", "000 Example Road", "カード ４１１１ １１１１ １１１１ １１１１",
+  "血圧", "体温 37.5℃", "HRV", "パスワード:例示", "緯度 00.00", "服薬中",
+])("個人情報や健康の話が一部にでもあれば記憶全体を埋め込みから除く %#", async identifier => {
+  const upstream = vi.fn();
+  await embed(env, "図を描いてから書く。" + identifier + "。見出しを決める", "RETRIEVAL_DOCUMENT", new AbortController().signal, upstream);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it("呼び名だけを正規化して伏せ、呼び名が含まれても連絡先と体調の話は文ごと除く", () => {
+  expect(embeddingInput("担当は 空\u200b 想くん。図から書く", "空想")).toBe("[伏字]くん。図から書く");
+  expect(embeddingInput("Ｐａｔの下書き", "pAt")).toBe("[伏字]の下書き");
+  expect(embeddingInput("A+Bと資料を読む", "A+B")).toBe("[伏字]と資料を読む");
+  for (const identifier of ["空想は架空町1-2-3", "空想は服薬中", "空想の連絡先 ０５０−００００−００００", "空想 a@example.invalid", "空想 4111 1111 1111 1111"]) {
+    expect(embeddingInput(identifier, "空想")).toBeUndefined();
+  }
 });

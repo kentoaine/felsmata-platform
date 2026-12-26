@@ -1,4 +1,5 @@
-import { addDays, atLocal, localDate } from "@felsmata/rhythm";
+import { addDays, atLocal, DEFAULT_PROFILE, localDate, planDateFor } from "@felsmata/rhythm";
+import { z } from "zod";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -16,7 +17,41 @@ const MAX_CHECKINS = 4;
 export const NUDGE_AFTER_MS = 5 * MINUTE;
 /** 合意した時刻のこれだけ前からの集中は、その合意どおりに始めたとみなす。 */
 export const NUDGE_EARLY_START_MS = 30 * MINUTE;
-const MAX_NUDGES_PER_DAY = 3;
+/** 経験則による初期値。強さを上げても就寝・予定・着信間隔と1日3回の上限は守る。 */
+export const ringPolicy = {
+  unansweredNoticeLimit: 3,
+  intensity: {
+    proactive: { limit: 3, today: 5 * MINUTE, tight: 5 * MINUTE },
+    normal: { limit: 3, today: 5 * MINUTE, tight: 10 * MINUTE },
+    gentle: { limit: 1, today: 10 * MINUTE, tight: 10 * MINUTE },
+  },
+  spacing: 45 * MINUTE, eventBuffer: 5 * MINUTE, ringSpan: MINUTE, lowSlackDays: 1,
+  eventLead: 30 * MINUTE, maxEventLead: HOUR, windDown: DEFAULT_PROFILE.windDownMinutes * MINUTE,
+  expiry: 2 * MINUTE, outageHold: HOUR,
+  learning: {
+    bandHours: [6, 9, 12, 17, 20], history: 28 * 24 * HOUR, maxRecords: 256, minCalls: 3, lowAnswerRate: 1 / 3,
+    observeAfter: 10 * MINUTE, startWindow: 30 * MINUTE,
+  },
+} as const;
+
+const id = z.uuid().toLowerCase();
+const epoch = z.int().min(0).max(Date.parse("9999-12-31T23:59:59.999Z"));
+export const ladderInput = z.strictObject({
+  intensity: z.enum(["proactive", "normal", "gentle"]).optional(),
+  quietDate: z.iso.date().optional(),
+  beforeEventDeviceId: id.optional(),
+  plan: z.strictObject({
+    date: z.iso.date(),
+    blocks: z.strictObject({
+      actionId: id, taskId: id, start: epoch, mustToday: z.boolean().optional(), agreed: z.boolean().optional(),
+      milestone: z.strictObject({ latestDay: z.iso.date(), slackDays: z.int().nonnegative() }).optional(),
+    }).array().max(200),
+    outlooks: z.strictObject({
+      taskId: id, todayMinutes: z.number().min(0).max(1500), dueAt: epoch, outlook: z.enum(["ok", "tight", "short", "overdue", "unknown"]),
+    }).array().max(200),
+  }).optional(),
+});
+export type LadderPlan = NonNullable<z.output<typeof ladderInput>["plan"]>;
 
 /** 朝・夜を設定時刻からずらしてよい範囲。朝は起こさないよう前にずらさない。夜は就寝時刻を越えない。 */
 const SHIFT = {
@@ -27,6 +62,7 @@ const SHIFT = {
 export type AnchorKind = keyof typeof SHIFT;
 export type WeekdayShifts = Partial<Record<number, number>>;
 export interface Span { start: number; end: number }
+export interface EventSpan extends Span { prepareAt?: number; coveredInMorning?: boolean }
 
 /** アプリが送る規則。予定はタイトルを持たず、時間帯だけ。時刻はエポックミリ秒。 */
 export interface CallRules {
@@ -40,7 +76,7 @@ export interface CallRules {
   eveningCallAuto?: boolean;
   eveningShifts?: WeekdayShifts;
   bedtimeMinutes: number;
-  busy: Span[];
+  busy: EventSpan[];
   avoidCalls?: Span[];
   /** 声かけの候補。予定が終わる時刻で、ここにバッファを足して置く。 */
   checkinAfter: number[];
@@ -48,9 +84,25 @@ export interface CallRules {
   wakeMinutesByWeekday?: number[];
   place?: { label: "home" | "work" | "away"; observedAt: number };
   aiConsent?: boolean;
+  ladder?: z.output<typeof ladderInput>;
 }
 
-export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string }
+export type Subject =
+  | { type: "before_event"; start: number; covered: boolean }
+  | { type: "action"; actionId: string; dueAt: number; mustToday?: boolean }
+  | { type: "at_risk"; date: string; taskId?: string }
+  | { type: "on_track"; date: string };
+
+export interface Placed {
+  at: number;
+  kind: AnchorKind | "checkin" | "nudge";
+  date?: string;
+  subject?: Subject;
+  retry?: true | "notify";
+  notifyOnly?: true;
+  focusDeferredFrom?: number;
+  queuedFrom?: number;
+}
 
 /** 予定とその前後のバッファに、鳴っている間が少しでも重なれば空いていない。区間は始まりを含み終わりを含まない。 */
 export function isFree(busy: Span[], at: number): boolean {
@@ -100,6 +152,27 @@ export function lastCallAt(rules: CallRules, date: string, span = CALL_SPAN_MS):
   return atLocal(date, rules.bedtimeMinutes, rules.timeZone) - span;
 }
 
+export function nextLadderTime(rules: CallRules, from: number): number | undefined {
+  const { timeZone, busy, avoidCalls = [] } = rules;
+  const { ringSpan, eventBuffer, windDown } = ringPolicy;
+  const blocked = [
+    ...busy.map(span => ({ start: (span.prepareAt ?? span.start) - eventBuffer - ringSpan, end: span.end + eventBuffer })),
+    ...avoidCalls.map(span => ({ start: span.start - CALL_SPAN_MS, end: span.end })),
+  ].sort((a, b) => a.start - b.start);
+  const date = localDate(from, timeZone);
+  for (const day of [addDays(date, -1), date]) {
+    const until = lastCallAt(rules, day, ringSpan) - windDown;
+    if (from > until) continue;
+    const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
+    let at = Math.max(from, atLocal(day, wake, timeZone));
+    for (const span of blocked) {
+      if (span.start >= at) break;
+      at = Math.max(at, span.end);
+    }
+    if (at <= until) return at;
+  }
+}
+
 /**
  * ある日の朝か夜を置く。設定時刻が空いていればそのまま、ふさがっていれば範囲の中で最も近い空きへ。
  * 空きがなければ予定の切れ目か設定時刻。本人が避けると決めた帯には置かない。
@@ -145,7 +218,7 @@ export function nextAnchor(rules: CallRules, kind: AnchorKind, now: number, done
 }
 
 /** 声かけの候補にバッファを足し、空いていて、朝夜から離れていて、間隔が空いているものだけを残す。 */
-export function placeCheckins(rules: CallRules, now: number): Placed[] {
+export function placeCheckins(rules: CallRules, now: number, pendingAt?: number): Placed[] {
   const busy = occupied(rules);
   const anchorsNear = (at: number) => (["morning", "evening"] as const)
     .flatMap((kind) => [-1, 0].map((offset) => placeAnchor(rules, kind, addDays(localDate(at, rules.timeZone), offset))))
@@ -153,7 +226,7 @@ export function placeCheckins(rules: CallRules, now: number): Placed[] {
   const placed: Placed[] = [];
   for (const at of [...rules.checkinAfter].map((after) => after + EVENT_BUFFER_MS).sort((a, b) => a - b)) {
     const last = placed.at(-1);
-    if (at <= now || !isFree(busy, at) || (last && at - last.at < CHECKIN_SPACING_MS)) continue;
+    if ((at <= now && at !== pendingAt) || !isFree(busy, at) || (last && at - last.at < CHECKIN_SPACING_MS)) continue;
     if (anchorsNear(at).some((anchor) => Math.abs(anchor - at) < CHECKIN_NEAR_ANCHOR_MS)) continue;
     placed.push({ at, kind: "checkin" });
     if (placed.length === MAX_CHECKINS) break;
@@ -161,33 +234,169 @@ export function placeCheckins(rules: CallRules, now: number): Placed[] {
   return placed;
 }
 
+function beforeEvents(rules: CallRules, now: number, pendingAt?: number): Placed[] {
+  if (!rules.ladder) return [];
+  const { eventLead, maxEventLead, eventBuffer, ringSpan } = ringPolicy;
+  const calls: Placed[] = [];
+  for (const { start, prepareAt, coveredInMorning } of rules.busy) {
+    const at = Math.min(start - eventLead, (prepareAt ?? start) - eventBuffer - ringSpan);
+    if ((at <= now && at !== pendingAt) || start - at > maxEventLead) continue;
+    calls.push({ at, kind: "checkin", subject: { type: "before_event", start, covered: coveredInMorning === true } });
+  }
+  return calls;
+}
+
 /** 次の朝・次の夜・声かけを時刻順に。done は種類ごとに鳴らし終えた最後の日付。 */
-export function planCalls(rules: CallRules, now: number, done: Partial<Record<AnchorKind, string>>): Placed[] {
-  return [nextAnchor(rules, "morning", now, done.morning), nextAnchor(rules, "evening", now, done.evening), ...placeCheckins(rules, now)]
+export function planCalls(rules: CallRules, now: number, done: Partial<Record<AnchorKind, string>>, pendingAt?: number): Placed[] {
+  return [nextAnchor(rules, "morning", now, done.morning), nextAnchor(rules, "evening", now, done.evening),
+    ...beforeEvents(rules, now, pendingAt), ...placeCheckins(rules, now, rules.ladder ? undefined : pendingAt)]
     .filter((call): call is Placed => call !== null)
     .sort((a, b) => a.at - b.at);
 }
 
-type NudgeRules = Pick<CallRules, "timeZone" | "busy" | "avoidCalls">;
+type NudgeRules = Pick<CallRules, "timeZone" | "busy" | "avoidCalls" | "ladder">;
+interface NudgeContext {
+  periods?: readonly Span[];
+  pending?: readonly Placed[];
+  earlyEnd?: number;
+}
 
 export function canNudge(rules: NudgeRules, at: number, used: readonly number[]): boolean {
   if (!isFree(rules.busy, at) || !allowsCall(rules, at)) return false;
   const date = localDate(at, rules.timeZone);
-  return used.filter((time) => localDate(time, rules.timeZone) === date).length < MAX_NUDGES_PER_DAY;
+  return used.filter((time) => localDate(time, rules.timeZone) === date).length < ringPolicy.intensity.normal.limit;
 }
 
-export function startedAsAgreed(start: number, started: number): boolean {
-  return started >= start - NUDGE_EARLY_START_MS && started <= start + NUDGE_AFTER_MS;
+export function startedAsAgreed(start: number, started: number, until = start + NUDGE_AFTER_MS): boolean {
+  return started >= start - NUDGE_EARLY_START_MS && started <= until;
+}
+
+export interface FocusSession {
+  at: number;
+  actionId?: string;
+  plannedMinutes?: number;
+  endedAt?: number;
+  endOnly?: true;
+}
+export type FocusStart = number | FocusSession;
+
+export function focusTime(start: FocusStart): number {
+  return typeof start === "number" ? start : start.at;
+}
+
+export function focusEnd(row: FocusSession) {
+  if (row.endedAt !== undefined) return row.endedAt;
+  if (row.plannedMinutes !== undefined) return row.at + row.plannedMinutes * MINUTE;
+}
+
+export function afterFocus(at: number, periods: readonly Span[], delay = 0): number {
+  for (const { start, end } of periods) {
+    if (start <= at) at = Math.max(at, end + delay);
+  }
+  return at;
+}
+
+export function focusReminder(at: number, periods: readonly Span[], delay: number, mustDueAt?: number) {
+  const after = afterFocus(at, periods, delay);
+  const notify = mustDueAt !== undefined && at < mustDueAt && after >= mustDueAt;
+  return { at: notify ? at : after, notify };
+}
+
+export function deferForFocus(
+  from: number, periods: readonly Span[], delay: number,
+  { now, pending, mustDueAt }: { now: number; pending?: Placed; mustDueAt?: number },
+) {
+  const earliest = pending?.focusDeferredFrom === from ? Math.max(from, Math.min(pending.at, now)) : from;
+  const { at } = focusReminder(earliest, periods, delay, mustDueAt);
+  return { at, focusDeferredFrom: at > from ? from : undefined };
+}
+
+export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zone: string, usedTimes?: ReadonlySet<number>) {
+  const seen = new Set<string>();
+  const first = [...plan.blocks].sort((a, b) => a.start - b.start).filter(({ actionId, start }) =>
+    !seen.has(actionId) && planDateFor(new Date(start).toISOString(), zone) === plan.date && seen.add(actionId));
+  const times = first.map(block => block.start);
+  const byAction = new Map<string, number>();
+  const byTime = new Map<number, number>();
+  for (const entry of focus) {
+    const time = focusTime(entry);
+    if (typeof entry !== "number" && entry.actionId) {
+      if (seen.has(entry.actionId)) {
+        if (planDateFor(new Date(time).toISOString(), zone) === plan.date) {
+          byAction.set(entry.actionId, Math.max(time, byAction.get(entry.actionId) ?? time));
+        }
+        continue;
+      }
+      if (focusEnd(entry) !== undefined) continue;
+    }
+    if (usedTimes?.has(time)) continue;
+    const start = nearest(times, time);
+    if (start !== undefined && startedAsAgreed(start, time, start + ringPolicy.learning.startWindow)) byTime.set(start, time);
+  }
+  return first.map(block => ({ ...block, startedAt: byAction.get(block.actionId) ?? byTime.get(block.start) }));
+}
+
+export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
+  return outlook === "short" || outlook === "overdue";
+}
+
+function deadlineImpact(
+  block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string, intensity: keyof typeof ringPolicy.intensity,
+) {
+  const row = plan.outlooks.find(item => item.taskId === block.taskId);
+  if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "unknown") return;
+  const { milestone } = block;
+  const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date
+    || (milestone !== undefined && milestone.latestDay <= plan.date);
+  const tight = milestone ? milestone.slackDays <= ringPolicy.lowSlackDays : row.outlook === "tight";
+  if (today || tight || isAtRisk(row)) {
+    return { delay: ringPolicy.intensity[intensity][today ? "today" : "tight"], dueAt: row.dueAt };
+  }
+}
+
+export function reminderDelay(rules: NudgeRules, subject: Extract<Subject, { type: "action" | "at_risk" }>) {
+  const { plan, intensity = "normal" } = rules.ladder ?? {};
+  if (subject.type === "action" && plan) {
+    const block = plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === subject.actionId);
+    const impact = block && deadlineImpact(block, plan, rules.timeZone, intensity);
+    if (impact) return impact.delay;
+  }
+  return ringPolicy.intensity[intensity].tight;
 }
 
 export function placeNudges(
   rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
+  { periods = [], pending = [], earlyEnd }: NudgeContext = {},
 ): Placed[] {
-  const used = [...sent];
   const placed: Placed[] = [];
+  if (rules.ladder) {
+    const { plan, intensity = "normal" } = rules.ladder;
+    if (!plan || plan.date !== planDateFor(new Date(now).toISOString(), rules.timeZone)) return [];
+    for (const block of plannedStarts(plan, focusStarts, rules.timeZone)) {
+      const { actionId, start } = block;
+      if (block.startedAt !== undefined) continue;
+      const impact = deadlineImpact(block, plan, rules.timeZone, intensity);
+      if (!impact || (block.agreed && !agreed.includes(start))) continue;
+      const earlier = pending.find(call => call.date === plan.date && call.subject?.type === "action" && call.subject.actionId === actionId);
+      const { delay, dueAt } = impact;
+      const target = start + delay;
+      const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
+      const from = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
+      const timing = deferForFocus(from, periods, delay, { now, pending: earlier, mustDueAt: block.mustToday ? dueAt : undefined });
+      if (timing.at >= dueAt) continue;
+      const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;
+      const releasedEarly = earlyEnd !== undefined && timing.at === earlyEnd + delay;
+      if (timing.at <= now && !pendingNudge && !releasedEarly) continue;
+      placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly, queuedFrom: deferred?.queuedFrom,
+        subject: { type: "action", actionId, dueAt, mustToday: block.mustToday } });
+    }
+    return placed;
+  }
+  const used = [...sent];
   for (const start of [...new Set(agreed)].sort((a, b) => a - b)) {
     const at = start + NUDGE_AFTER_MS;
-    if (at <= now || focusStarts.some((started) => startedAsAgreed(start, started))) continue;
+    if (at <= now && !pending.some(call => call.kind === "nudge" && !call.subject && call.at === at)) continue;
+    if (focusStarts.some((started) => startedAsAgreed(start, started))) continue;
     if (!canNudge(rules, at, used)) continue;
     used.push(at);
     placed.push({ at, kind: "nudge" });

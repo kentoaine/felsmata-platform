@@ -12,6 +12,8 @@ struct CallOneOffTests {
 
     @Test func defaultIsTwoHoursAndSelectionMatchesTasks() throws {
         let row = plan()
+        let copy = try APIClient.decoder.decode(CallItemDTO.self, from: APIClient.encoder.encode(row))
+        #expect(copy == row)
         let startDate = try #require(Timestamp.parse(start))
         let end = startDate.addingTimeInterval(7200)
         var review = try #require(ReviewItem(row))

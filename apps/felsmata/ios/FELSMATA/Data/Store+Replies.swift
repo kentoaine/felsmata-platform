@@ -13,22 +13,25 @@ extension Store {
     }
 
     func declineNow(_ piece: DayDecision.Piece) async {
+        await declineNow(piece.target, minutes: piece.minutes)
+    }
+
+    func declineNow(_ target: FocusTarget, minutes: Int) async {
         let now = sources.now()
+        guard !schedulingStopped, maySuggest(.init(taskID: target.taskID, nodeID: target.nodeID), at: now) else { return }
         let card = nowCard
-        decline(piece, at: now)
-        send(Reaction(.notNow, to: piece, at: now))
+        decline(target, at: now)
+        send(Reaction(.notNow, for: target, minutes: minutes, at: now))
+        if sharesCallPlan { await reportDecline(target.nodeID) }
         await replan(holding: card, now: now)
+        guard replies.awaitingReason?.actionId == target.nodeID else { return }
+        askAboutStart(target, afterDecline: true)
+        if startPrompt?.target != target { releaseReaction() }
     }
 
-    private func decline(_ piece: DayDecision.Piece, at now: Date) {
-        replies.decline(piece.actionId, now: now)
-        if database.owner != nil { FocusReminders.withdraw(piece.taskId) }
-    }
-
-    /// 送る前の「今は無理」に理由を添える。選ばなくてもよい。
-    func explainDecline(_ reason: Reaction.Reason) {
-        replies.releaseReason(reason)
-        sendReactions()
+    private func decline(_ target: FocusTarget, at now: Date) {
+        replies.decline(target.nodeID, now: now)
+        if database.owner != nil { FocusReminders.withdraw(target.taskID, actions: [target.nodeID]) }
     }
 
     func lightenNow(_ piece: DayDecision.Piece) async {
@@ -36,7 +39,7 @@ extension Store {
         let card = nowCard
         replies.lighten(now: now)
         // すでに軽いなら、同じ物をもう一度出さない。
-        if piece.isLight { decline(piece, at: now) }
+        if piece.isLight { decline(piece.target, at: now) }
         send(Reaction(.lighter, to: piece, at: now))
         let replanned = await replan(holding: card, now: now)
         if !replanned || resolvedCard.piece.map({ $0.actionId == piece.actionId && $0.minutes >= piece.minutes }) == true {
@@ -60,7 +63,7 @@ extension Store {
         replies.setPaused(paused, taskID: taskID, at: now)
         if paused {
             if let current = placeSuggestions.current, current.start.taskID == taskID { placeSuggestions.dismiss(current) }
-            if database.owner != nil { FocusReminders.withdraw(taskID) }
+            if database.owner != nil { FocusReminders.withdraw(taskID, actions: task.actions.map(\.id)) }
         }
         replies.note = nil
         let accepted = await replan(holding: card, now: now)
@@ -81,7 +84,6 @@ extension Store {
         return replies.note
     }
 
-    /// 端末の中だけに置く。通信に失敗したときも、疲れた直後は休みを出す。
     func feel(_ feeling: DayReplies.Feeling) async {
         let now = sources.now()
         let card = nowCard
@@ -95,11 +97,12 @@ extension Store {
     }
 
     /// 足りない締切のために、後に回せる行動を今日の間だけ計画から外す。開始を決めてあった物も含む。
-    func setAsideOthers(for outlook: DayDecision.Outlook) async {
+    func setAsideOthers(for outlook: DayDecision.Outlook, actionID: UUID? = nil) async {
         let now = sources.now()
         let before = plan
         let others = (plan?.decision?.blocks ?? []).filter { piece in
-            piece.taskId != outlook.taskId && !piece.reasons.contains { $0.kind == .mustToday || $0.kind == .dueSoon }
+            (actionID == nil || piece.actionId == actionID) && piece.taskId != outlook.taskId
+                && !piece.reasons.contains { $0.kind == .mustToday || $0.kind == .dueSoon }
                 && (!piece.agreed || task(piece.taskId)?.dueAt.map { $0 > max(outlook.dueDate, now.addingTimeInterval(86_400)) } != false)
         }
         guard !others.isEmpty, let endOfDay = LifeBlockSchedule.planWindow(now: now)?.upperBound else {
@@ -132,7 +135,7 @@ extension Store {
         questionNotices.respond(to: question.id, now: now)
         planRequest += 1
         let request = planRequest
-        let body = planRequestBody(now: now)
+        let body = planRequestBody(now: now, for: .question)
         do {
             let response: Response = try await api.send("POST", "/v1/questions/\(path)/answer", Input(optionId: option.id, day: body.input))
             // 答えで締切や行動も変わるので、計画と一緒に読み直す。
@@ -145,7 +148,7 @@ extension Store {
             if let replanning {
                 await replanning.value
             } else if isLatest {
-                await updateQuestionNotice()
+                await syncPlanReminders(at: now)
             } else {
                 await refreshPlan(reloadingTasks: true)
             }
@@ -163,8 +166,8 @@ extension Store {
         sendReactions()
     }
 
-    func releaseReaction() {
-        replies.releaseReason()
+    func releaseReaction(_ reason: Reaction.Reason? = nil) {
+        replies.releaseReason(reason)
         sendReactions()
     }
 

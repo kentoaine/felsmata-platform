@@ -65,10 +65,11 @@ const focusSession = z.object({
 export const focusSessions = new Hono<AppEnv>()
   .post("/focus-sessions", zValidator("json", focusSession), async (c) => {
     const input = c.req.valid("json");
+    const actionId = input.nodeId ?? input.stepId;
     const rpc = input.endReason ? "fm_finish_focus_session" : "fm_upsert_focus_session";
     const [session] = await c.var.db.rpc(rpc, {
       p_task_id: input.taskId,
-      p_step_id: input.nodeId ?? input.stepId ?? null,
+      p_step_id: actionId ?? null,
       p_planned_minutes: input.plannedMinutes ?? STEP_MINUTES,
       p_started_at: input.startedAt,
       p_ended_at: input.endedAt ?? null,
@@ -82,11 +83,15 @@ export const focusSessions = new Hono<AppEnv>()
         p_session_id: session.id, p_place_kind: input.place.kind, p_place_name: null,
       }, z.unknown());
     }
+    const scheduler = schedulerFor(c.env, c.var.user.userId);
+    const at = Date.parse(input.startedAt);
     if (input.endedAt === undefined) {
       await Promise.all([
-        schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt)),
+        scheduler.focusStarted(at, actionId, input.plannedMinutes),
         markLinkedTeamTasksDoing(c.var.db, input.taskId),
       ]);
+    } else {
+      await scheduler.focusEnded(at, actionId, Date.parse(input.endedAt));
     }
     return c.json(session, 201);
   });

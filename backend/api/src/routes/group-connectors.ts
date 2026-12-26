@@ -3,13 +3,14 @@ import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { ConnectorRateLimited, memberMessage, provider, type Connector, type Provider } from "../connector";
+import { ConnectorRateLimited, memberMessage, provider, randomConnectorCode, type Connector, type Provider } from "../connector";
 import { configure, connectorService, reconnect } from "../connector-service";
 import type { Db } from "../db";
 import { butchinguWebOrigin, groupFilter, groupParam, noStore, validate } from "../group-http";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
 import { receiveLineWebhook } from "../line";
+import { draftStyle, meetingFooter, meetingReference } from "../muripo-text";
 
 type ConnectorEnv = AppEnv & { Variables: { connector: Connector; service: ReturnType<typeof connectorService> } };
 
@@ -88,27 +89,49 @@ function destinationChanged(c: Context<ConnectorEnv>, current: Destination) {
 const sendState = z.object({
   result: z.enum(["send", "sending", "sent", "failed", "unknown", "rejected_changed"]),
   channel_name: z.string().nullable(), revision: z.number().int().nullable(), disabled: z.boolean(),
+  meeting: z.unknown().optional(),
 });
-const message = z.strictObject({
+const plainMessage = z.strictObject({
   sendId: z.uuid(), revision: z.number().int().positive(),
   text: z.string().min(1).max(5000).refine(text => text.trim().length > 0),
 });
+const message = z.union([plainMessage, plainMessage.extend({ meetingId: z.uuid(), kind: draftStyle.shape.kind })]);
+type SendResult = Exclude<z.infer<typeof sendState>["result"], "send" | "sending">;
 
-async function send(c: Context<ConnectorEnv>, groupId: string, { sendId, revision, text }: z.infer<typeof message>) {
+async function finishSend(db: Db, name: Provider, sendId: string, result: SendResult) {
+  const args = { p_provider: name, p_send_id: sendId, p_result: result };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.rpc("fm_group_connector_send_finish", args, z.unknown(), AbortSignal.timeout(2500));
+      return;
+    } catch (error) {
+      if (attempt === 3 || (error instanceof HttpError && error.status < 500)) throw error;
+      await new Promise(resolve => setTimeout(resolve, attempt * 100));
+    }
+  }
+}
+
+async function send(c: Context<ConnectorEnv>, groupId: string, input: z.infer<typeof message>) {
   const { db, connector, service } = c.var;
+  const { sendId, revision, text } = input;
   const name = connector.provider;
-  const content = connector.format(await senderName(c), text);
-  const [state] = await db.rpc("fm_group_connector_send_begin",
-    { p_group_id: groupId, p_provider: name, p_send_id: sendId, p_revision: revision }, z.tuple([sendState]));
+  const sender = await senderName(c);
+  const plain = "meetingId" in input ? undefined : connector.format(sender, text);
+  const [state] = await db.rpc("fm_group_connector_send_begin", {
+    p_group_id: groupId, p_provider: name, p_send_id: sendId, p_revision: revision,
+    ...("meetingId" in input && { p_meeting_id: input.meetingId, p_kind: input.kind }),
+  }, z.tuple([sendState]));
   if (state.result === "sent") return c.body(null, 204);
   if (state.result === "sending") throw new HttpError(409, `${name}_send_in_progress`);
   if (state.result === "failed") throw new HttpError(502, `${name}_request_failed`);
   if (state.result === "unknown") throw new HttpError(502, `${name}_delivery_unknown`);
   if (state.result === "rejected_changed") return destinationChanged(c, state);
 
-  let result: "sent" | "rejected_changed" | "failed" | "unknown" = "failed";
+  let result: SendResult = "failed";
   let revoked = false;
   try {
+    const meeting = "meetingId" in input ? meetingReference.parse(state.meeting) : undefined;
+    const content = plain ?? connector.format(sender, text, meeting && meetingFooter(meeting, c.env.TIME_ZONE));
     const row = await service.target(groupId);
     if (!row?.channel_id || row.revision !== revision || row.disabled) {
       result = "rejected_changed";
@@ -116,7 +139,7 @@ async function send(c: Context<ConnectorEnv>, groupId: string, { sendId, revisio
       return destinationChanged(c, { channel_name: current?.channel_name ?? null, revision: current?.revision ?? null,
         disabled: current?.status === "reconnect_required" });
     }
-    await connector.post(row, row.channel_id, content, sendId);
+    await connector.post(row, row.channel_id, content, sendId, meeting && { kind: "meeting", reference: meeting.action_id });
     result = "sent";
     return c.body(null, 204);
   } catch (error) {
@@ -125,7 +148,7 @@ async function send(c: Context<ConnectorEnv>, groupId: string, { sendId, revisio
     throw error;
   } finally {
     try {
-      await db.rpc("fm_group_connector_send_finish", { p_provider: name, p_send_id: sendId, p_result: result }, z.unknown());
+      await finishSend(db, name, sendId, result);
     } finally {
       if (revoked) await service.disable(groupId, revision);
     }
@@ -189,7 +212,7 @@ export const groupConnectors = new Hono<ConnectorEnv>()
       const { phrase, hash, friendUrl } = await connector.pair();
       return c.json({ phrase, friend_url: friendUrl, expires_at: await begin(hash) });
     }
-    const state = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+    const state = randomConnectorCode();
     await begin(await sha256Hex(state));
     return c.json({ url: connector.oauth.authorize(origin + connector.oauth.callback, state) });
   })

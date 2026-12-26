@@ -247,6 +247,123 @@ begin
     then raise exception '完了済みだけ残して未完了の行動を削除できた'; end if;
 end $$;
 
+select set_config('request.jwt.claim.sub', md5('tree-api-owner')::uuid::text, true);
+do $$
+declare
+  task uuid := public.fm_create_open_task('{"title":"レポート","source":"manual"}');
+  summary jsonb := '{"statement":"都市史の論点をまとめる","deliverable":"2000字のレポート","assumptions":["図は任意"]}';
+  invalid jsonb;
+begin
+  if not exists (select from public.fm_tasks where id = task and fm_tasks.brief is null)
+    or not exists (select from public.fm_task_nodes where task_id = task and after_ids is null
+      and not skippable and needs is null)
+    then raise exception '旧入力の既定値が変わった'; end if;
+  for invalid in select * from (values
+    (summary - 'deliverable'), (summary || '{"statement":" "}'::jsonb), (summary || '{"extra":true}'::jsonb),
+    (summary || '{"assumptions":["一","二","三","四"]}'::jsonb), (summary || '{"assumptions":[null]}'::jsonb)
+  ) v(item) loop
+    begin
+      update public.fm_tasks set brief = invalid where id = task;
+      raise exception '不正な前提を保存できた';
+    exception when check_violation then null; end;
+  end loop;
+  begin
+    update public.fm_task_nodes set needs = array['資料','設問','図','原稿'] where task_id = task;
+    raise exception '要る物を4件保存できた';
+  exception when check_violation then null; end;
+  update public.fm_tasks set brief = summary where id = task;
+  update public.fm_task_nodes set after_ids = '{}', skippable = true, needs = array['授業資料'] where task_id = task;
+  perform set_config('request.jwt.claim.sub', md5('tree-api-other')::uuid::text, true);
+  if exists (select from public.fm_tasks where id = task)
+    or exists (select from public.fm_task_nodes where task_id = task)
+    then raise exception '別の利用者から前提や要る物を読めた'; end if;
+end $$;
+
+select set_config('request.jwt.claim.sub', md5('tree-api-owner')::uuid::text, true);
+do $$
+declare
+  task uuid := public.fm_create_open_task('{"title":"レポート","source":"manual"}');
+  other uuid := public.fm_create_open_task('{"title":"発表","source":"manual"}');
+  other_action uuid;
+  first_action uuid;
+  second_action uuid;
+  last_action uuid;
+  version timestamptz;
+  invalid jsonb;
+  summary jsonb := '{"statement":"都市史の論点をまとめる","deliverable":"2000字のレポート","assumptions":["図は任意"]}';
+  tree jsonb := '[
+    {"key":"g","title":"構成","is_action":false,"done_criteria":"構成が決まる"},
+    {"key":"a","parent_key":"g","title":"設問を読む","is_action":true,"after":[],"needs":["授業資料"]},
+    {"key":"b","title":"図を作る","is_action":true,"after":["a"],"skippable":true,"needs":[]},
+    {"key":"c","title":"本文を書く","is_action":true}
+  ]';
+begin
+  select id into strict other_action from public.fm_task_nodes where task_id = other;
+  select updated_at into strict version from public.fm_tasks where id = task;
+  if public.fm_save_task_tree(task, jsonb_build_object('brief',summary,'nodes',tree),
+      '{}', version, 'report', 2000, '提出した') is distinct from '{"nodes":4,"actions":3}'::jsonb
+    then raise exception '理解と木を保存できない'; end if;
+  select id into strict first_action from public.fm_task_nodes where task_id = task and title = '設問を読む'
+    and after_ids = '{}' and needs = array['授業資料'] and not skippable;
+  select id into strict second_action from public.fm_task_nodes where task_id = task and title = '図を作る'
+    and after_ids = array[first_action] and skippable and needs = '{}';
+  select id into strict last_action from public.fm_task_nodes where task_id = task and title = '本文を書く'
+    and after_ids is null and not skippable and needs is null;
+  if public.fm_save_task_tree(task, jsonb_build_object('brief',summary - 'statement','nodes',tree),
+      '{}', version, 'report', 100, '') is distinct from '{"conflict":true}'::jsonb
+    then raise exception '競合した要求で理解を書き換えた'; end if;
+  select updated_at into strict version from public.fm_tasks where id = task;
+  for invalid in select * from (values
+    (jsonb_set(tree, '{1,after}', '["a"]')), (jsonb_set(tree, '{1,after}', '["b"]')),
+    (jsonb_set(jsonb_set(tree, '{2,after}', '[]'), '{1,after}', '["c"]')),
+    (jsonb_set(tree, '{2,after}', '["g"]')), (jsonb_set(tree, '{2,after}', '["missing"]')),
+    (jsonb_set(tree, '{2,after}', to_jsonb(array[other_action]))),
+    (jsonb_set(tree, '{2,after}', '["a","a"]')), (jsonb_set(tree, '{2,after}', '[null]')),
+    (jsonb_set(tree, '{2,skippable}', '"true"')), (jsonb_set(tree, '{2,needs}', '[false]')),
+    (jsonb_set(tree, '{0,after}', '[]'))
+  ) v(nodes) loop
+    begin
+      perform public.fm_save_task_tree(task, jsonb_build_object('brief',summary,'nodes',invalid),
+        '{}', version, 'report', 2000, '提出した');
+      raise exception '循環・範囲外の参照または不正な行動を許した';
+    exception when check_violation then null; end;
+  end loop;
+  begin
+    perform public.fm_save_task_tree(task, jsonb_build_object('brief',summary - 'statement','nodes',tree),
+      '{}', version, 'report', 100, '');
+    raise exception '不正な理解と木を保存できた';
+  exception when check_violation then null; end;
+  begin
+    update public.fm_task_nodes set after_ids = array[other_action] where id = last_action;
+    raise exception '他タスクの行動を指定できた';
+  exception when check_violation then null; end;
+  if not exists (select from public.fm_tasks where id = task and updated_at = version and brief = summary and quantity = 2000)
+    or (select count(*) from public.fm_task_nodes where id in (first_action, second_action, last_action)) <> 3
+    then raise exception '検査の失敗で元の木か理解が変わった'; end if;
+
+  perform public.fm_edit_task_node(task, second_action, version, '{"title":"地図を作る"}');
+  select updated_at into strict version from public.fm_tasks where id = task;
+  perform public.fm_save_task_tree(task, jsonb_build_object('brief',summary,'nodes',jsonb_build_array(
+    jsonb_build_object('key','d','is_action',true,'title','地図を載せる','after',array[second_action]))),
+    '{}', version, 'report', 2000, '提出した');
+  if not exists (select from public.fm_task_nodes where id = second_action and after_ids = '{}' and skippable)
+    or not exists (select from public.fm_task_nodes where task_id = task and after_ids = array[second_action])
+    then raise exception '残した行動への依存を失ったか、置き換えた行動への依存が残った'; end if;
+  select updated_at into strict version from public.fm_tasks where id = task;
+  perform public.fm_edit_task_node(task, second_action, version, '{"archive":true}');
+  if not exists (select from public.fm_task_nodes where task_id = task and archived_at is null and after_ids = '{}')
+    then raise exception '取り除いた行動が先行条件に残った'; end if;
+  perform public.fm_replace_task_tree(task, jsonb_set(jsonb_set(tree, '{2,after}', '[]'), '{1,after}', '["b"]'));
+  if not exists (select from public.fm_task_nodes a join public.fm_task_nodes b on a.after_ids = array[b.id]
+      where a.task_id = task and b.task_id = task and a.title = '設問を読む' and b.title = '図を作る'
+        and a.archived_at is null and b.archived_at is null)
+    then raise exception '循環しない前方参照が保存されなかった'; end if;
+  perform set_config('request.jwt.claim.sub', md5('tree-api-other')::uuid::text, true);
+  if public.fm_save_task_tree(task, jsonb_build_object('brief',summary,'nodes',tree),
+        '{}', null, 'report', 2000, '提出した') is not null
+    then raise exception '他人の理解と木を書き換えられた'; end if;
+end $$;
+
 set local role anon;
 do $$ begin
   if has_function_privilege(current_user, 'public.fm_create_open_task(jsonb)', 'execute')

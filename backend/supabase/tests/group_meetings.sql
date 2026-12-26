@@ -53,7 +53,15 @@ begin
       or exists (select from fm_group_meeting_participants where meeting_id = imported) then
     raise exception '編集で照合用の値が失われたか、取り込み時に参加者が追加された';
   end if;
+  perform fm_group_save_meeting(grp, imported, '{}', array[author, peer]);
+  if (select count(*) from fm_group_meeting_participants where meeting_id = imported and attendance is null) <> 2
+      or (select google_event_key from fm_group_meetings where id = imported) is distinct from event_key then
+    raise exception '取り込み後の参加者または照合用の値が違う';
+  end if;
   perform pg_temp.login(peer);
+  if exists (select from fm_group_save_meeting(grp, imported, '{}', array[peer])) then
+    raise exception '参加者が作成者の許可なく名簿を変更できた';
+  end if;
   begin
     perform fm_group_save_meeting(grp, null, fields);
     raise exception '別のメンバーが同じ予定を二重に登録できた';

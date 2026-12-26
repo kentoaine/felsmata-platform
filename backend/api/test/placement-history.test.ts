@@ -4,6 +4,7 @@ import type { CallSlotContext } from "../src/call-slots";
 import type { DayPlan } from "../src/day-plan";
 import { fakeScheduler } from "./fake-scheduler";
 import { fakeDb, request, userId } from "./group-request";
+import { consented } from "./task-tree-api";
 
 const today = "2026-12-07";
 const at = (day: string, time: string) => `${day}T${time}:00+09:00`;
@@ -20,7 +21,7 @@ const profile = {
   morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
 };
 
-function setup(count = 8, tasks: readonly object[] = [task]) {
+function setup(count = 8, tasks: readonly object[] = [task], dayProfile = profile) {
   const memories: object[] = [];
   const history: object[] = Array.from({ length: count }, (_, i) => ({
     task_id: taskId, action_id: stepId, at: at(addDays(today, -1 - i), "10:30"), load: "heavy",
@@ -41,7 +42,7 @@ function setup(count = 8, tasks: readonly object[] = [task]) {
       }
       const offset = Number(query.get("offset"));
       const end = offset + Number(query.get("limit"));
-      if (resource === "fm_profiles") return Response.json([profile]);
+      if (resource === "fm_profiles") return Response.json([dayProfile]);
       if (resource === "fm_tasks") return Response.json(tasks);
       if (resource === "fm_memories" && query.has("context_kind")) return Response.json(memories.slice(offset, end));
       if (resource === "fm_action_history") return Response.json(history.slice(offset, end));
@@ -50,6 +51,7 @@ function setup(count = 8, tasks: readonly object[] = [task]) {
     }
     if (resource === "rpc/fm_action_actuals") return Response.json([]);
     writes.push(resource);
+    if (resource === "rpc/fm_use_memories") return new Response(null, { status: 204 });
     if (resource === "rpc/fm_record_day_decision" && typeof init.body === "string") {
       records.push(JSON.parse(init.body));
       return new Response(null, { status: 204 });
@@ -123,17 +125,20 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     } });
     const plan = await state.getPlan();
     const [query] = state.queries("fm_memories");
-    expect(query?.get("select")).toBe("context_kind,context,created_at");
+    expect(query?.get("select")?.split(",")).toEqual(expect.arrayContaining(["id", "context_kind", "context", "created_at", "source"]));
+    expect(query?.get("select")).not.toContain("body");
+    expect(query?.get("superseded_at")).toBe("is.null");
+    expect(state.writes).toContain("rpc/fm_use_memories");
     expect(query?.get("kind")).toBe("eq.long");
     expect(query?.get("context_kind")).toBe("in.(time,place)");
-    expect(query?.get("order")).toBe("created_at.desc,id.asc");
+    expect(query?.get("order")).toBe("confirmed_at.desc.nullslast,created_at.desc,id.asc");
     expect(plan.blocks[0]?.start).toBe(Date.parse(at(today, "10:00")));
     expect(JSON.stringify(plan)).not.toMatch(/午前に進めやすい|startMinute|context_kind/u);
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
       proposed_plan: "次は10:00 原稿「構成」（25分）",
-      condition_note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。",
+      condition_note: "今日の余裕の目安はいつもどおり。余裕の目安や理由も話さず、体調やその原因は断定しない。本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。",
     } });
     expect(state.records).toHaveLength(2);
     expect(state.records[0]).toEqual(state.records[1]);
@@ -158,7 +163,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
-      proposed_plan: "次は10:00 原稿「構成」（25分）", condition_note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      proposed_plan: "次は10:00 原稿「構成」（25分）", condition_note: "今日の余裕の目安はいつもどおり。余裕の目安や理由も話さず、体調やその原因は断定しない。",
     } });
     expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
   });
@@ -171,6 +176,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     state.memories.push(...Array.from({ length: 500 }, () => preference), { ...preference, context: null });
     expect((await state.getPlan()).blocks[0]?.start).toBe(Date.parse(at(today, "10:00")));
     expect(state.queries("fm_memories").map(q => q.get("offset"))).toEqual(["0", "500"]);
+    expect(state.writes).not.toContain("rpc/fm_use_memories");
   });
 
   it("案を未達に変えず、最初の返事から少しずつ効かせ、明示した好みを優先する", async () => {
@@ -214,8 +220,8 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     expect(JSON.stringify(plan)).not.toMatch(/not_feeling|active_seconds/u);
   });
 
-  it("名前を記録せず、同じ種類の場所で実際に始めた反応で空きの優先順位を変える", async () => {
-    const state = setup(0);
+  it("同意があるときは名前を記録せず、同じ種類の場所で実際に始めた反応で空きの優先順位を変える", async () => {
+    const state = setup(0, [task], { ...profile, ...consented });
     state.history.push(...Array.from({ length: 5 }, () => ({
       task_id: taskId, action_id: stepId, at: at(today, "08:30"), load: "light",
       kind: "started", reason: null, place_kind: "work", active_seconds: null,

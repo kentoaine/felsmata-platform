@@ -10,6 +10,7 @@ interface ChoicePrompt<Choice extends string> {
 interface Question<C extends string, S extends z.ZodType> extends ChoicePrompt<C> {
   name: string;
   state: S;
+  onConfidence?: (confidence: number) => void;
 }
 interface Questions<C extends string, S extends z.ZodType> {
   state: S;
@@ -64,7 +65,7 @@ export async function askChoice<C extends string, S extends z.ZodType>(
     const state = question.state.parse(await features(signal));
     signal.throwIfAborted();
     const response = await fetch("https://api.typesafe.ai/v1/systemone", {
-      method: "POST", signal, redirect: "error",
+      method: "POST", signal, redirect: "manual",
       headers: { Authorization: "Bearer " + env.TYPESAFE_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({ model, state, questions }),
     });
@@ -80,6 +81,7 @@ export async function askChoice<C extends string, S extends z.ZodType>(
         const selected = answers[name];
         const choice = selected && validatedChoice(selected, criteria);
         if (!choice) return;
+        if ("name" in question) question.onConfidence?.(selected.confidence);
         choices[name] = choice;
       }
       return "name" in question ? choices[question.name] : choices;

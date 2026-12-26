@@ -10,7 +10,10 @@ export interface Task {
 }
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
-export interface TaskSuggestion { taskId: string; userId: string | null }
+export interface TaskSuggestion {
+  taskId: string; userId: string | null; reasons?: z.infer<typeof selectionReasons>; experiencedUserIds?: string[];
+}
+export interface DistributionData { suggestions: TaskSuggestion[]; shortfall?: z.infer<typeof shortfall> }
 export interface TaskRequest { id: string; taskId: string; requestedBy: string; userId: string }
 export type RequestReply = "accepted" | "declined" | "withdrawn";
 export interface TaskData {
@@ -18,20 +21,24 @@ export interface TaskData {
   requests?: ReadonlyMap<string, TaskRequest>;
 }
 export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
-export type TaskPatch = Partial<Pick<Task, "status" | "startAt" | "dueAt">>;
+export type TaskDates = Pick<Task, "startAt" | "dueAt">;
+export type TaskPatch = Partial<Pick<Task, "title" | "typeId" | "status" | "startAt" | "dueAt">>;
 export interface TaskRepository {
   load(groupId: string): Promise<TaskData>;
   share(groupId: string, fmTaskId: string): Promise<void>;
   unshare(groupId: string, groupTaskId: string): Promise<void>;
   create(groupId: string, draft: TaskDraft): Promise<string>;
   update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
+  remove(groupId: string, taskId: string): Promise<void>;
   plan(groupId: string, taskId: string): Promise<string>;
-  suggestDistribution(groupId: string): Promise<TaskSuggestion[]>;
+  suggestDistribution(groupId: string): Promise<DistributionData>;
   requestTask(groupId: string, request: TaskRequest): Promise<void>;
   resolveRequest(groupId: string, request: TaskRequest, status: RequestReply): Promise<void>;
   assign(groupId: string, taskId: string, userId: string, selected: boolean, options?: { ifUnassigned: boolean }): Promise<void>;
 }
 export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
+export const canEditTask = (task: Task, member?: Member) => Boolean(member && task.linkDirection !== "to_group"
+  && (task.createdBy === member.id || (task.kind === "team" && member.role === "owner")));
 export const canDistribute = (task: Task, groupId: string) => task.groupId === groupId && task.kind === "team"
   && task.linkDirection !== "to_group" && task.status !== "done" && !task.assigneeIds.length;
 // TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
@@ -44,10 +51,24 @@ export function typeColor(type?: TaskType) {
 
 const id = z.string(), date = z.nullable(z.iso.date());
 const created = z.object({ id });
-const distribution = z.strictObject({ suggestions: z.array(z.discriminatedUnion("reason", [
-  z.strictObject({ task_id: id, user_id: id, reason: z.literal("fewest_tasks") }),
-  z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate") }),
-])) });
+const selectionReasons = z.array(z.enum([
+  "light_week", "few_due_in_week", "fewer_recent_requests", "fewest_tasks", "done_same_type",
+])).check(z.minLength(1));
+const experienced = z.catch(z.optional(z.array(id)), undefined);
+const shortfall = z.strictObject({
+  count: z.int().check(z.positive()),
+  actions: z.array(z.enum(["reduce_scope", "discuss_deadline"])).check(z.minLength(1)),
+});
+const distribution = z.strictObject({
+  suggestions: z.array(z.discriminatedUnion("reason", [
+    z.strictObject({
+      task_id: id, user_id: id, reason: z.literal("fewest_tasks"), reasons: z.catch(z.optional(selectionReasons), undefined),
+      experienced_user_ids: experienced,
+    }),
+    z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate"), experienced_user_ids: experienced }),
+  ])),
+  shortfall: z.catch(z.optional(shortfall), undefined),
+});
 const taskRows = z.object({ requests: z.optional(z.unknown()), tasks: z.array(z.object({
   id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
   start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
@@ -111,15 +132,26 @@ export const taskRepository: TaskRepository = {
     return (await readJson(apiRequest(`${groupPath(groupId)}/tasks`, json("POST", body)), created)).id;
   },
   async update(groupId, taskId, patch) {
-    await apiRequest(taskPath(groupId, taskId), json("PATCH", { status: patch.status, start_at: patch.startAt, due_at: patch.dueAt }));
+    await apiRequest(taskPath(groupId, taskId), json("PATCH", {
+      title: patch.title, type_id: patch.typeId, status: patch.status, start_at: patch.startAt, due_at: patch.dueAt,
+    }));
+  },
+  async remove(groupId, taskId) {
+    await apiRequest(taskPath(groupId, taskId), { method: "DELETE" });
   },
   async plan(groupId, taskId) {
     const response = apiRequest(`${taskPath(groupId, taskId)}/plan`, { method: "POST" });
     return (await readJson(response, z.object({ fm_task_id: id }))).fm_task_id;
   },
   async suggestDistribution(groupId) {
-    const { suggestions } = await readJson(apiRequest(`${groupPath(groupId)}/tasks/distribution`), distribution);
-    return suggestions.map(row => ({ taskId: row.task_id, userId: row.user_id }));
+    const { suggestions, shortfall } = await readJson(apiRequest(`${groupPath(groupId)}/tasks/distribution?details=1`), distribution);
+    return {
+      suggestions: suggestions.map(row => ({
+        taskId: row.task_id, userId: row.user_id, reasons: row.reason === "fewest_tasks" ? row.reasons : undefined,
+        experiencedUserIds: row.experienced_user_ids,
+      })),
+      shortfall,
+    };
   },
   async requestTask(groupId, { id, taskId, userId, requestedBy }) {
     const body = json("POST", { id, user_id: userId });

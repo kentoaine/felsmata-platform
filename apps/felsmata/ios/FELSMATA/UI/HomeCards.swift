@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 締切に足りない分を1つの数字で知らせ、減らせる手を2つまで出す。
 struct ShortageCard: View {
     @Environment(Store.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -18,11 +17,17 @@ struct ShortageCard: View {
                     Text(text.detail).font(.headline).monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
-                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-                layout {
-                    ForEach(outlook.remedies.prefix(2), id: \.self) { remedy(for: $0, task: task, now: now) }
+                let choices = store.currentPlan(at: now)?.decision?.choices(for: task) ?? []
+                if choices.isEmpty {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        ForEach(outlook.remedies.prefix(2), id: \.self) { remedy(for: $0, task: task, now: now) }
+                    }
+                    .dimmedWhenDisabled(store.replies.held != nil)
+                } else {
+                    AlternativeChoices(task: task, outlook: outlook, choices: choices)
+                        .dimmedWhenDisabled(store.replies.held != nil || store.editingTrees.contains(task.id))
                 }
-                .dimmedWhenDisabled(store.replies.held != nil)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)

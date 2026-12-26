@@ -15,7 +15,7 @@ enum LifeBlockSchedule {
     }
 
     private static let maxEvents = 60
-    private static let maxBusy = 400
+    static let maxBusy = 400
 
     /// 計画の外にある予定でも、前後の帯だけが計画内に入ることがある。
     static func eventRange(for window: Range<Date>, blocks: [LifeBlock]) -> Range<Date> {

@@ -81,10 +81,10 @@ export function authorizePage(input: {
     ? `<p class="problem" role="alert">${problems[input.problem]}${input.remaining === undefined ? "" : `（あと${String(input.remaining)}回）`}</p>`
     : "";
   const context = input.writesContext
-    ? "<li>暮らし・進め方・進行中の仕事の候補（あなたが確認するまで計画にも通話にも使いません）</li><li>タスクに添える下準備の要約とリンク</li>" : "";
+    ? "<li>暮らし・進め方・進行中の仕事の候補（あなたが確認するまで計画にも通話にも使いません）</li><li>タスクに添える下準備の要約、資料のリンク、作業を再開するURLやコマンド</li>" : "";
   const access = input.writesContext
-    ? "初回確認では最大3件。計画や記憶に残すものをiPhoneで選べます。"
-    : "この許可では初回確認や下準備はできません。";
+    ? "初回の対話は1回5問まで。1問につき最大3件の答えを受け取り、iPhoneで反映するものを選べます。選んだタスクと計画の条件はサーバーに、それ以外は端末に残ります。読み上げるときは、問いと伏せ字処理後の答えをElevenLabsに送ります。"
+    : "この許可では初回の対話や下準備はできません。";
   return page("FELSMATA を AI につなぐ", `<header>
 <svg viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
 <path d="M3 12 Q14 0 25 12 M7 20 Q14 27 21 20"/><circle cx="14" cy="13" r="2" fill="currentColor"/></svg>FELSMATA</header>

@@ -18,7 +18,7 @@ open FELSMATA.xcodeproj
 
 ## 計画と取り込みの確認
 
-- 題名だけの追加では開始・締切とも未指定です。日付だけの締切、固定した開始の解除、週をまたぐ配分、途中の申告と今日の見送りは `QuickTaskDraftTests`、`TaskSchedulingUITests`、`TaskHorizonTests`、`ActionCheckpointTests`、`DayRepliesTests` で確認します。計画日は日本時間の午前4時に切り替わります。
+- 題名だけの追加では開始・締切とも未指定です。日付だけの締切、固定した開始の解除、週をまたぐ配分、途中の申告と今日の見送りは `QuickTaskDraftTests`、`TaskSchedulingUITests`、`TaskPlanningTests`、`ActionCheckpointTests`、`DayRepliesTests` で確認します。計画日は日本時間の午前4時に切り替わります。
 - 先の時間帯は最長42日、500区間までです。欠ける日は配分の対象にしません。旧APIでは受け取れた範囲までを表示し、進捗欄のない行動に途中の申告は出しません。
 - 睡眠・HRV・安静時心拍は取得元を端末で記録します。取得元が不明な旧記録を別の取得元の比較に使わないことを `MetricSourceTests` で確認します。
 - Watchで録音を始める前に、サインインしたiPhoneから録音の所有者を同期します。旧形式の自動送信設定は引き継ぎません。録音開始後の許可、許可の撤回、アカウント切替、日付をまたぐ再送は `WatchCaptureBoundaryTests` と `WatchCaptureRecoveryTests` で確認します。
@@ -32,3 +32,14 @@ open FELSMATA.xcodeproj
 配信処理のテストは `ios` で `python3 -m unittest discover -s scripts` と `zsh -n scripts/testflight.sh` を実行します。いずれもアップロードしません。許可された配信時には検証済みの完全なコミットIDを `FELSMATA_QA_SHA` として渡します。生成物は `.build/dd` に置きます。
 
 通常は本人1名に限ります。現在の内部グループ2名への明示的な配信許可がある場合に限り、`python3 scripts/distribute.py "$config" --pair-fingerprint` の出力をその配信の `FELSMATA_APPROVED_PAIR` に渡します。自動配布がオフのグループを使い、アプリ、グループ、登録者2名が変わっていないかをアップロード前と割り当ての前後で確認します。中断後も同じ照合値を使います。
+
+## 今日・タスク・声かけの確認
+
+- 初回の2歩目でカレンダーを許可すると、予定のない時間に作業を置きます。電話は初めはオフで、オンにするとマイクの許可を求めます。朝と夜の電話の時刻は、あとから設定で変えられます。
+- 「今日」に余力、いまの行動、確認待ち、今日と今後の予定を表示します。「タスク」は未着手・実施中・完了で絞り込み、開くと工程と日ごとの見込みを確認できます。両タブのキャラクターから通話を開始できます。
+- 確認待ちは「今日」の「確認」に集まります。チーム依頼の「今日は見送る」は、この端末で翌朝4時まで非表示にします。表示と操作は `ConfirmationQueueTests`、`TaskListingTests`、`UpcomingDayTests`、`TaskPlanningTests` で確認します。
+- Debug の起動引数 `-sampleData` で、接続なしに最初の計画、数字つきの代替案、前提の修正、記憶の置き換え、下準備を試せます。`-sampleData -sampleOnboarding` で呼び名からの初回を再生できます。見本のデータは架空で、再起動すると元に戻ります。
+- 短い電話は、「今日」の案内で「ふつう」か「控えめ」を選ぶまで使いません。選ぶまで、着信への応答と端末の識別子は送りません。集中・休憩・一時停止のあいだは開始の通知を出さず、電話を避ける時間をサーバーに伝えます。
+- 行動に要るものがあるときは、行動の詳細と分け直しの確認に表示します。通話で電話を控えるよう頼むと、その日の電話は通知に替わり、「今日」から「今日は電話を再開」で戻せます。
+- 通話のあと、照合できなかった合意は題名つきで「確認」に残り、確かめ直す案は未選択で表示します。短い電話は切った時点で画面を閉じ、まとめは「確認」に届きます。
+- `-sampleData -sampleCall reminder` で、通知から「始める」でタイマー、「今はしない」で理由と次の案を試せます。末尾を `prompts`、`duringFocus`、`recovered`、`before_event`、`action`、`at_risk`、`evening` に替えると、案内、集中中の別の開始、合意の確かめ直し、予定前、促し、締切、夜の確認を再生できます。

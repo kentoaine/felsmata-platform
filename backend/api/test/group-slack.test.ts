@@ -35,7 +35,7 @@ function mockServices(rows: Record<string, unknown>, ...replies: Response[]) {
   });
   const provider = vi.fn((url: URL, init: RequestInit) => {
     expect(url.origin).toBe("https://slack.com");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     const response = replies.shift();
     if (!response) return Promise.reject(new DOMException("Timeout", "TimeoutError"));
     return Promise.resolve(response);
@@ -61,7 +61,7 @@ it("32バイトの state は URL に、ハッシュだけを DB に渡す", asyn
   const value = url.searchParams.get("state") ?? "";
   expect(value).toMatch(/^[0-9a-f]{64}$/u);
   expect(url.origin + url.pathname).toBe("https://slack.com/oauth/v2/authorize");
-  expect(Object.fromEntries(url.searchParams)).toEqual({ state: value, client_id: "client", scope: "chat:write,channels:read,groups:read",
+  expect(Object.fromEntries(url.searchParams)).toEqual({ state: value, client_id: "client", scope: "chat:write,channels:read,groups:read,commands",
     redirect_uri: web + "/slack/callback" });
   expect(db.mock.calls[0]?.[1].body).toBe(JSON.stringify({ p_group_id: groupId, p_provider: "slack", p_state_hash: await sha256Hex(value) }));
 });
@@ -252,6 +252,65 @@ it("送信は確かめた投稿先に1回だけ、送り主の表示名を付け
   expect(dbPaths(service)).toEqual(["rpc/fm_group_connector_target"]);
   for (const invalid of ["", " ", text + "あ"]) expect((await send("POST", base + "/messages", message(invalid))).status).toBe(400);
   expect(provider).toHaveBeenCalledOnce();
+});
+
+it.each([1, 3])("会議の完了記録が %i 回失敗しても投稿を繰り返さず、完了記録だけを再試行する", async failures => {
+  const meeting = {
+    title: "進行の相談", start_at: "2026-12-29T14:30:00Z", end_at: "2026-12-29T15:30:00Z", action_id: crypto.randomUUID(),
+  };
+  const input = { ...message(), meetingId: crypto.randomUUID(), kind: "async" };
+  const { db, provider } = mockServices({ ...sending, ...begun("send", { meeting }) }, Response.json({ ok: true }));
+  const respond = db.getMockImplementation();
+  if (!respond) throw new Error("missing DB fixture");
+  let attempts = 0;
+  db.mockImplementation((url, init) => {
+    if (url.pathname.endsWith("/fm_group_connector_send_finish") && ++attempts <= failures) {
+      return new Response(null, { status: 503 });
+    }
+    return respond(url, init);
+  });
+  const res = await send("POST", base + "/messages", input);
+  expect(res.status).toBe(failures === 1 ? 204 : 502);
+  expect(attempts).toBe(failures === 1 ? 2 : 3);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(finishResult(db)).toBe("sent");
+});
+
+it("会議付きの連絡は題名・日時を示し、受信者自身の出欠を確認してから変えるボタンを付ける", async () => {
+  const meeting = {
+    title: "進行の相談", start_at: "2026-12-29T14:30:00Z", end_at: "2026-12-29T15:30:00Z", action_id: crypto.randomUUID(),
+  };
+  const input = { ...message("<!channel> " + "&".repeat(1989)), meetingId: crypto.randomUUID(), kind: "async" };
+  const { provider, db } = mockServices({ ...sending, ...begun("send", { meeting }) }, Response.json({ ok: true }));
+  const res = await send("POST", base + "/messages", input, web, { SLACK_SIGNING_SECRET: crypto.randomUUID() });
+  expect([res.status, finishResult(db)]).toEqual([204, "sent"]);
+  const body = z.string().parse(provider.mock.calls[0]?.[1].body);
+  const posted = z.object({ text: z.string(), blocks: z.array(z.unknown()) }).parse(JSON.parse(body));
+  expect(posted.text).toContain("会議「進行の相談」 2026-12-29 23:30〜2026-12-30 00:30（Asia/Tokyo）");
+  const sections = z.array(z.object({
+    type: z.literal("section"), text: z.object({ type: z.literal("plain_text"), text: z.string().max(3000) }),
+  })).parse(posted.blocks.slice(0, -1));
+  expect(sections.map(block => block.text.text).join("")).toBe(posted.text);
+  expect(posted.blocks.at(-1)).toMatchObject({ type: "actions", elements: [
+    { action_id: "meeting_ack", text: { text: "了解" }, value: meeting.action_id,
+      confirm: { text: { text: "この会議のあなたの出欠を「出席」に変更します。" } } },
+    { action_id: "meeting_alternative", text: { text: "代わりの案" }, value: meeting.action_id,
+      confirm: { text: { text: "この会議のあなたの出欠を「非同期」に変更します。" } } },
+  ] });
+  for (const hidden of ["<!channel>", input.sendId, input.meetingId, groupId, userId]) expect(body).not.toContain(hidden);
+});
+
+it("受信の鍵が未設定のときも会議の参照を送り、応答できないボタンは付けない", async () => {
+  const meeting = {
+    title: "確認会", start_at: "2026-12-28T00:30:00Z", end_at: "2026-12-28T01:30:00Z", action_id: crypto.randomUUID(),
+  };
+  const { provider } = mockServices({ ...sending, ...begun("send", { meeting }) }, Response.json({ ok: true }));
+  const input = { ...message(), meetingId: crypto.randomUUID(), kind: "decline" };
+  expect((await send("POST", base + "/messages", input)).status).toBe(204);
+  const body = z.string().parse(provider.mock.calls[0]?.[1].body);
+  expect(body).toContain("会議「確認会」");
+  expect(body).not.toContain("blocks");
+  expect(body).not.toContain(meeting.action_id);
 });
 
 it("表示名と本文の Slack 記法は無害にし、表示名が空なら「メンバー」にする", async () => {

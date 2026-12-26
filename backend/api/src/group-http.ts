@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "./auth";
+import type { Env } from "./env";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { HttpError } from "./http";
@@ -37,4 +38,13 @@ export function butchinguWebOrigin(origin: string, c: Pick<Context<AppEnv>, "env
   if (!origin.startsWith("https://")) return null;
   const allowed = c.env.BUTCHINGU_WEB_ORIGINS?.split(",").some((entry) => entry.trim() === origin);
   return allowed ? origin : null;
+}
+
+export function teamWebUrl(env: Env, groupId: string) {
+  for (const entry of env.BUTCHINGU_WEB_ORIGINS?.split(",") ?? []) {
+    const origin = entry.trim();
+    if (butchinguWebOrigin(origin, { env }) && URL.canParse(origin) && new URL(origin).origin === origin) {
+      return `${origin}/t/${groupId}`;
+    }
+  }
 }

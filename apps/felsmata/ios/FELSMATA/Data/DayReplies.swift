@@ -6,7 +6,15 @@ import Observation
 final class DayReplies {
     enum Feeling: Codable, Equatable {
         case tired(at: Date)
+        case exhausted(at: Date)
         case usual, good
+
+        var tiredAt: Date? {
+            switch self {
+            case .tired(let at), .exhausted(let at): at
+            case .usual, .good: nil
+            }
+        }
     }
 
     struct Declined: Codable, Equatable {
@@ -18,8 +26,11 @@ final class DayReplies {
         var day = ""
         var declined: [Declined] = []
         var pausedTasks: Set<UUID>?
+        var deferredTeamOffers: Set<UUID>?
+        var askedAboutStarts: Set<UUID>?
         var lighterUntil: Date?
         var feeling: Feeling?
+        var feelingAt: Date?
     }
 
     /// 断る・軽くするが続く長さ。
@@ -29,8 +40,10 @@ final class DayReplies {
 
     private(set) var today = Today()
     private(set) var queue: [Reaction] = []
+    private(set) var confirmedBriefs: [UUID: Data] = [:]
     /// 理由を選べるように、まだ送らずに持っている「今は無理」。
     private(set) var awaitingReason: Reaction?
+    var startPrompt: StartPrompt?
     /// 計画を作り直しているあいだ、押した時のカードを動かさない。
     var held: NowCard?
     var note: String? { didSet { lastPause = nil } }
@@ -45,6 +58,7 @@ final class DayReplies {
         var today: Today
         var queue: [Reaction]
         var awaitingReason: Reaction?
+        var confirmedBriefs: [UUID: Data]?
     }
 
     init(owner: UUID?, defaults: UserDefaults = .standard) {
@@ -53,21 +67,39 @@ final class DayReplies {
         guard let key, let data = defaults.data(forKey: key),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         today = saved.today
+        confirmedBriefs = saved.confirmedBriefs ?? [:]
         queue = saved.queue + [saved.awaitingReason].compactMap { $0 }
     }
 
     private func save() {
         guard let key else { return }
-        let saved = Saved(today: today, queue: queue, awaitingReason: awaitingReason)
+        let saved = Saved(today: today, queue: queue, awaitingReason: awaitingReason, confirmedBriefs: confirmedBriefs)
         if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: key) }
+    }
+
+    func accept(_ prompt: ConfirmationQueue.BriefPrompt, openTasks: Set<UUID>) {
+        confirmedBriefs = confirmedBriefs.filter { openTasks.contains($0.key) }
+        confirmedBriefs[prompt.taskID] = prompt.id
+        save()
     }
 
     /// 計画日が変わっていれば、昨日の返事を消す。
     func enter(_ now: Date) {
         let day = Timestamp.planDay(now)
         guard today.day != day else { return }
+        releaseReason()
         today = Today(day: day)
+        startPrompt = nil
         note = nil
+        save()
+    }
+
+    func askAboutStart(_ target: FocusTarget, at now: Date, afterDecline: Bool = false) {
+        enter(now)
+        var asked = today.askedAboutStarts ?? []
+        guard asked.insert(target.nodeID).inserted else { return }
+        today.askedAboutStarts = asked
+        startPrompt = StartPrompt(target: target, afterDecline: afterDecline)
         save()
     }
 
@@ -83,6 +115,16 @@ final class DayReplies {
 
     func pausedTaskIDs(at now: Date) -> Set<UUID> {
         today.day == Timestamp.planDay(now) ? today.pausedTasks ?? [] : []
+    }
+
+    func deferredTeamOffers(at now: Date) -> Set<UUID> {
+        today.day == Timestamp.planDay(now) ? today.deferredTeamOffers ?? [] : []
+    }
+
+    func deferTeamOffer(_ id: UUID, at now: Date) {
+        enter(now)
+        today.deferredTeamOffers = deferredTeamOffers(at: now).union([id])
+        save()
     }
 
     func isPaused(_ task: TaskItem, at now: Date) -> Bool {
@@ -115,8 +157,7 @@ final class DayReplies {
     }
 
     func tiredAt(at now: Date) -> Date? {
-        guard case .tired(let at) = feeling(at: now) else { return nil }
-        return at
+        feeling(at: now)?.tiredAt
     }
 
     func restUntil(at now: Date) -> Date? {
@@ -140,6 +181,7 @@ final class DayReplies {
     func feel(_ feeling: Feeling, now: Date) {
         enter(now)
         today.feeling = feeling
+        today.feelingAt = CapacitySignals.enabled ? now : nil
         save()
     }
 
@@ -163,8 +205,10 @@ final class DayReplies {
     /// 端末に置いた返事を消す。
     func clear() {
         today = Today()
+        confirmedBriefs = [:]
         queue = []
         awaitingReason = nil
+        startPrompt = nil
         note = nil
         if let key { defaults.removeObject(forKey: key) }
     }
@@ -182,18 +226,10 @@ struct Reaction: Codable, Equatable {
         case notNow = "not_now"
     }
 
-    enum Reason: String, Codable, CaseIterable {
+    enum Reason: String, Codable {
         case noTime = "no_time"
         case wrongPlace = "wrong_place"
         case notFeeling = "not_feeling"
-
-        var label: String {
-            switch self {
-            case .noTime: "時間がない"
-            case .wrongPlace: "場所がちがう"
-            case .notFeeling: "気が乗らない"
-            }
-        }
     }
 
     var eventId = UUID()
@@ -205,10 +241,14 @@ struct Reaction: Codable, Equatable {
     let at: Date
 
     init(_ kind: Kind, to piece: DayDecision.Piece, at now: Date) {
-        actionId = piece.actionId
-        taskId = piece.taskId
+        self.init(kind, for: piece.target, minutes: piece.minutes, at: now)
+    }
+
+    init(_ kind: Kind, for target: FocusTarget, minutes: Int, at now: Date) {
+        actionId = target.nodeID
+        taskId = target.taskID
         self.kind = kind
-        plannedMinutes = piece.minutes
+        plannedMinutes = minutes
         at = now
     }
 }

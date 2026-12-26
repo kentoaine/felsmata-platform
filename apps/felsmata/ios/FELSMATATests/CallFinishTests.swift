@@ -206,7 +206,7 @@ struct CallFinishTests {
 
         let applied = await session.apply()
         #expect(!applied)
-        #expect(session.applyFailure == "サーバー 409 call_items_changed")
+        #expect(session.applyFailure == nil)
         #expect(session.phase == .review)
         #expect(session.items.map { $0.id.uuidString.lowercased() } == [otherID])
         #expect(await server.finishBodies.count == 2)
@@ -220,7 +220,7 @@ struct CallFinishTests {
         let store = try store(server)
         let session = resumed(store)
         store.activeCall = session
-        store.tab = .call
+        store.tab = .tasks
         await session.finish()
 
         let applied = await session.apply()
@@ -229,7 +229,7 @@ struct CallFinishTests {
         #expect(session.phase == .review)
         #expect(session.items.filter(\.on).map { $0.id.uuidString.lowercased() } == [itemID, otherID])
         #expect(store.activeCall === session)
-        #expect(store.tab == .call)
+        #expect(store.tab == .tasks)
     }
 
     @Test func memoryIsRememberedOnlyAfterTheServerApplies() async throws {
@@ -325,9 +325,9 @@ struct CallFinishTests {
         let store = try store(server)
 
         await store.refreshCalls()
-        let waiting = try #require(store.pendingReviews.first)
-        store.resumeReview(waiting)
-        let session = try #require(store.activeCall)
+        let waiting = try #require(store.confirmations.calls.first)
+        let session = CallSession(reviewing: waiting, store: store)
+        #expect(store.activeCall == nil)
         #expect(session.phase == .review)
         #expect(session.items.map(\.title) == ["英語のスライドを19時から", "図版を作る"])
         #expect(session.items.first?.note.hasPrefix("▶") == true)

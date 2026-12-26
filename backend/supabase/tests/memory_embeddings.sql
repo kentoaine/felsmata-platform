@@ -3,6 +3,10 @@ begin;
 do $$
 declare u uuid := md5('embedding-seed')::uuid; permission regprocedure;
 begin
+  if not exists (select from fm_memories where user_id = u) or exists (
+    select from fm_memories where user_id = u and (source <> 'call' or basis <> 'said'
+      or confirmed_at is distinct from created_at or last_used_at is not null or superseded_at is not null))
+    then raise exception '移行した記憶の由来・確認日時'; end if;
   if (select count(*) from pg_attribute where attname = 'embedding'
       and attrelid in ('public.fm_query_embeddings'::regclass,'public.fm_memory_embeddings'::regclass,
         'public.fm_task_embeddings'::regclass)
@@ -10,18 +14,19 @@ begin
     or (select extensions.vector_norm(embedding) from fm_memory_embeddings where memory_id = md5('embedded-fact')::uuid)
       is distinct from 5::float8
     or (select extensions.vector_norm(embedding) from fm_query_embeddings where user_id = u) is distinct from 5::float8
-    or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'task') <> 2
+    or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'task') <> 1
     or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'memory') <> 3
     or exists (select from fm_private.embedding_jobs where item_id in (md5('embedded-fact')::uuid, md5('seed-short')::uuid))
     or public.fm_claim_embedding(u, null) is not null then raise exception '型・既存データの移行または未同意分の扱いが違う'; end if;
   foreach permission in array array['fm_claim_embedding(uuid,uuid)'::regprocedure,
     'fm_finish_embedding(uuid,text,extensions.vector)'::regprocedure, 'fm_reserve_query_embeddings(uuid,int,text)'::regprocedure,
+    'fm_reserve_mcp_embeddings(text,int)'::regprocedure, 'fm_mcp_intake_memories(text)'::regprocedure,
     'fm_claim_memory_rank(uuid,uuid)'::regprocedure, 'fm_finish_memory_rank(uuid,int[])'::regprocedure] loop
     if has_function_privilege('anon', permission, 'execute') or has_function_privilege('authenticated', permission, 'execute')
       or not has_function_privilege('service_role', permission, 'execute') then raise exception '処理専用 RPC の権限 %', permission; end if;
   end loop;
   foreach permission in array array['fm_related_task_memories(uuid[],text[],text,int,text[])'::regprocedure,
-    'fm_memory_search_status(text)'::regprocedure] loop
+    'fm_memory_search_status(text)'::regprocedure, 'fm_use_memories(uuid[])'::regprocedure] loop
     if has_function_privilege('anon',permission,'execute') or has_function_privilege('service_role',permission,'execute')
       or not has_function_privilege('authenticated',permission,'execute') then raise exception '本人の RPC の権限 %', permission; end if;
   end loop;

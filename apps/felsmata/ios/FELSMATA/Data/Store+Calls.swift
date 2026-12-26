@@ -4,17 +4,25 @@ import GRDB
 /// 通話まわりの操作。通話を始める・まとめをやり直す・確かめていない項目を出す・反映した記憶を見て消す。
 extension Store {
     @discardableResult
-    func scheduleCalls(now: Date, background: Bool = false, suggestion: PlaceSuggestion.Trigger? = nil) async -> Bool {
+    func scheduleCalls(now: Date, background: Bool = false, suggestion: PlaceSuggestion.Trigger? = nil,
+                       promptChange: Bool = false) async -> Bool {
         guard !schedulingStopped, !Task.isCancelled else { return false }
         let previous = callScheduleWrite
-        let write = Task<Bool, Never> {
+        let write = Task<Bool, Never> { [self] in
             _ = await previous?.value
             guard !Task.isCancelled, !schedulingStopped else { return false }
             do {
                 if background { return try await refreshBackgroundSchedule(now: now, suggestion: suggestion) }
                 return try await writeCallSchedule(now: now)
             } catch {
-                if !Task.isCancelled { Self.logger.error("schedule_update_failed") }
+                guard !Task.isCancelled, !schedulingStopped else { return false }
+                Self.logger.error("schedule_update_failed")
+                if promptChange {
+                    callPrompts.didSync(false)
+                    if case APIClient.Failure.offline = error {
+                        callPrompts.retry.schedule { [weak self] in self?.syncCallPrompts() }
+                    }
+                }
                 return false
             }
         }
@@ -38,9 +46,11 @@ extension Store {
         if let place = rules.place, sources.currentPlace()?.current(at: now)?.scheduleLabel != place.label {
             rules.place = nil
         }
+        addCallPrompts(to: &rules, now: now)
         let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
         try Task.checkCancellation()
         guard !schedulingStopped else { return false }
+        callPrompts.didSync(true)
         let dates = EventEnd.times(events: upcoming, calls: placed.calls, profile: profile, blocks: lifeBlocks, now: now)
         try await EventEnd.schedule(dates, database: database)
         return true
@@ -63,55 +73,110 @@ extension Store {
     }
 
     /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話と、まだ確かめていない項目を拾う。
-    func refreshCalls(now: Date = .now) async {
+    func refreshCalls(now: Date = .now, including latest: PendingReview? = nil) async {
         do {
-            try database.removeTranscripts(before: now.addingTimeInterval(-Self.transcriptRetention))
+            unconfirmedAgreements = try database.refreshCallRecords(since: now.addingTimeInterval(-Self.transcriptRetention))
         } catch {
             Self.logger.error("transcript_cleanup_failed")
         }
         recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
-        let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
-        unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
-        let local = Set(unfinishedCalls.map(\.callId))
-        let pending = (try? await api.pendingCalls())?.calls ?? pendingReviews
-        pendingReviews = pending.filter { !local.contains($0.call.id.uuidString) && !$0.items.isEmpty }
+        let ended = Set(recentCalls.filter { $0.endedAt != nil }.map { $0.id.uuidString })
+        unfinishedCalls = ((try? database.transcripts()) ?? []).filter { !ended.contains($0.callId) }
+        var pending = (try? await api.pendingCalls())?.calls ?? serverReviews
+        if let latest, !pending.contains(where: { $0.call.id == latest.call.id }) {
+            pending.insert(latest, at: 0)
+        }
+        updatePendingReviews(pending)
     }
 
-    func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
-        guard activeCall == nil else { return }
-        if callKitID == nil, kind == .manual, profile?.needsAIIntroduction == true {
+    func checkAgreements(callID: UUID, at: Date, notes: [NotedItem], reviewed: [ReviewItem]) {
+        guard notes.contains(where: { $0.candidateId != nil }) else { return }
+        var accounted = Set(reviewed.compactMap(\.candidateID))
+        let titles = notes.compactMap { note -> String? in
+            guard let id = note.candidateId, accounted.insert(id).inserted else { return nil }
+            return note.title
+        }
+        guard !titles.isEmpty else { return dismissAgreements(callID) }
+        let notice = UnconfirmedAgreements(id: callID, at: at, titles: titles)
+        do { try database.queue.write { db in try notice.save(db) } }
+        catch { Self.logger.error("agreement_notice_save_failed") }
+        unconfirmedAgreements.removeAll { $0.id == callID }
+        unconfirmedAgreements.insert(notice, at: 0)
+    }
+
+    func dismissAgreements(_ id: UUID) {
+        guard unconfirmedAgreements.contains(where: { $0.id == id }) else { return }
+        do {
+            _ = try database.queue.write { db in try UnconfirmedAgreements.deleteOne(db, key: id) }
+            unconfirmedAgreements.removeAll { $0.id == id }
+        } catch { Self.logger.error("agreement_notice_remove_failed") }
+    }
+
+    private func updatePendingReviews(_ calls: [PendingReview]) {
+        let local = Set(unfinishedCalls.map(\.callId))
+        pendingReviews = includingLocalReviews(in: calls).filter { !local.contains($0.call.id.uuidString) && !$0.items.isEmpty }
+    }
+
+    func refreshedReview(callID: UUID, keeping items: [ReviewItem]) async throws -> [ReviewItem] {
+        let pending = try await api.pendingCalls()
+        updatePendingReviews(pending.calls)
+        await refreshContext()
+        let latest = pending.calls.first { $0.call.id == callID }
+        let current = latest.map { reviewItems($0.items, for: $0.call) } ?? []
+        return current + items.filter { $0.localBlock != nil }
+    }
+
+    func answerCall(_ invitation: CallInvitation, id: UUID) {
+        guard !schedulingStopped else { return CallKitService.shared.end(id) }
+        switch activeCall?.phase {
+        case .connecting, .talking: return CallKitService.shared.end(id)
+        case .review, .failed, .wrappingUp: activeCall = nil
+        case nil: break
+        }
+        beginCall(CallSession(kind: invitation.kind, store: self, callKitID: id, invitation: invitation), incoming: true)
+    }
+
+    func closeCall(_ session: CallSession) {
+        if activeCall === session { activeCall = nil }
+    }
+
+    func startCall(_ kind: CallKind = .manual) {
+        guard activeCall == nil, !schedulingStopped else { return }
+        if kind == .manual, profile?.needsAIIntroduction == true {
             showsAIIntroduction = true
             return
         }
+        beginCall(CallSession(kind: kind, store: self), incoming: false)
+    }
+
+    private func beginCall(_ session: CallSession, incoming: Bool) {
         showsAIIntroduction = false
-        let session = CallSession(kind: kind, store: self, callKitID: callKitID)
-        let outcome = recordCallOutcome(kind: kind, response: .answered, at: .now, save: callKitID != nil)
+        let outcome = recordCallOutcome(kind: session.kind, response: .answered, at: .now, save: incoming)
         callFeedback = (session.id, outcome)
         activeCall = session
         Task { await updateQuestionNotice() }
-        Task { await session.start() }
+        Task { await session.start(requestMicrophone: sources.requestMicrophone) }
     }
 
     func resumeCall(_ record: TranscriptRecord) {
-        guard activeCall == nil else { return }
+        guard activeCall == nil, !summarizingCallIDs.contains(record.callId) else { return }
         let session = CallSession(resuming: record, store: self)
         activeCall = session
         Task { await session.finish() }
     }
 
-    func resumeReview(_ pending: PendingReview) {
-        guard activeCall == nil else { return }
-        activeCall = CallSession(reviewing: pending, store: self)
-    }
-
     func memories() async throws -> [MemoryDTO] {
+        let owner = profile?.userId
         let response: MemoriesResponse = try await api.get("/v1/memories")
+        guard !schedulingStopped, owner == profile?.userId else { return [] }
+        do { try memory.identify(response.memories) }
+        catch { Self.logger.error("memory_identity_update_failed") }
         return response.memories
     }
 
     func forget(_ memory: MemoryDTO) async throws {
         try await api.delete("/v1/memories/\(memory.id.uuidString)")
-        try self.memory.remember(changes: [.init(before: memory.body)])
+        try self.memory.remember(changes: [.init(before: memory.body, beforeID: memory.id)])
     }
 
     func callEndedBySystem(_ callKitID: UUID) {

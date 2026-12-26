@@ -77,6 +77,13 @@ struct TranscriptRecord: Codable, FetchableRecord, PersistableRecord {
     var noted: [NotedItem]?
 }
 
+struct UnconfirmedAgreements: Codable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "unconfirmedAgreements"
+    let id: UUID
+    let at: Date
+    let titles: [String]
+}
+
 struct MemoryRecord: Codable, Equatable, FetchableRecord, MutablePersistableRecord {
     static let databaseTableName = "memory"
 
@@ -85,6 +92,7 @@ struct MemoryRecord: Codable, Equatable, FetchableRecord, MutablePersistableReco
     var body: String
     var model: String
     var vector: Data
+    var serverId: UUID?
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
@@ -230,6 +238,27 @@ final class LocalDatabase: Sendable {
                 table.add(column: "restingHeartRateSource", .text)
             }
         }
+        migrator.registerMigration("memoryServerId") { db in
+            try db.alter(table: MemoryRecord.databaseTableName) { $0.add(column: "serverId", .blob) }
+        }
+        migrator.registerMigration("unconfirmedAgreements") { db in
+            try db.create(table: UnconfirmedAgreements.databaseTableName) { table in
+                table.primaryKey("id", .blob)
+                table.column("at", .datetime).notNull()
+                table.column("titles", .text).notNull()
+            }
+        }
+        migrator.registerMigration("localCallReview") { db in
+            try db.create(table: LocalCallReview.databaseTableName) { table in
+                table.primaryKey("id", .blob)
+                table.column("at", .datetime).notNull()
+                table.column("kind", .text).notNull()
+                table.column("items", .text).notNull()
+            }
+        }
+        migrator.registerMigration("unfinishedCallMarker") { db in
+            try db.alter(table: TranscriptRecord.databaseTableName) { $0.add(column: "callBrainToken", .text) }
+        }
         return migrator
     }
 
@@ -260,14 +289,25 @@ final class LocalDatabase: Sendable {
         }
     }
 
-    func save(_ transcript: TranscriptRecord) throws {
-        try queue.write { db in try transcript.save(db) }
+    func save(_ transcript: TranscriptRecord, callBrainToken: String? = nil) throws {
+        try queue.write { db in
+            try transcript.save(db)
+            try TranscriptRecord.filter(key: transcript.callId).updateAll(db, Column("callBrainToken").set(to: callBrainToken))
+        }
+    }
+
+    func callBrainToken(for callId: String) throws -> String? {
+        try queue.read { db in
+            try TranscriptRecord.filter(key: callId).select(Column("callBrainToken"), as: String.self).fetchOne(db)
+        }
     }
 
     /// この端末に記録が残っている通話。新しい順。
-    func transcripts(callIds: [UUID]) throws -> [TranscriptRecord] {
+    func transcripts(callIds: [UUID]? = nil) throws -> [TranscriptRecord] {
         try queue.read { db in
-            try TranscriptRecord.filter(callIds.map(\.uuidString).contains(Column("callId"))).order(Column("at").desc).fetchAll(db)
+            var records = TranscriptRecord.order(Column("at").desc)
+            if let callIds { records = records.filter(callIds.map(\.uuidString).contains(Column("callId"))) }
+            return try records.fetchAll(db)
         }
     }
 
@@ -275,9 +315,13 @@ final class LocalDatabase: Sendable {
         _ = try queue.write { db in try TranscriptRecord.deleteOne(db, key: callId.uuidString) }
     }
 
-    /// 送れずに残した文字起こしは、やり直しのための一時置き。期限を過ぎたら消す。
-    func removeTranscripts(before date: Date) throws {
-        _ = try queue.write { db in try TranscriptRecord.filter(Column("at") < date).deleteAll(db) }
+    func refreshCallRecords(since date: Date) throws -> [UnconfirmedAgreements] {
+        try queue.write { db in
+            try TranscriptRecord.filter(Column("at") < date).deleteAll(db)
+            try UnconfirmedAgreements.filter(Column("at") < date).deleteAll(db)
+            try LocalCallReview.filter(Column("at") < date).deleteAll(db)
+            return try UnconfirmedAgreements.order(Column("at").desc).fetchAll(db)
+        }
     }
 
     func record(_ outcome: CallOutcome) throws -> CallOutcome {
@@ -306,9 +350,12 @@ final class LocalDatabase: Sendable {
         try queue.read { db in try LifeBlock.order(Column.rowID).fetchAll(db) }
     }
 
-    func save(_ block: LifeBlock) throws {
+    func save(_ block: LifeBlock, replacing previous: UUID? = nil) throws {
         guard block.isValid else { throw LifeSettingsError.invalidSchedule }
-        try queue.write { db in try block.save(db) }
+        try queue.write { db in
+            if let previous, previous != block.id { try LifeBlock.deleteOne(db, key: previous) }
+            try block.save(db)
+        }
     }
 
     func removeLifeBlock(id: UUID) throws {
@@ -331,6 +378,8 @@ final class LocalDatabase: Sendable {
         try queue.write { db in
             try DailyMetrics.deleteAll(db)
             try TranscriptRecord.deleteAll(db)
+            try UnconfirmedAgreements.deleteAll(db)
+            try LocalCallReview.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try CallOutcome.deleteAll(db)
             try SavedPlace.deleteAll(db)

@@ -295,3 +295,53 @@ it.each(["discord", "line"])("%s の送信結果が不明なら再送せず、�
   expect(log).not.toHaveBeenCalled();
   expect(warn).not.toHaveBeenCalled();
 });
+
+it.each(["discord", "line"])("%s が転送を返したら追わず、送信結果は不明として再送しない", async name => {
+  const { provider, db } = mockConnector({ target: [name === "line" ? lineTarget : target] },
+    new Response(null, { status: 302, headers: { Location: "https://elsewhere.example/" } }));
+  const res = await send("POST", list + "/" + name + "/messages", message());
+  expect([res.status, await res.json()]).toEqual([502, { error: name + "_delivery_unknown" }]);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(bodyOf(db, "_finish").p_result).toBe("unknown");
+});
+
+const meetingId = crypto.randomUUID();
+const meeting = {
+  title: "進行の相談", start_at: "2026-12-29T14:30:00Z", end_at: "2026-12-29T15:30:00Z", action_id: crypto.randomUUID(),
+};
+
+it.each(["discord", "line"])("%s の無理ぽでは本人の会議を照合し、題名・日時を含めてから送信結果を記録する", async name => {
+  const input = { ...message("今回は欠席します。"), meetingId, kind: "decline" };
+  const { db, provider } = mockConnector({
+    "rpc/fm_group_connector_send_begin": [{ ...sending, meeting }], target: [name === "line" ? lineTarget : target],
+  }, Response.json({}));
+  const response = await send("POST", list + "/" + name + "/messages", input);
+  expect(response.status).toBe(204);
+  expect(bodyOf(db, "_send_begin")).toEqual({
+    p_group_id: groupId, p_provider: name, p_send_id: input.sendId, p_revision: 3, p_meeting_id: meetingId, p_kind: "decline",
+  });
+  const posted = JSON.stringify(bodyOf(provider, name === "line" ? "/push" : "/messages"));
+  for (const value of ["進行の相談", "2026-12-29 23:30", "2026-12-30 00:30", "今回は欠席します。"]) expect(posted).toContain(value);
+  for (const value of [meetingId, userId, groupId, meeting.action_id]) expect(posted).not.toContain(value);
+  expect(bodyOf(db, "_finish")).toEqual({ p_provider: name, p_send_id: input.sendId, p_result: "sent" });
+});
+
+it("サーバーの会議情報がない場合や参照を加えると文字数を超える場合は投稿せず、登録した操作を失敗で終える", async () => {
+  for (const [reference, status] of [[null, 502], [meeting, 400]] as const) {
+    const { db, provider } = mockConnector({ "rpc/fm_group_connector_send_begin": [{ ...sending, meeting: reference }] });
+    const input = { ...message("文".repeat(1960)), meetingId, kind: "reschedule" };
+    expect((await send("POST", discord + "/messages", input)).status).toBe(status);
+    expect(provider).not.toHaveBeenCalled();
+    expect(bodyOf(db, "_finish")).toMatchObject({ p_result: "failed" });
+  }
+});
+
+it("会議と連絡種別は両方を必須にし、代理回答やチーム外からの題名の注入を拒む", async () => {
+  const { db, provider } = mockConnector();
+  for (const fields of [{ meetingId }, { kind: "async" }, { meetingId, kind: "attending" },
+    { meetingId, kind: "decline", userId }, { meetingId, kind: "async", title: "題名" }]) {
+    expect((await send("POST", discord + "/messages", { ...message(), ...fields })).status).toBe(400);
+  }
+  expect(db).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
+});

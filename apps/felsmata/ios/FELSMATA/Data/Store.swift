@@ -11,12 +11,13 @@ final class Store {
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
     let reminderAccess = ReminderAccess()
+    let callPrompts: CallPrompts
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
     @ObservationIgnored private(set) lazy var replies = DayReplies(owner: database.owner)
     @ObservationIgnored private(set) lazy var questionNotices = QuestionNotices(owner: database.owner)
-    /// 通知から開いた質問。ホームの一番上に置く。
-    var openedQuestion: String?
+    var showsConfirmations = false
     let focusTracker: FocusTracker
+    var focusStartNotice: String?
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
     var showsSettings = false
@@ -34,6 +35,10 @@ final class Store {
     var profile: ProfileDTO? {
         didSet {
             updateFocusPlaceAccess()
+            if profile?.allowsAdditionalAI != true || oldValue?.userId != profile?.userId {
+                intake.introductions.removeAll()
+                intake.firstReview = nil
+            }
             if profile?.allowsAdditionalAI == false { IntroductionReceipts(owner: database.owner)?.clear() }
         }
     }
@@ -42,9 +47,14 @@ final class Store {
     var condition: ConditionEstimate?
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
+    var summarizingCallIDs: Set<String> = []
     var unfinishedCalls: [TranscriptRecord] = []
+    var unconfirmedAgreements: [UnconfirmedAgreements] = []
     var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
+    #if DEBUG
+    var sampleReminder: FocusReminders.Reminder?
+    #endif
     var callFeedback: (sessionID: UUID, outcome: CallOutcome)?
     var isLoaded = false
     var failed = false
@@ -73,6 +83,7 @@ final class Store {
     @ObservationIgnored var schedulingStopped = false {
         didSet {
             guard schedulingStopped else { return }
+            callPrompts.retry.cancel()
             placeSuggestions.clear()
             Task { await questionNotices.update(nil, task: nil, hours: nil, now: sources.now()) }
         }
@@ -86,6 +97,7 @@ final class Store {
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
         self.api = api
+        callPrompts = CallPrompts(owner: database.owner)
         focusTracker = FocusTracker(api: api, owner: database.owner)
         self.database = database
         self.sources = sources
@@ -93,9 +105,6 @@ final class Store {
     }
 
     var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
-
-    var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
-    var lastCall: CallDTO? { recentCalls.first { $0.endedAt != nil } }
 
     func task(_ id: UUID) -> TaskItem? {
         tasks.first { $0.id == id }
@@ -108,7 +117,7 @@ final class Store {
     // MARK: - 読み込み
 
     func load() async {
-        releaseReaction()
+        sendReactions()
         if reminderAccess.status == nil { await updateReminderAccess() }
         await updateTaskList { [self] in await loadTaskList() }
         guard isLoaded, !failed, !Task.isCancelled else { return }
@@ -139,10 +148,9 @@ final class Store {
 
     func calendarChanged(now: Date = .now) async {
         guard profile != nil else { return }
-        async let calls = scheduleCalls(now: now)
         readPlanCalendar(now: now)
-        await refreshPlan(now: now)
-        _ = await calls
+        await refreshPlan(now: now, syncCalls: false)
+        await scheduleCalls(now: now)
     }
 
     func readPlanCalendar(now: Date) {
@@ -158,7 +166,7 @@ final class Store {
         dayReads += 1
         defer { dayReads -= 1 }
         let now = now ?? sources.now()
-        let calendar = Calendar.current
+        let calendar = Timestamp.localCalendar
         let startOfDay = calendar.startOfDay(for: now)
         let awakeFrom = startOfDay.addingTimeInterval(TimeInterval(profile.wakeMinutes * 60))
         let awakeTo = startOfDay.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
@@ -221,7 +229,7 @@ final class Store {
         await updateCondition(estimates.daily, at: now, displaying: estimates.current)
         guard !Task.isCancelled, !schedulingStopped else { return }
         await refreshLookahead(now: now)
-        await refreshPlan(now: now)
+        await refreshPlan(now: now, syncCalls: false)
         await scheduleCalls(now: now)
     }
 
@@ -348,15 +356,19 @@ final class Store {
 
     func accept(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
-        attempt { [self] in
-            mergeTasks([try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open"))])
-            await refreshPlan()
-        }
+        attempt { [self] in try await reply(to: item, accept: true) }
     }
 
     func drop(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
-        attempt { [self] in
+        attempt { [self] in try await reply(to: item, accept: false) }
+    }
+
+    func reply(to item: InboxItem, accept: Bool) async throws {
+        if accept {
+            mergeTasks([try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open"))])
+            await refreshPlan()
+        } else {
             try await api.delete("/v1/tasks/\(item.id.uuidString)")
             removeTask(item.id)
         }

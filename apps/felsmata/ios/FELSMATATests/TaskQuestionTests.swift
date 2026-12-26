@@ -166,19 +166,21 @@ private actor FailFirstAnswer {
 
 @MainActor
 extension TaskListingTests {
-    @Test func aCollapsedTaskOffersOneOptionalQuestion() async throws {
+    @Test(arguments: [false, true])
+    func onlyTheConfirmationQueueOffersTaskQuestions(expanded: Bool) async throws {
         let store = try #require(SampleData.store(server: SampleServer()))
         await store.load()
         let task = try #require(store.tasks.first { !$0.questions.isEmpty && !$0.isDone })
         let first = try #require(task.questions.first)
-        let card = TaskCard(task: task, isOpen: false, undo: nil, swipe: .constant(.closed), toggle: {}, retain: {})
+        let card = TaskCard(task: task, isOpen: expanded, undo: nil, swipe: .constant(.closed), toggle: {}, retain: {})
             .environment(store).environment(\.accessibilityEnabled, true)
         let (window, host) = try mounted(card, height: 480)
         defer { window.isHidden = true }
         let elements = accessibilityElements(in: host.view)
-        let button = try #require(elements.first { $0.accessibilityLabel == task.title })
-        #expect(button.accessibilityHint == "詳細で回答できます。\(first.text)")
+        #expect(elements.contains { $0.accessibilityLabel == task.title })
+        #expect(!elements.contains { $0.accessibilityHint?.contains(first.text) == true })
         #expect(!elements.contains { $0.accessibilityLabel == first.text })
+        #expect(store.confirmations.taskPrompts.contains { $0.taskID == task.id && $0.question == first })
     }
 
     @Test(arguments: [false, true])
@@ -192,9 +194,10 @@ extension TaskListingTests {
         await store.load()
         let task = try #require(store.tasks.first { !$0.questions.isEmpty })
         let question = try #require(task.questions.first)
-        let details = TaskDetails(task: task, beforeEditingActions: {})
+        let prompt = try #require(store.confirmations.taskPrompts.first { $0.id == question.id })
+        let confirmation = TaskQuestionConfirmation(prompt: prompt)
             .environment(store).environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(details, height: 750)
+        let (window, host) = try mounted(confirmation, height: 480)
         defer { window.isHidden = true }
         func element(_ label: String) -> NSObject? {
             host.view.layoutIfNeeded()
@@ -213,5 +216,6 @@ extension TaskListingTests {
         }, object: nil)
         try #require(await XCTWaiter.fulfillment(of: [sent], timeout: 5) == .completed)
         #expect(element(message) == nil)
+        #expect(!store.confirmations.taskPrompts.contains { $0.id == question.id })
     }
 }

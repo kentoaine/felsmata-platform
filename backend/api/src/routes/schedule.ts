@@ -4,18 +4,25 @@ import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { profileRow } from "../models";
+import { nextStep } from "../ring-decision";
 import { callRulesInput, schedulerFor } from "../scheduler";
 import { allowsAutomaticCalls, hasAIConsent } from "./profile";
 
 const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
 const device = zValidator("json", z.object({ token }));
-const registration = zValidator("json", z.object({ token, environment: z.enum(["sandbox", "production"]).default("production") }));
+const registration = zValidator("json", z.object({
+  token, environment: z.enum(["sandbox", "production"]).default("production"), deviceId: z.uuid().toLowerCase().optional(),
+}));
+const notStarted = z.strictObject({
+  actionId: z.uuid().toLowerCase(), reason: z.enum(Object.keys(nextStep) as (keyof typeof nextStep)[]).optional(),
+});
+const ringResponse = z.strictObject({ callId: z.uuid().toLowerCase(), response: z.enum(["answered", "declined", "missed"]) });
 
 function devices(channel: "voip" | "push") {
   return new Hono<AppEnv>()
     .put("/", registration, async (c) => {
-      const { token, environment } = c.req.valid("json");
-      await schedulerFor(c.env, c.var.user.userId).setDevice(token, environment, channel);
+      const { token, environment, deviceId } = c.req.valid("json");
+      await schedulerFor(c.env, c.var.user.userId).setDevice(token, environment, channel, deviceId);
       return c.body(null, 204);
     })
     .delete("/", device, async (c) => {
@@ -53,6 +60,21 @@ export const schedule = new Hono<AppEnv>()
   .delete("/calls/schedule", async (c) => {
     await schedulerFor(c.env, c.var.user.userId).clear();
     return c.body(null, 204);
+  })
+  .delete("/calls/quiet", async (c) => {
+    await schedulerFor(c.env, c.var.user.userId).resumeCalls();
+    return c.body(null, 204);
+  })
+  .post("/calls/not-started", zValidator("json", notStarted), async c => {
+    const input = c.req.valid("json");
+    const next = await schedulerFor(c.env, c.var.user.userId).notStarted(input);
+    if (!next) return c.json({ error: "action_not_found" }, 404);
+    return c.json({ next });
+  })
+  .post("/calls/ring-response", zValidator("json", ringResponse), async c => {
+    const { callId, response } = c.req.valid("json");
+    const found = await schedulerFor(c.env, c.var.user.userId).ringResponse(callId, response);
+    return found ? c.body(null, 204) : c.json({ error: "ring_not_found" }, 404);
   })
   .post("/calls/ring-test", zValidator("json", z.object({ afterSeconds: z.number().int().min(5).max(600).default(60) })), async (c) => {
     return c.json({ at: await schedulerFor(c.env, c.var.user.userId).ringTest(c.req.valid("json").afterSeconds) }, 202);

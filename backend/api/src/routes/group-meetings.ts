@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { groupFilter, groupParam, noStore, one, validate } from "../group-http";
+import { attendance } from "../group-load";
 import { HttpError } from "../http";
 
 const uuid = z.uuid();
@@ -25,8 +26,7 @@ function validDuration({ start_at, end_at }: { start_at?: string; end_at?: strin
   return duration > 0 && duration <= 86_400_000;
 }
 const googleEventKey = z.string().regex(/^[0-9a-f]{64}$/);
-const create = fields.extend({ google_event_key: googleEventKey.optional() })
-  .refine(validDuration).refine(values => !values.google_event_key || !values.participant_ids?.length);
+const create = fields.extend({ google_event_key: googleEventKey.optional() }).refine(validDuration);
 const patch = fields.partial().refine(values => Object.keys(values).length > 0).refine(validDuration);
 const query = z.strictObject({
   from: timestamp.optional(), to: timestamp.optional(),
@@ -34,7 +34,6 @@ const query = z.strictObject({
   offset: z.coerce.number().int().min(0).default(0),
 });
 const saved = z.object({ id: uuid });
-const attendance = z.enum(["attending", "declined", "async"]).nullable();
 const reply = z.strictObject({ attendance, previous: attendance.optional() });
 const meeting = z.object({
   id: uuid, group_id: uuid, title: z.string(), start_at: timestamp, end_at: timestamp, meeting_url: meetingUrl.nullable(),

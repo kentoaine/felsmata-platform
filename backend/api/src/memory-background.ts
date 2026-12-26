@@ -2,11 +2,11 @@ import type { Context } from "hono";
 import { hasAIConsent } from "./ai-consent";
 import type { AppEnv } from "./auth";
 import { memoryService } from "./connector-service";
-import type { Db } from "./db";
 import type { Env } from "./env";
+import { withinDeadline } from "./http";
 import { scoreMemories, taskEmbeddingText } from "./memory-ranking";
-import { cacheRow, embedMissingQueries, type Query, type ReserveQueries } from "./query-embeddings";
-import { canSendToSarashina, embed, EMBEDDING_MODEL } from "./sarashina";
+import type { ReserveQueries } from "./query-embeddings";
+import { embeddingInput, embed } from "./sarashina";
 
 type Service = NonNullable<ReturnType<typeof memoryService>>;
 type Scope = Parameters<Service["claimEmbedding"]>[0];
@@ -16,8 +16,11 @@ async function indexRows(env: Env, service: Service, scope: Scope, signal: Abort
     const attempt = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
     const job = await service.claimEmbedding(scope, attempt);
     if (!job || !hasAIConsent(job)) return;
-    const text = job.kind === "memory" ? job.body : taskEmbeddingText(job);
-    if (!text || !canSendToSarashina(text)) {
+    if (job.kind === "task" && job.task_status !== "open") return;
+    const text = job.kind === "task" ? taskEmbeddingText(job)
+      : job.confirmed_at && !job.superseded_by && !job.superseded_at && (job.context_kind === "way" || job.context_kind === "fact")
+        ? embeddingInput(job.body, job.display_name) : undefined;
+    if (!text) {
       await service.finishEmbedding(job.ticket, null, attempt);
       continue;
     }
@@ -34,7 +37,7 @@ async function rankRows(env: Env, service: Service, scope: Scope, signal: AbortS
     const job = await service.claimRank(scope, attempt);
     if (!job) return;
     if ("unchanged" in job) continue;
-    if (!hasAIConsent(job)) return;
+    if (!hasAIConsent(job) || job.task_status !== "open") return;
     const scores = await scoreMemories(env, job, job.candidates, attempt);
     await service.finishRank(job.ticket, scores, attempt);
   }
@@ -53,32 +56,21 @@ export function indexAfterSave(c: Context<AppEnv>, mcpTaskId?: string) {
   c.executionCtx.waitUntil(processJobs(c.env, service, scope, false));
 }
 
+export async function indexTaskForDecomposition(env: Env, taskId: string, signal: AbortSignal) {
+  const service = memoryService(env);
+  if (service && env.SARASHINA_API_KEY?.trim()) await indexRows(env, service, { taskId }, signal, 1);
+}
+
 export async function catchUpMemoryIndex(env: Env) {
   const service = memoryService(env);
   if (service && env.SARASHINA_API_KEY?.trim()) await processJobs(env, service, {}, true);
 }
 
 export function reserveMcpQueries(env: Env, tokenHash: string): ReserveQueries {
-  return (count, signal) => memoryService(env)?.reserveQueries({ tokenHash }, count, signal) ?? Promise.resolve(0);
+  return (count, signal) => memoryService(env)?.reserveQueries(tokenHash, count, signal) ?? Promise.resolve(null);
 }
 
-async function cacheEventQueries(db: Db, env: Env, userId: string, service: Service, queries: Query[]) {
-  const signal = AbortSignal.timeout(8000);
-  const filter = `model=eq.${EMBEDDING_MODEL}&text_hash=in.(${queries.map(q => q.hash).join(",")})`;
-  const used_at = new Date().toISOString();
-  const hits = await db.update("fm_query_embeddings", filter, { used_at }, cacheRow, "text_hash", signal);
-  const rows = await embedMissingQueries(env, queries, hits, signal,
-    (count, attempt) => service.reserveQueries({ userId }, count, attempt));
-  const values = rows.map(({ text_hash, embedding }) => ({
-    text_hash, model: EMBEDDING_MODEL, used_at, embedding: JSON.stringify(embedding),
-  }));
-  if (values.length && !signal.aborted) {
-    await db.upsert("fm_query_embeddings", "user_id,text_hash,model", values, cacheRow, "text_hash", signal);
-  }
-}
-
-export function warmEventQueries(c: Context<AppEnv>, queries: Query[]) {
-  const service = memoryService(c.env);
-  if (!queries.length || !service || !c.env.SARASHINA_API_KEY?.trim()) return;
-  c.executionCtx.waitUntil(cacheEventQueries(c.var.db, c.env, c.var.user.userId, service, queries).catch(() => undefined));
+export async function mcpIntakeMemories(env: Env, tokenHash: string) {
+  const service = memoryService(env);
+  if (service) return withinDeadline(1000, signal => service.readIntake(tokenHash, signal));
 }

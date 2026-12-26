@@ -133,13 +133,13 @@ struct IncomingCallPlanTests {
 struct RingTimeoutTests {
     @Test func elapsedAfterRingingUntilDeadline() async {
         let deadline = ContinuousClock.now + .milliseconds(5)
-        let elapsed = await CallKitService.ringTimeoutElapsed(until: deadline)
+        let elapsed = await CallKitService.deadlineElapsed(until: deadline)
         #expect(elapsed)
         #expect(ContinuousClock.now >= deadline)
     }
 
     @Test func cancellationDoesNotCountAsElapsed() async {
-        let timeout = Task { await CallKitService.ringTimeoutElapsed(until: .now + .seconds(1)) }
+        let timeout = Task { await CallKitService.deadlineElapsed(until: .now + .seconds(1)) }
         timeout.cancel()
         let elapsed = await timeout.value
         #expect(!elapsed)

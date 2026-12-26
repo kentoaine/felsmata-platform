@@ -83,12 +83,13 @@ describe("POST /v1/focus-sessions", () => {
     expect(writes).toMatchObject([{ p_planned_minutes: 25 }]);
   });
 
-  it("始めたときだけ着信の予定に知らせ、終わりの記録では知らせない", async () => {
+  it("旧形式でも着信の予定に開始と終了を分けて知らせる", async () => {
     const { post, scheduler } = endpoint();
     await post(started);
     vi.setSystemTime(new Date(endedAt));
     await post({ ...started, endedAt, completed: true });
     expect(scheduler.focusStarts).toEqual([Date.parse(startedAt)]);
+    expect(scheduler.focusEnds).toEqual([{ at: Date.parse(startedAt), endedAt: Date.parse(endedAt) }]);
   });
 
   it.each(["timer_done", "action_done", "stopped", "abandoned"])(
@@ -112,6 +113,7 @@ describe("POST /v1/focus-sessions", () => {
         { ...common, p_ended_at: end, p_completed: endReason === "action_done", p_paused_seconds: 120, p_end_reason: endReason },
       ]);
       expect(scheduler.focusStarts).toEqual([Date.parse(startedAt)]);
+      expect(scheduler.focusEnds).toEqual([{ at: Date.parse(startedAt), actionId: stepId, endedAt: Date.parse(end) }]);
     },
   );
 
@@ -151,6 +153,8 @@ describe("POST /v1/focus-sessions", () => {
     const { post, scheduler } = endpoint(false);
     expect((await post({ taskId, nodeId: stepId, startedAt })).status).toBe(404);
     expect(scheduler.focusStarts).toEqual([]);
+    expect((await post({ taskId, nodeId: stepId, startedAt, endedAt, endReason: "action_done" })).status).toBe(404);
+    expect(scheduler.focusEnds).toEqual([]);
   });
 
   it.each([

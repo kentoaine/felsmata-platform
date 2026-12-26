@@ -6,34 +6,9 @@ extension Store {
         return plan
     }
 
-    func visibleSpread(for task: TaskItem) -> SpreadDTO? {
-        let now = sources.now()
-        guard !task.isDone,
-              let spread = currentPlan(at: now)?.spread?.first(where: { $0.matches(task) }),
-              let remaining = spread.remainingActions, remaining > 0,
-              !replies.isPaused(task, at: now) || !spread.days.contains(where: { $0.date == Timestamp.planDay(now) })
-        else { return nil }
-        return spread
-    }
-
     func dayPlan(for task: TaskItem) -> TaskDayPlan? {
         let now = sources.now()
         return TaskDayPlan(task: task, plan: currentPlan(at: now), now: now, paused: replies.isPaused(task, at: now))
-    }
-
-    func horizonLine(_ goal: TaskHorizon.Goal) -> String {
-        if let risk = shortage(for: goal.id) {
-            return HomeCopy.shortage(risk, title: goal.title, now: sources.now()).detail
-        }
-        guard !goal.state.needsAttention, let task = task(goal.id),
-              let row = dayPlan(for: task)?.firstFuture else { return goal.summary }
-        return (goal.isTentative ? "仮案　" : "") + row.day + "　" + row.text
-    }
-
-    var taskHorizon: TaskHorizon {
-        let now = sources.now()
-        let declined = Set(replies.exclusions(for: tasks, at: now).map(\.actionId))
-        return TaskHorizon(tasks: tasks, plan: currentPlan(at: now), now: now, declined: declined)
     }
 
     func nextStep(for task: TaskItem) -> TaskNode? {
@@ -60,7 +35,7 @@ extension Store {
     }
 
     @discardableResult
-    func refreshPlan(now: Date? = nil, reloadingTasks: Bool = false, recoveryOnly: Bool = false) async -> Bool {
+    func refreshPlan(now: Date? = nil, reloadingTasks: Bool = false, recoveryOnly: Bool = false, syncCalls: Bool = true) async -> Bool {
         guard !Task.isCancelled, !schedulingStopped else { return false }
         let now = now ?? sources.now()
         if recoveryOnly {
@@ -85,7 +60,7 @@ extension Store {
         }
         let activeRequest = planRequest
         let adjustment = recoveryAdjustment(at: now)
-        let body = planRequestBody(now: now)
+        let body = planRequestBody(now: now, for: .today)
         async let result: DayPlanDTO? = try? api.send("POST", "/v1/plan/today", body.input)
         if reloadingTasks && !needsListFirst { list = try? await api.get("/v1/tasks") }
         let response = await result
@@ -97,11 +72,27 @@ extension Store {
         }
         adopt(day, from: body.schedule, now: now, tasks: needsListFirst ? nil : list)
         recoverySync.applied = adjustment
+        await syncPlanReminders(at: now, syncCalls: syncCalls)
+        return !Task.isCancelled && !schedulingStopped
+    }
+
+    func syncPlanReminders(at now: Date, syncCalls: Bool = true) async {
+        guard !schedulingStopped else { return }
         if let owner = database.owner {
-            await FocusReminders.schedule(plan: plan, tasks: reminderRows(taskRows, at: now), owner: owner, focusing: focus != nil)
+            await FocusReminders.schedule(plan: reminderPlan(at: now), tasks: reminderRows(taskRows, at: now),
+                                          owner: owner, focusing: !focusTracker.canStart)
         }
         await updateQuestionNotice()
-        return !Task.isCancelled && !schedulingStopped
+        if syncCalls && sharesCallPlan { await scheduleCalls(now: now) }
+    }
+
+    func reminderPlan(at now: Date) -> DayPlanDTO? {
+        guard var day = currentPlan(at: now) else { return nil }
+        let declined = replies.declinedActions(at: now)
+        day.blocks.removeAll { block in
+            declined.contains { $0.actionId == block.stepId && block.startDate < $0.until }
+        }
+        return day
     }
 
     func reminderRows(_ rows: [TaskDTO], at now: Date) -> [TaskDTO] {
@@ -117,7 +108,7 @@ extension Store {
     private func planUnavailable(at now: Date, rows: [TaskDTO]) async {
         planFailed = true
         if let owner = database.owner, isLoaded || !rows.isEmpty {
-            await FocusReminders.schedule(plan: nil, tasks: reminderRows(rows, at: now), owner: owner, focusing: focus != nil)
+            await FocusReminders.schedule(plan: nil, tasks: reminderRows(rows, at: now), owner: owner, focusing: !focusTracker.canStart)
         }
         await updateQuestionNotice()
     }

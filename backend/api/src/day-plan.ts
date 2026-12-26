@@ -1,7 +1,7 @@
 import {
-  DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, STEP_MINUTES,
-  withoutInterval, type Block, type ConditionAxes, type DayDecision, type EngineTask, type FreeWindow, type MealClockMinutes,
-  type PlacementHabit, type PlacementReasonKey, type Rest,
+  DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, STEP_MINUTES, summarizeCapacity,
+  withoutInterval, type Block, type ConditionAxes, type DayDecision, type EngineInput, type EngineTask, type FreeWindow, type MealClockMinutes,
+  type CapacitySignals, type LegacyCapacityInput, type PlacementHabit, type PlacementReasonKey, type Projection,
 } from "@felsmata/rhythm";
 import { loadFor } from "./action-works";
 import { callSlotDay, type CallSlotContext } from "./call-slots";
@@ -45,7 +45,8 @@ export type PlacedEvent = BusyInterval & { place?: PlaceTag };
 export interface PlaceStay extends PlaceTag { start: string; end: string }
 
 export interface DayPlan {
-  decision: DayDecision & { question?: Question };
+  decision: Omit<DayDecision, "capacity"> & { question?: Question };
+  capacity?: ReturnType<typeof summarizeCapacity>;
   date: string;
   level: ConditionLevel;
   hasConditionToday?: boolean;
@@ -80,18 +81,20 @@ export interface DayPlanInput {
   /** 端末が伝えた、空き時間に本人がいる場所。座標は受け取らない。 */
   places?: PlaceStay[];
   sleep: SleepNight[];
-  rest?: Rest;
+  capacity?: CapacitySignals;
+  rest?: LegacyCapacityInput["rest"];
   dayStart?: string;
   tiredAt?: string;
   lighterUntil?: string;
   declined?: { actionId: string; until: string }[];
   ratios?: ReadonlyMap<string, number>;
   doneMinutesToday?: number;
-  doneHeavyMinutesToday?: number;
+  doneHeavyMinutesToday?: number | EngineInput["doneHeavyMinutesToday"];
   offerRest?: boolean;
   meals?: MealClockMinutes;
   prepMinutes?: number;
   tasks: PlanningTask[];
+  teamTaskIds?: ReadonlySet<string>;
   questions?: QuestionState;
   level?: ConditionLevel | null;
   score?: number | null;
@@ -132,7 +135,7 @@ function reasonFor(decision: DayDecision, tasks: EngineTask[], placed: PlacedBlo
 }
 
 function proposeRest(input: DayPlanInput, day: PlanWindow, free: FreeWindow[]): DayPlan["proposedRest"] {
-  if (!input.offerRest && day.rest !== "short" && day.rest !== "very_short" && day.debt < NAP_DEBT_MINUTES) return;
+  if (!input.offerRest && !day.capacity.basis.includes("sleep_short") && day.debt < NAP_DEBT_MINUTES) return;
   for (const window of free) {
     const interval = napInterval({ now: input.now, date: day.date, timeZone: input.timeZone, profile: DEFAULT_PROFILE },
       [window.start, window.end]);
@@ -145,7 +148,21 @@ function availability(day: PlanWindow, time: Bands, place?: Bands) {
   return avoid.reduce(withoutInterval, day.free);
 }
 
-export type BuiltDayPlan = DayPlan & CallPlanContext & { assignments?: FutureAssignment[]; selection?: Selection };
+export type CallProjection = Projection & { engine: EngineInput };
+export type BuiltDayPlan = DayPlan & CallPlanContext & {
+  assignments?: FutureAssignment[];
+  selection?: Selection;
+  callProjection?: CallProjection;
+};
+
+function remediesFor(decision: DayDecision) {
+  if (decision.capacity.source === "legacy") return;
+  for (const row of decision.outlooks) {
+    const alternatives = decision.alternatives.filter(a => a.taskId === row.taskId);
+    row.remedies = (["prep", "move", "split", "ask"] as const)
+      .filter(kind => alternatives.some(a => a.kind === (kind === "ask" ? "deadline" : kind)));
+  }
+}
 
 export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "plan"): Promise<BuiltDayPlan> {
   const { timeZone } = input;
@@ -153,8 +170,9 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
   const prepared = prepareDay(input);
   const { today, future, spans, open, tasks, timeBands, place } = prepared;
   const { date } = today;
-  const { decision, tomorrow, spread, assignments } = projectDays(input, prepared);
-  const selection = input.questions && chooseQuestion(input, prepared, decision, input.questions);
+  const { decision, futureDecisions, tomorrow, spread, assignments, tested } = projectDays(input, prepared);
+  remediesFor(decision);
+  const selection = input.questions && chooseQuestion(input, { ...prepared, tested }, decision, input.questions);
   const { next } = decision;
   const selected = "block" in next ? next.block : undefined;
   const nextAction = selected
@@ -189,10 +207,12 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
     }));
   }
   const proposedRest = proposeRest(input, today, free);
-  const hasConditionToday = input.level != null && Number.isFinite(input.score);
+  const { capacity, ...publicDecision } = decision;
+  const hasConditionToday = !input.capacity && input.level != null && Number.isFinite(input.score);
   const reasonKey = reasonFor(decision, tasks, blocks, today.free.filter(w => w.end > now), timeBands, place);
   return Promise.resolve({
-    date, decision: selection ? { ...decision, question: selection.question } : decision,
+    date, decision: selection ? { ...publicDecision, question: selection.question } : publicDecision,
+    ...(input.capacity ? { capacity: summarizeCapacity(capacity) } : {}),
     ...(selection ? { selection } : {}),
     blocks, nextAction, actionCount: new Set(decision.blocks.map(b => b.actionId)).size,
     level: hasConditionToday && input.level ? input.level : "steady", hasConditionToday,
@@ -201,12 +221,16 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
     events: input.events, windDownAt: localIso(today.windDown, timeZone), bedtimeAt, sleepDebtMinutes: today.debt,
     ...(proposedRest ? { proposedRest } : {}),
     pacing: {
-      eased: !input.rest && input.easeToday === true, maxFocusBlocks: decision.blocks.length + slots.remainingFocusBlocks,
+      eased: input.capacity ? input.capacity.ease === true : !input.rest && input.easeToday === true,
+      maxFocusBlocks: decision.blocks.length + slots.remainingFocusBlocks,
       breakMinutes: BREAK_MINUTES, longBreakEvery: 2, longBreakMinutes: BREAK_MINUTES,
     },
     ...(input.future ? { spread, assignments } : {}),
     deadlineRisks: deadlineRisks(open, decision, spread, date, now, timeZone),
-    ...(purpose === "call" ? { ifResting: restForecast(input, prepared, decision) } : {}),
+    ...(purpose === "call" ? {
+      ifResting: restForecast(input, prepared, decision),
+      callProjection: { engine: prepared.engine, decision, futureDecisions },
+    } : {}),
     ...(prepared.paused.size ? { pausedTasks: prepared.paused } : {}),
     slotContext,
   });

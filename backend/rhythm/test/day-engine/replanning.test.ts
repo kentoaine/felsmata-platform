@@ -1,9 +1,39 @@
 import { expect, it } from "vitest";
-import { decideDay, planDayStart, projectSchedule, type EngineTask } from "../../src/index.js";
+import { decideDay, estimateCapacity, legacyCapacity, planDayStart, projectSchedule, verifyDecision, type EngineTask } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 
 const due = at(17, 0, 41);
 const weeks = Array.from({ length: 42 }, (_, i) => day(i));
+
+it.each([true, false])("翌朝150分が125分の最後の機会なら前提と休憩のために今日110分進める（明示した依存 %s）", explicit => {
+  const capacity = estimateCapacity({ version: 1 });
+  const days = ([[210, 100], [150, 170], [70, 210]] as const).map(([am, pm], i) => day(i, {
+    capacity, free: [window(at(9, 0, i), am), window(at(14, 0, i), pm)],
+  }));
+  const steps = [action("a", 75, 3), action("a", 50, 1, 1), { ...action("a", 125, 3, 2), splittable: false }];
+  const actions = steps.map((a, i) => explicit ? { ...a, after: i ? ["a" + String(i - 1)] : [] } : a);
+  const plan = input({ now: at(9), days, tasks: [task("a", at(17, 0, 2), ...actions)] });
+  const result = projectSchedule(plan);
+  expect(result.decision.outlooks[0]).toMatchObject({ todayMinutes: 110, shortageMinutes: 0 });
+  expect(result.futureDecisions[0]?.blocks).toMatchObject([
+    { actionId: "a1", end: at(9, 15, 1) }, { actionId: "a2", start: at(9, 25, 1), end: at(11, 30, 1) },
+  ]);
+  expect(verifyDecision(plan, result)).toEqual([]);
+});
+
+it("全期間の配置に明日の開始指定と時間の好みを使い、同じ条件での単日の結果と一致する", () => {
+  const tasks = [task("a", at(20, 0, 1), action("a")), task("b", at(20, 0, 1), action("b"))];
+  const agreed = [{ actionId: "a0", start: at(10, 0, 1), minutes: 25 }];
+  const times = { 2: { suits: [window(at(12, 0, 1), 45)], avoid: [] } };
+  const tomorrow = day(1, { agreed, times });
+  const engine = input({ tasks, days: [day(0, { free: [] }), tomorrow, day(2)] });
+  const projection = projectSchedule(engine);
+  expect(projection.futureDecisions).toHaveLength(1);
+  expect(projection.futureDecisions[0]).toEqual(projection.forecast(0, { tasks, agreed, times }));
+  expect(projection.futureDecisions[0]?.blocks).toMatchObject([
+    { actionId: "a0", agreed: true, start: at(10, 0, 1) }, { actionId: "b0", start: at(12, 0, 1) },
+  ]);
+});
 
 function backlog(count: number, minutes = 25) {
   return Array.from({ length: count }, (_, i) => {
@@ -14,9 +44,9 @@ function backlog(count: number, minutes = 25) {
 
 it("翌日以降の試算は各日を独立に組んだ結果と一致し、今日の体調と実績を翌日に引き継がない", () => {
   const tasks = backlog(12);
-  const days = [day(), ...weeks.slice(1).map(window => ({ ...window, rest: "unknown" as const }))];
+  const days = [day(0, { capacity: legacyCapacity({ rest: "usual", recoveryLow: true, ease: true }) }), ...weeks.slice(1)];
   const initial = input({
-    days, tasks, doneMinutesToday: 135, doneHeavyMinutesToday: 45, ease: { tiredAt: at(8), recoveryLow: true },
+    days, tasks, doneMinutesToday: 135, doneHeavyMinutesToday: { cognitive: 45, physical: 45 }, ease: { tiredAt: at(8) },
     agreed: [{ actionId: "t000", start: at(10), minutes: 25 }], declined: [{ actionId: "t020", until: at(15, 0, 3) }],
   });
   const { decision, forecast } = projectSchedule(initial);
@@ -139,10 +169,11 @@ it("余裕のある日より空きの少ない日を軽くして、余白を使�
 it("余力の上限に届かない作業量でも、軽めの指定を今日の配分だけに反映する", () => {
   const plan = input({ days: weeks, tasks: backlog(20, 120) });
   const usual = decideDay(plan);
-  const eased = decideDay({ ...plan, ease: { easeToday: true } });
+  const days = [day(0, { capacity: legacyCapacity({ rest: "usual", ease: true }) }), ...weeks.slice(1)];
+  const eased = decideDay({ ...plan, days });
   expect(eased.usedMinutes).toBeGreaterThan(0);
   expect(eased.usedMinutes).toBeLessThan(usual.usedMinutes);
-  expect(eased.usedMinutes).toBe(decideDay({ ...plan, ease: { easeToday: true, tiredAt: at(8) } }).usedMinutes);
+  expect(eased.usedMinutes).toBe(decideDay({ ...plan, days, ease: { tiredAt: at(8) } }).usedMinutes);
   expect(eased.outlooks.map(o => o.remainingMinutes)).toEqual(usual.outlooks.map(o => o.remainingMinutes));
 });
 
@@ -154,12 +185,12 @@ it("6週先の長い行動を少しずつ全件始めず、続けられる行動
 });
 
 it.each([
-  { rest: "very_short", ease: {} }, { rest: "usual", ease: { easeToday: true } },
+  { rest: "very_short", ease: false }, { rest: "usual", ease: true },
 ] as const)("締切に余裕があり負荷を下げた日は軽い作業を選ぶ %o", ({ rest, ease }) => {
   const tasks = [task("a", due, action("a", 120, 3)), task("b", due, action("b", 25, 1))];
   const plan = input({ days: weeks, tasks });
   expect(decideDay(plan).blocks[0]?.taskId).toBe("a");
-  const short = { ...plan, days: [day(0, { rest }), ...weeks.slice(1)], ease };
+  const short = { ...plan, days: [day(0, { capacity: legacyCapacity({ rest, ease }) }), ...weeks.slice(1)] };
   expect(decideDay(short).blocks.map(b => b.taskId)).toEqual(["b"]);
   const urgent = decideDay({ ...short, tasks: [task("a", at(12), action("a", 25, 3))] });
   expect(urgent.blocks.some(b => b.taskId === "a")).toBe(true);
@@ -221,7 +252,7 @@ it("最後のまとまった空きが本人の指定と重なるときは指定�
 
 it("今日必要な量が15分でも25分の一歩を一度に終えられれば続きに分けない", () => {
   const result = decideDay(input({
-    now: at(9), days: [day(0, { rest: "unknown" }), day(1, { free: [window(at(9, 0, 1), 25)] })],
+    now: at(9), days: [day(0, { capacity: legacyCapacity({ rest: "unknown" }) }), day(1, { free: [window(at(9, 0, 1), 25)] })],
     tasks: [task("a", at(17, 0, 1), action("a", 25, 3))],
   }));
   expect(result.blocks).toMatchObject([{ start: at(9), end: at(9, 25), part: { more: false } }]);
@@ -267,7 +298,7 @@ it("42日先の開始指定を前倒しせず、作業できる時刻を過ぎ�
   };
   const plan = input({ days: [day(), last], tasks: [work] });
   expect(decideDay(plan).outlooks[0]).toMatchObject({ todayMinutes: 0, outlook: "ok" });
-  const ready = { ...plan, days: [last], date: last.date, now: at(9, 0, 42) };
+  const ready = { ...plan, days: [day(42, { capacity: legacyCapacity({ rest: "usual" }) })], date: last.date, now: at(9, 0, 42) };
   expect(decideDay(ready).blocks).toMatchObject([{ start: work.notBefore, end: at(14, 40, 42) }]);
   const late = decideDay({ ...ready, now: at(15, 30, 42) });
   expect(late.blocks).toEqual([]);

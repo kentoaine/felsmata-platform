@@ -11,12 +11,16 @@ const dbArgs = z.record(z.string(), z.unknown());
 const evening = { weekdays: [3, 5], startMinute: 1080, endMinute: 1320 };
 const nothingKnown = { undated: [], unsized: [], known: { evening: false, time: false, place: false, way: false, project: false } };
 
-function connection(results: Record<string, unknown>) {
+function connection(results: Record<string, unknown>, bindings: Record<string, string> = {}) {
   const token = newSecret("fma_");
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     const name = url.slice((SUPABASE_URL + "/rest/v1/rpc/").length);
     const args = dbArgs.parse(JSON.parse(typeof init.body === "string" ? init.body : "{}"));
+    if (url === "https://api.typesafe.ai/v1/systemone") {
+      calls.push({ name: "jev", args });
+      return Promise.resolve(Response.json(results.jev));
+    }
     expect(args.p_token_hash).toBe(hash(token));
     if (name === "fm_mcp_auth") return Promise.resolve(Response.json(true));
     calls.push({ name, args });
@@ -26,7 +30,7 @@ function connection(results: Record<string, unknown>) {
   const call = (name: string, args: object = {}) => app.request("https://api.felsmata.test/mcp", {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name, arguments: args } }),
-  }, { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY: "publishable" });
+  }, { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY: "publishable", ...bindings });
   return { call, calls };
 }
 
@@ -36,16 +40,18 @@ const created = (args: Record<string, unknown>) => z.unknown().array().parse(arg
 
 it("本人の言葉と根拠を分け、参照はハッシュにして確認待ちへ渡す", async () => {
   const { call, calls } = connection({ fm_mcp_share_context: created });
-  const response = await call("share_context", { items: [
+  const observedAt = "2026-12-11T18:00:00+09:00";
+  const meta = { confidence: 0, observed_at: observedAt, evidence: null };
+  const response = await call("share_context", { observedAt, items: [
     { kind: "routine", statement: "火・木の\n夜はバイト", basis: "user_said", evidence: "火曜と木曜はバイト", structured: evening, reference: "job" },
     { kind: "commitment", statement: "歯医者", basis: "user_said", structured: { start: "2026-12-25T18:00:00+09:00", end: null } },
     { kind: "project", statement: "発表の資料は別の班が作る", basis: "inferred" },
   ] });
   expect((await read(response)).structuredContent).toEqual({ results: [{ status: "created" }, { status: "created" }, { status: "created" }] });
   expect(calls[0]?.args.p_items).toEqual([
-    { kind: "routine", statement: "火・木の 夜はバイト", basis: "user_said", evidence: "火曜と木曜はバイト", structured: evening, reference_hash: hash("job") },
-    { kind: "commitment", statement: "歯医者", basis: "user_said", structured: { start: "2026-12-25T09:00:00.000Z", end: null } },
-    { kind: "project", statement: "発表の資料は別の班が作る", basis: "inferred", structured: null },
+    { ...meta, kind: "routine", statement: "火・木の 夜はバイト", basis: "user_said", evidence: "火曜と木曜はバイト", structured: evening, reference_hash: hash("job") },
+    { ...meta, kind: "commitment", statement: "歯医者", basis: "user_said", structured: { start: "2026-12-25T09:00:00.000Z", end: null } },
+    { ...meta, kind: "project", statement: "発表の資料は別の班が作る", basis: "inferred", structured: null },
   ]);
 });
 
@@ -71,7 +77,8 @@ it.each([
 it("形の合わない1件だけを不正にし、抜粋に健康の話があれば抜粋だけを捨てる", async () => {
   const { call, calls } = connection({ fm_mcp_share_context: created });
   const base = { basis: "user_said" };
-  const result = await read(await call("share_context", { items: [
+  const observedAt = "2026-12-15T06:00:00Z";
+  const result = await read(await call("share_context", { observedAt, items: [
     { ...base, kind: "work_style", statement: "見出しから書く", evidence: "頭痛の日は見出しだけ" },
     { ...base, kind: "preference", statement: "朝に集中しやすい" },
     { ...base, kind: "commitment", statement: "面談", structured: evening },
@@ -82,7 +89,8 @@ it("形の合わない1件だけを不正にし、抜粋に健康の話があれ
   ] }));
   expect(result.structuredContent).toEqual({ results: [{ status: "created" }, ...Array.from({ length: 6 }, () => ({ status: "invalid" }))] });
   expect(calls[0]?.args.p_items).toEqual([
-    { kind: "work_style", statement: "見出しから書く", basis: "user_said", structured: null }, null, null, null, null, null, null,
+    { kind: "work_style", statement: "見出しから書く", basis: "user_said", structured: null, evidence: null,
+      confidence: 0, observed_at: observedAt }, null, null, null, null, null, null,
   ]);
   expect((await read(await call("share_context", { items: Array.from({ length: 21 }, () => ({})) }))).isError).toBe(true);
 });
@@ -122,7 +130,7 @@ it("分かっていることは聞かない", async () => {
   expect(result.structuredContent).toMatchObject({ questions: [{ question: "「読書感想文」はどのくらいの量ですか（ページ・字数・問題数など）。" }] });
 });
 
-it("下準備は要約と https のリンクだけを、選んだ行動に付ける", async () => {
+it("再開先がない下準備は要約と https のリンクだけを選んだ行動に付ける", async () => {
   const { call, calls } = connection({ fm_mcp_attach_preparation: { status: "saved" } });
   const [task, action] = [crypto.randomUUID(), crypto.randomUUID()];
   const saved = await read(await call("attach_preparation", {
@@ -150,6 +158,7 @@ it("一歩の依頼では全件の照会を行わず、取得した版を付け�
   };
   const { call, calls } = connection({
     fm_mcp_preparation_target: [{ ...task, steps: [], planned_at: updated, notes: "対象外" }],
+    fm_mcp_received_preparations: true,
     fm_mcp_attach_preparation: { status: "stale" },
   });
   const target = await read(await call("list_tasks", { action_id: action }));
@@ -161,13 +170,14 @@ it("一歩の依頼では全件の照会を行わず、取得した版を付け�
   expect(stale.structuredContent).toEqual({ status: "stale" });
   expect(calls).toMatchObject([
     { name: "fm_mcp_preparation_target", args: { p_action: action, p_updated_since: null } },
+    { name: "fm_mcp_received_preparations", args: { p_actions: [{ id: action, updated_at: updated }] } },
     { name: "fm_mcp_attach_preparation", args: { p_action: action, p_task: id, p_expected_updated_at: updated } },
   ]);
   expect((await read(await call("list_tasks", { action_id: "不明" }))).isError).toBe(true);
   expect((await read(await call("attach_preparation", {
     task_id: id, action_id: action, expected_updated_at: "今日", summary: "要点",
   }))).isError).toBe(true);
-  expect(calls).toHaveLength(2);
+  expect(calls).toHaveLength(3);
 });
 
 it("一歩を読めない接続で全件取得や別の権限に切り替えない", async () => {
@@ -179,12 +189,15 @@ it("一歩を読めない接続で全件取得や別の権限に切り替えな�
 it("依頼だけを読み、同じ親の一歩を個別に識別してタスクの版をそのまま渡す", async () => {
   const updated = "2026-12-25T08:00:00.123456+09:00";
   const goal = { id: crypto.randomUUID(), parent_id: null, title: "構成", is_action: false, done_criteria: "決まる", done: false, position: 0 };
+  const first = crypto.randomUUID();
   const actions = ["図を選ぶ", "出典を確かめる"].map((title, position) => ({
-    id: crypto.randomUUID(), parent_id: goal.id, title, is_action: true, done_criteria: null, done: false, position, prep_requested: true,
+    id: position === 0 ? first : crypto.randomUUID(), parent_id: goal.id, title, is_action: true,
+    done_criteria: null, done: false, position, prep_requested: true, minutes: 20, ai_assist: "prep", after: position ? [first] : [],
   }));
   const task = { id: crypto.randomUUID(), title: "発表", goal: "伝える", updated_at: updated, due_at: null, nodes: [goal, ...actions] };
   const { call, calls } = connection({
     fm_mcp_requested_preparations: [{ ...task, notes: "対象外", steps: [], planned_at: updated }],
+    fm_mcp_received_preparations: true,
     fm_mcp_attach_preparation: { status: "saved" },
   });
   const result = await read(await call("list_tasks", { requested_only: true }));
@@ -194,6 +207,7 @@ it("依頼だけを読み、同じ親の一歩を個別に識別してタスク�
   await call("attach_preparation", { task_id: task.id, action_id: action, expected_updated_at: updated, summary: "出典は二つ" });
   expect(calls).toMatchObject([
     { name: "fm_mcp_requested_preparations" },
+    { name: "fm_mcp_received_preparations", args: { p_actions: actions.map(a => ({ id: a.id, updated_at: updated })) } },
     { name: "fm_mcp_attach_preparation", args: { p_task: task.id, p_action: action, p_expected_updated_at: updated } },
   ]);
   expect(toolList().find(tool => tool.name === "list_tasks")?.inputSchema)
@@ -230,56 +244,77 @@ it("依頼の印がない行動を含む応答は本文ごと外部に渡さな�
   expect(calls.map(c => c.name)).toEqual(["fm_mcp_requested_preparations"]);
 });
 
+it("返せない大きさや対象外の依存先を含む一覧を、受け取り済みにしない", async () => {
+  const node = { id: crypto.randomUUID(), parent_id: null, title: "図を作る", done_criteria: null,
+    is_action: true, position: 0, done: false, prep_requested: true };
+  const task = { id: crypto.randomUUID(), updated_at: "2026-12-25T08:00:00Z", title: "原稿", goal: "", due_at: null };
+  for (const extra of [{ after: [crypto.randomUUID()] }, { title: "図".repeat(50000) }]) {
+    const { call, calls } = connection({ fm_mcp_requested_preparations: [{ ...task, nodes: [{ ...node, ...extra }] }] });
+    const result = await read(await call("list_tasks", { requested_only: true }));
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("原稿");
+    expect(calls.map(c => c.name)).toEqual(["fm_mcp_requested_preparations"]);
+  }
+});
+
+it("依頼が取り消されて受け取りを記録できないときは古い一歩を返さない", async () => {
+  const { call, calls } = connection({
+    fm_mcp_requested_preparations: [{
+      id: crypto.randomUUID(), updated_at: "2026-12-25T08:00:00Z", title: "取り消した作業", goal: "", due_at: null,
+      nodes: [{ id: crypto.randomUUID(), parent_id: null, title: "図を作る", done_criteria: null,
+        is_action: true, position: 0, done: false, prep_requested: true }],
+    }],
+    fm_mcp_received_preparations: false,
+  });
+  const result = await read(await call("list_tasks", { requested_only: true }));
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result)).not.toContain("取り消した作業");
+  expect(calls.map(c => c.name)).toEqual(["fm_mcp_requested_preparations", "fm_mcp_received_preparations"]);
+});
+
+it("外部の一覧に製品名や作業名を残し、符号化された体調の話は伏せる", async () => {
+  const title = "Pull Request を確認する";
+  const task = {
+    id: crypto.randomUUID(), updated_at: "2026-12-25T08:00:00Z", planned_at: null, due_at: null,
+    title: "Google Docs でレポートを書く", goal: "Visual Studio Code の手順をまとめる",
+    steps: [{ title, minutes: 25, done: false }],
+    nodes: [{ id: crypto.randomUUID(), parent_id: null, title, done_criteria: encodeURIComponent("体調不良で病院"),
+      is_action: false, position: 0, done: false }],
+  };
+  const { call } = connection({ fm_mcp_tasks: [task] });
+  const result = await read(await call("list_tasks"));
+  expect(result.structuredContent).toEqual({ tasks: [{ ...task, nodes: [{ ...task.nodes[0], done_criteria: "非公開" }] }] });
+});
+
+it("予定と一歩の題名、ゴール、完了の基準に含まれる健康・位置・連絡先の文を外部に返さない", async () => {
+  const updated_at = "2026-12-25T08:00:00Z";
+  const task = { id: crypto.randomUUID(), updated_at, title: "心拍が高め", goal: "緯度を記録する", due_at: null };
+  const title = "連絡先はcontact@example.invalid";
+  const { call, calls } = connection({
+    fm_mcp_schedule: {
+      server_time: updated_at, plan_date: "2026-12-25", computed_at: null, deadlines: [], by_day: [], removed: [],
+      timed: [{ ...task, task_id: task.id, start: updated_at, end: null, step: title }],
+    },
+    fm_mcp_tasks: [{ ...task, planned_at: null, steps: [{ title, minutes: 25, done: false }],
+      nodes: [{ id: crypto.randomUUID(), parent_id: null, title, done_criteria: "住所は架空町一丁目1番地", is_action: false, position: 0, done: false }] }],
+  });
+  for (const name of ["list_tasks", "get_schedule"]) {
+    const result = await read(await call(name));
+    expect(result.isError).toBe(false);
+    expect(JSON.stringify(result)).toContain("非公開");
+    expect(JSON.stringify(result)).not.toMatch(/心拍|緯度|example|番地/u);
+  }
+  expect(calls.map(c => c.name)).toEqual(["fm_mcp_tasks", "fm_mcp_schedule"]);
+});
+
 it("新しい道具は一覧の後ろに足し、書く道具と読む道具を見分けられる", () => {
   const added = toolList().slice(4);
   expect(added.map(tool => [tool.name, tool.annotations.readOnlyHint])).toEqual([
     ["get_context_request", true], ["share_context", false], ["attach_preparation", false],
-    ["get_introduction", false], ["share_introduction", false],
+    ["get_introduction", true], ["answer_introduction", false],
   ]);
   expect(added[1]?.description).toContain("確認するまで");
   expect(added[1]?.inputSchema).toMatchObject({ properties: { items: { minItems: 1, maxItems: 20 } } });
-});
-
-it("iPhone が開いた会話だけに、実際に読んだ印と最大3件の確認候補を返す", async () => {
-  const id = crypto.randomUUID();
-  const { call, calls } = connection({
-    fm_mcp_get_introduction: { id, expires_at: "2026-12-25T09:15:00Z", private_info: "隠す" },
-    fm_mcp_share_introduction: { received: 2, other: "隠す" },
-  });
-  const offer = await read(await call("get_introduction"));
-  expect(offer.structuredContent).toMatchObject({ id, expires_at: "2026-12-25T09:15:00Z" });
-  expect(JSON.stringify(offer)).not.toContain("隠す");
-  const items = [{ topic: "seminar", due_on: "2027-01-14", basis: "user_said" }, { topic: "outline_first", basis: "inferred" }];
-  const saved = await read(await call("share_introduction", { id, items }));
-  expect(saved.structuredContent).toEqual({ received: 2 });
-  expect(calls.map(c => c.name)).toEqual(["fm_mcp_get_introduction", "fm_mcp_share_introduction"]);
-  expect(calls[1]?.args).toMatchObject({ p_id: id, p_items: items });
-});
-
-it("初回候補は自由文も推測の期限も拒否し、誤った入力を応答に含めない", async () => {
-  const { call, calls } = connection({});
-  const id = crypto.randomUUID();
-  const one = { topic: "coursework", basis: "user_said" };
-  for (const items of [
-    [], [one, one], [one, { ...one, topic: "morning" }, { ...one, topic: "research" }, { ...one, topic: "report" }],
-    [{ ...one, topic: "試験用自由文" }], [{ ...one, text: "試験用自由文" }], [{ ...one, address: "試験用自由文" }],
-    [{ ...one, due_on: "2027-02-29" }], [{ ...one, due_on: "2027-01-04T13:45:00Z" }],
-    [{ ...one, due_on: "2027-01-04", basis: "inferred" }], [{ ...one, due_on: "2027-01-04", topic: "creator" }],
-    [{ ...one, topic: "morning" }, { ...one, topic: "evening" }],
-  ]) {
-    const result = await read(await call("share_introduction", { id, items }));
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).not.toContain("試験用自由文");
-  }
-  expect(calls).toEqual([]);
-});
-
-it("初回対話の接続を本人が許可していなければ他の方法に切り替えない", async () => {
-  const denied = { error: "insufficient_scope" };
-  const { call, calls } = connection({ fm_mcp_get_introduction: denied, fm_mcp_share_introduction: denied });
-  expect((await call("get_introduction")).status).toBe(403);
-  expect((await call("share_introduction", { id: crypto.randomUUID(), items: [{ topic: "research", basis: "inferred" }] })).status).toBe(403);
-  expect(calls).toHaveLength(2);
 });
 
 it("add_task も識別情報や生体の値を保存しない", async () => {
@@ -290,4 +325,94 @@ it("add_task も識別情報や生体の値を保存しない", async () => {
     expect(JSON.stringify(result)).not.toContain(title);
   }
   expect(calls).toEqual([]);
+});
+
+it("照合で取得した元の記憶は本人の確認用に限り、接続した AI に見せない", async () => {
+  const at = "2026-12-07T00:00:00Z";
+  const earlier = { id: crypto.randomUUID(), body: "家では筆が進む", kind: "long", created_at: at, confirmed_at: at,
+    expires_at: null, context_kind: "place", context: { place: "home", stance: "suits", load: "any" } };
+  const { call, calls } = connection({
+    fm_mcp_intake_memories: { memories: [earlier], schedules: [] }, fm_mcp_share_context: created,
+  }, { SUPABASE_SERVICE_ROLE_KEY: "fixture" });
+  const item = { kind: "preference", statement: "自宅だと作業しにくい", basis: "user_said",
+    structured: { contextKind: "place", context: { ...earlier.context, stance: "avoid" } } };
+  const answer = await read(await call("share_context", { items: [item, item] }));
+  expect(answer.structuredContent).toEqual({ results: [{ status: "created" }, { status: "duplicate" }] });
+  expect(calls[1]?.args.p_items).toMatchObject([{ ...item,
+    replacement: { id: earlier.id, before: earlier.body, relation: "contradicts" } }, null]);
+  expect(JSON.stringify(answer)).not.toContain(earlier.body);
+  expect(JSON.stringify(answer)).not.toContain(earlier.id);
+});
+
+it("共有された前提を今の同意で Jev に渡さず、確認待ちの前提として残す", async () => {
+  const task = "新しい図を描く";
+  const probabilities = { place_preference: 0, time_preference: 0, routine: 0, commitment: 0, fact: 0, way: 0, task: 1, discard: 0 };
+  const { call, calls } = connection({
+    fm_mcp_intake_memories: { memories: [], schedules: [] },
+    jev: { model: "jev-1.13.0", answers: { memory_shape: { type: "choice", choice: "task", confidence: 1, probabilities } } },
+    fm_mcp_share_context: created, fm_mcp_propose_tasks: [{ status: "created", id: crypto.randomUUID() }],
+  }, { SUPABASE_SERVICE_ROLE_KEY: "fixture", TYPESAFE_API_KEY: "fixture", SARASHINA_API_KEY: "fixture" });
+  const result = await read(await call("share_context", { items: [{ kind: "project", statement: task, basis: "user_said" }] }));
+  expect(result.structuredContent).toEqual({ results: [{ status: "created" }] });
+  expect(calls.map(entry => entry.name)).toEqual(["fm_mcp_intake_memories", "fm_mcp_share_context"]);
+  expect(calls[1]?.args.p_items).toMatchObject([{ statement: task, kind: "project", confidence: 0 }]);
+});
+
+it("同意がなければJevを呼ばず、先頭8件を低い確信度で保存し超過分はlimitにする", async () => {
+  const { call, calls } = connection({ fm_mcp_intake_memories: null, fm_mcp_share_context: created },
+    { SUPABASE_SERVICE_ROLE_KEY: "fixture", TYPESAFE_API_KEY: "fixture" });
+  const items = Array.from({ length: 10 }, (_, index) => ({ kind: "project", basis: "user_said", statement: "担当の係" + String(index) }));
+  const answer = await read(await call("share_context", { items }));
+  expect(answer.structuredContent).toEqual({ results: items.map((_, n) => ({ status: n < 8 ? "created" : "limit" })) });
+  expect(calls.map(row => row.name)).toEqual(["fm_mcp_intake_memories", "fm_mcp_share_context"]);
+  expect(calls[1]?.args.p_items).toMatchObject(items.slice(0, 8).map(item => ({ ...item, confidence: 0 })));
+});
+
+it("下調べを再開できる URL とコマンドだけを、タスクと選んだ一歩に添える", async () => {
+  const { call, calls } = connection({ fm_mcp_attach_preparation: { status: "saved" } });
+  const task_id = crypto.randomUUID(), action_id = crypto.randomUUID(), id = crypto.randomUUID();
+  const expected_updated_at = "2026-12-25T08:00:00.123456+09:00";
+  const title = "調べた資料";
+  const sessions = [
+    { title, url: "https://lab.example.invalid/s/" + id },
+    { title, url: "claude://code/" + id, command: "claude --resume " + id },
+    { title, url: "codex://threads/" + id, command: "codex resume " + id },
+    { title, command: "grok --resume demo_3.1" }, { title, command: "muse resume work-1" },
+    { title: "あ".repeat(60), command: "codex resume " + "x".repeat(187) },
+  ];
+  for (const [index, session] of sessions.entries()) {
+    const input = { task_id, summary: "要点", session, ...(index === 0 ? {} : { action_id, expected_updated_at }) };
+    const result = await read(await call("attach_preparation", input));
+    expect(result.isError, "再開先 " + String(index)).toBe(false);
+    expect(result.structuredContent).toEqual({ status: "saved" });
+    expect(calls[index]?.args).toMatchObject({
+      p_task: task_id, p_action: index === 0 ? null : action_id, p_expected_updated_at: index === 0 ? null : expected_updated_at,
+      p_summary: "要点", p_links: [], p_session: session,
+    });
+  }
+  const links = ["https://lab.example.invalid/s/" + id];
+  expect((await read(await call("attach_preparation", { task_id, summary: "要点", links }))).isError).toBe(true);
+  expect(calls).toHaveLength(sessions.length);
+});
+
+it("不正な再開先、連結した命令、認証情報、題だけのセッションは DB へ渡さない", async () => {
+  const { call, calls } = connection({ fm_mcp_attach_preparation: { status: "saved" } });
+  const task_id = crypto.randomUUID(), title = "資料", url = "https://lab.example.invalid/work";
+  const commands = [
+    "codex resume " + "x".repeat(188), "codex resume " + "a".repeat(187), "codex resume --option", "other resume id", "echo text",
+    ...[";", "|", "&", String.fromCharCode(96), "$", "<", ">", "\n", "\r", "\t", "\u2028", "\u200b"]
+      .map(ch => "codex resume id" + ch + "other"),
+  ];
+  const urls = [
+    "http://example.invalid", "https://a@b.invalid", "https://lab.example.invalid/%0a", "https://lab.example.invalid/?token=test",
+    "https://lab.example.invalid/?id=" + crypto.randomUUID(), "claude://code/", "codex://threads/../hidden", "claude://other/a",
+    "claude://code/test?extra=1", "codex://threads/%0a", "codex://threads/@" + "fixture", "file:///tmp/a", "other://threads/a",
+  ];
+  for (const session of [
+    {}, { title }, { url }, { title, url, extra: 1 }, { title: "体調が悪い", url }, { title: "題".repeat(61), url },
+    ...commands.map(command => ({ title, url, command })), ...urls.map(value => ({ title, url: value })),
+  ]) {
+    expect((await read(await call("attach_preparation", { task_id, summary: "要点", session }))).isError).toBe(true);
+  }
+  expect(calls).toHaveLength(0);
 });

@@ -1,175 +1,75 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import FELSMATA
 
-private actor IntroductionEndpoint {
-    enum Reply {
-        case waiting, opened, ready, second, declinedTask, savedMemory, done, lost, closed, wrongID, expired
-        case failure(Int)
-    }
-
-    struct Decision: Decodable, Equatable {
-        let topic: String
-        let accept: Bool
-    }
-
-    let connectionID = UUID()
-    let sessionID = UUID()
-    private let fallback: APIClient.Transport
-    private var replies: [Reply]
-    private var revoked = false
-    private var serverProfile: ProfileDTO?
-    private var onRequest: (String, @MainActor @Sendable () async -> Void)?
-    private(set) var methods: [String] = []
-    private(set) var decisions: [Decision] = []
-    private(set) var otherPaths: [String] = []
-
-    init(_ replies: [Reply], fallback: @escaping APIClient.Transport) {
-        self.replies = replies
-        self.fallback = fallback
-    }
-
-    func setProfile(_ profile: ProfileDTO) { serverProfile = profile }
-
-    func during(_ path: String, _ action: @escaping @MainActor @Sendable () async -> Void) {
-        onRequest = (path, action)
-    }
-
-    func respond(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let url = try #require(request.url)
-        let method = try #require(request.httpMethod)
-        if let (path, action) = onRequest, url.path.hasPrefix(path) {
-            onRequest = nil
-            await action()
-        }
-        func response(_ text: String, status: Int = 200) throws -> (Data, HTTPURLResponse) {
-            let http = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
-            return (Data(text.utf8), http)
-        }
-        if url.path == "/v1/mcp/connections" {
-            let items = revoked ? "" : """
-            {"id":"\(connectionID)","client_name":"A","redirect_host":"a.invalid","created_at":"2026-01-01T00:00:00Z",
-             "can_prepare":true,"can_introduce":true},
-            {"id":"\(UUID())","client_name":"B","redirect_host":"b.invalid","created_at":"2026-01-01T00:00:00Z",
-             "can_prepare":true},
-            {"id":"\(UUID())","client_name":"C","redirect_host":"c.invalid","created_at":"2026-01-01T00:00:00Z",
-             "can_prepare":false,"can_introduce":true}
-            """
-            return try response("""
-            {"server_url":"https://sample.invalid/mcp","connections":[\(items)]}
-            """)
-        }
-        if url.path.hasPrefix("/v1/mcp/connections/"), method == "DELETE" {
-            revoked = true
-            return try response("", status: 204)
-        }
-        guard url.path.hasPrefix("/v1/mcp/introductions") else {
-            otherPaths.append("\(method) \(url.path)")
-            if url.path == "/v1/me", let serverProfile {
-                let data = try APIClient.encoder.encode(MeResponse(profile: serverProfile, categories: []))
-                return try response(String(decoding: data, as: UTF8.self))
-            }
-            return try await fallback(request)
-        }
-        methods.append(method)
-        if method == "POST" {
-            #expect(url.path == "/v1/mcp/introductions")
-            let body = try JSONDecoder().decode([String: UUID].self, from: #require(request.httpBody))
-            #expect(body == ["connectionId": connectionID])
-        } else {
-            #expect(UUID(uuidString: url.lastPathComponent) == sessionID)
-            #expect(url.deletingLastPathComponent().path == "/v1/mcp/introductions")
-            if method == "PATCH" {
-                let body = try #require(request.httpBody)
-                let values = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-                #expect(Set(values.keys) == ["topic", "accept"])
-                decisions.append(try JSONDecoder().decode(Decision.self, from: body))
-            } else {
-                #expect(request.httpBody == nil)
-            }
-        }
-        guard !replies.isEmpty else {
-            Issue.record("確認に余分な通信がありました")
-            throw APIClient.Failure.offline
-        }
-        let reply = replies.removeFirst()
-        let phase: String
-        var id = sessionID
-        var expires = Date.now.addingTimeInterval(900)
-        var first = "pending"
-        var second = "pending"
-        switch reply {
-        case .waiting: phase = "waiting"
-        case .opened: phase = "opened"
-        case .ready: phase = "ready"
-        case .second:
-            phase = "ready"
-            first = "accepted"
-        case .declinedTask:
-            phase = "ready"
-            first = "declined"
-        case .savedMemory:
-            phase = "done"
-            first = "declined"
-            second = "accepted"
-        case .done:
-            phase = "done"
-            first = "accepted"
-            second = "declined"
-        case .wrongID:
-            phase = "ready"
-            id = UUID()
-        case .expired:
-            phase = "ready"
-            expires = Date.now.addingTimeInterval(-1)
-        case .lost: throw APIClient.Failure.offline
-        case .failure(let status): return try response("{}", status: status)
-        case .closed: return try response("", status: 204)
-        }
-        let items = phase == "waiting" || phase == "opened" ? "" : """
-        {"topic":"report","text":"レポートを書く","kind":"task","basis":"user_said","due_on":"2028-02-29","answer":"\(first)"},
-        {"topic":"outline_first","text":"見出しを決める","kind":"memory","basis":"inferred","due_on":null,"answer":"\(second)"}
-        """
-        return try response("""
-        {"id":"\(id)","phase":"\(phase)","expires_at":"\(Timestamp.format(expires))","speech_enabled":false,"items":[\(items)]}
-        """)
-    }
-}
-
-@MainActor
-private struct IntroductionFixture {
-    let store: Store
-    let endpoint: IntroductionEndpoint
-    let session: AgentIntroductionSession
-
-    init(_ replies: [IntroductionEndpoint.Reply], consent: Bool = true) throws {
-        let sample = try #require(SampleData.store())
-        var api = sample.api
-        let endpoint = IntroductionEndpoint(replies, fallback: api.transport)
-        api.transport = { try await endpoint.respond($0) }
-        let store = Store(api: api, database: sample.database, sources: sample.sources)
-        store.profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440,
-                                   wakeMinutes: 450, metricSources: MetricSources(),
-                                   aiConsentVersion: consent ? AIConsent.currentVersion : nil,
-                                   aiConsentAt: consent ? Timestamp.format(.now) : nil)
-        self.store = store
-        self.endpoint = endpoint
-        self.session = AgentIntroductionSession(store: store)
-    }
-
-    var exchange: AgentIntroduction? {
-        if case .conversation(_, let current) = session.screen { return current }
-        return nil
-    }
-
-    func start() async {
-        await session.resume()
-        await session.start(endpoint.connectionID)
-    }
-}
-
 @MainActor
 struct AgentIntroductionSessionTests {
+    @Test func onlyAnExplicitlyStartedExchangeCanAppearForConfirmation() async throws {
+        let name = "pending.introduction.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let fixture = try IntroductionFixture([.waiting, .ready, .declinedTask, .savedMemory])
+        let store = fixture.store
+        let original = AgentIntroductionSession(store: store, defaults: defaults)
+        await original.refreshPending()
+        #expect(await fixture.endpoint.methods.isEmpty)
+        await original.resume()
+        await original.start(fixture.endpoint.connectionID)
+        original.pause()
+        #expect(store.introductionCandidates.isEmpty)
+
+        await AgentIntroductionSession(store: store, defaults: defaults).refreshPending()
+        let first = try #require(store.introductionCandidates.first)
+        #expect(first.item.topic == "report")
+        #expect(first.exchange.firstPending == first.item && first.item.hasFixedSpeech)
+        let task = first.exchange.dialogue(for: first.item, client: first.connection.clientName)
+        #expect(task.question == "いま、どんな仕事を進めていますか？")
+        #expect(task.answer == "レポートを書く" && task.dueOn == "2028-02-29")
+        #expect(!task.inferred && task.evidence == nil)
+        #expect(first.exchange.remaining == 2)
+        let review = AgentIntroductionSession(store: store, defaults: defaults, candidate: first)
+        await review.answer(first.item, accept: false)
+        let second = try #require(store.introductionCandidates.first)
+        #expect(second.item.topic == fixture.endpoint.memoryKey)
+        #expect(second.item.label == "好み" && !second.item.hasFixedSpeech)
+        let memory = second.exchange.dialogue(for: second.item, client: second.connection.clientName)
+        #expect(memory.question == "どんな進め方が合っていますか？")
+        #expect(memory.answer == "見出しを決める" && memory.source == "A" && memory.dueOn == nil)
+        #expect(memory.inferred && memory.evidence == "前回も見出しから書き始めた")
+        #expect(second.exchange.remaining == 1)
+        await AgentIntroductionSession(store: store, defaults: defaults, candidate: first).answer(first.item, accept: true)
+        await review.answer(second.item, accept: true)
+        #expect(store.introductionCandidates.isEmpty)
+        await AgentIntroductionSession(store: store, defaults: defaults).refreshPending()
+        #expect(await fixture.endpoint.methods == ["POST", "GET", "PATCH", "PATCH"])
+        #expect(await fixture.endpoint.decisions == [
+            .init(key: "report", accept: false), .init(key: fixture.endpoint.memoryKey, accept: true),
+        ])
+        #expect(defaults.persistentDomain(forName: name)?.isEmpty != false)
+    }
+
+    @Test func leavingTheAppKeepsTheSameConnectionScreen() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIHostingController(rootView: ConnectionScreen(store: store))
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        let screen = try #require(host.children.first)
+        #expect(host.children.count == 1)
+
+        host.rootView.left = true
+        host.view.layoutIfNeeded()
+        #expect(host.children == [screen])
+        host.rootView.left = false
+        host.view.layoutIfNeeded()
+        #expect(host.children == [screen])
+    }
+
     @Test func losingTheLastReplyAndClosingTheSheetRecoversWithOneRead() async throws {
         let name = "reopen.introduction.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -215,6 +115,7 @@ struct AgentIntroductionSessionTests {
         _ = await (one, two)
         #expect(await fixture.endpoint.methods == ["POST"])
         #expect(fixture.exchange?.phase == .waiting)
+        #expect(fixture.exchange?.sourceLabel == "A")
         #expect(await fixture.endpoint.otherPaths.isEmpty)
     }
 
@@ -234,7 +135,7 @@ struct AgentIntroductionSessionTests {
         _ = await (one, two)
         await session.answer(item, accept: false)
         #expect(fixture.exchange?.current == future)
-        #expect(await fixture.endpoint.decisions == [.init(topic: "report", accept: true)])
+        #expect(await fixture.endpoint.decisions == [.init(key: "report", accept: true)])
         #expect(await fixture.endpoint.otherPaths.contains("GET /v1/tasks"))
         let afterTask = await fixture.endpoint.otherPaths
         await session.answer(future, accept: false)
@@ -242,7 +143,7 @@ struct AgentIntroductionSessionTests {
         #expect(fixture.exchange?.current == nil)
         #expect(await fixture.endpoint.otherPaths == afterTask)
         #expect(await fixture.endpoint.methods == ["POST", "GET", "GET", "PATCH", "PATCH"])
-        #expect(await fixture.endpoint.decisions.last == .init(topic: "outline_first", accept: false))
+        #expect(await fixture.endpoint.decisions.last == .init(key: fixture.endpoint.memoryKey, accept: false))
     }
 
     @Test func aLostAnswerIsReadBackAndNeverAutomaticallyResent() async throws {
@@ -253,9 +154,11 @@ struct AgentIntroductionSessionTests {
         #expect(fixture.exchange == nil)
         await fixture.session.answer(item, accept: true)
         await fixture.session.check()
-        #expect(fixture.exchange?.current?.topic == "outline_first")
+        #expect(fixture.exchange?.current?.topic == fixture.endpoint.memoryKey)
         await fixture.session.end()
         #expect(fixture.session.screen == .ended)
+        #expect(fixture.store.introductionCandidates.isEmpty)
+        #expect(await fixture.endpoint.decisions == [.init(key: "report", accept: true)])
         #expect(await fixture.endpoint.methods == ["POST", "PATCH", "GET", "DELETE"])
     }
 
@@ -272,8 +175,43 @@ struct AgentIntroductionSessionTests {
         #expect(await fixture.endpoint.otherPaths == ["GET /v1/context", "POST /v1/plan/today"])
     }
 
-    @Test func conflictingAndUnconfirmedAnswersRequireAReadBeforeTheNextDecision() async throws {
-        for result in [IntroductionEndpoint.Reply.failure(409), .ready, .declinedTask] {
+    @Test func acceptingAnIntroductionOnlyHandsOffItsReplacementForSeparateReview() async throws {
+        let fixture = try IntroductionFixture([.declinedTask, .requiresReplacement])
+        await fixture.start()
+        let old = "本文を先に書く"
+        try fixture.store.memory.remember(changes: [.init(after: old)])
+        let item = try #require(fixture.exchange?.current)
+        await fixture.session.answer(item, accept: true)
+        let decision = try #require(fixture.exchange?.items.last)
+        #expect(decision.answer == .accepted && decision.topic == fixture.endpoint.memoryKey)
+        #expect(decision.pendingContextId == fixture.endpoint.pendingContextID)
+        #expect(decision.replacement?.id == fixture.endpoint.previousID)
+        #expect(fixture.store.confirmations.introductions.isEmpty)
+        let queue = fixture.store.confirmations.context
+        #expect(queue.count == 2 && queue.first?.id == decision.pendingContextId)
+        #expect(queue.first?.statement == decision.text)
+        #expect(queue.first?.replacement?.id == fixture.endpoint.previousID)
+        #expect(queue.first?.replacement?.before == old)
+        #expect(queue.first?.question == "前は「本文を先に書く」と聞きました。今は「見出しを決める」ですか？")
+        #expect(try fixture.store.memory.all().map(\.body) == [old])
+        #expect(await fixture.endpoint.otherPaths == ["GET /v1/context", "POST /v1/plan/today"])
+    }
+
+    @Test(arguments: [true, false])
+    func aConflictReadsTheServerDecisionWithoutSendingAnotherAnswer(accept: Bool) async throws {
+        let fixture = try IntroductionFixture([.ready, .failure(409), .declinedTask])
+        await fixture.start()
+        let item = try #require(fixture.exchange?.current)
+        await fixture.session.answer(item, accept: accept)
+        #expect(fixture.exchange?.current?.kind == .memory)
+        #expect(fixture.exchange?.items.first?.answer == .declined)
+        #expect(await fixture.endpoint.decisions == [.init(key: "report", accept: accept)])
+        #expect(await fixture.endpoint.methods == ["POST", "PATCH", "GET"])
+        #expect(fixture.store.confirmations.introductions.first?.item.kind == .memory)
+    }
+
+    @Test func unconfirmedAnswersRequireAReadBeforeTheNextDecision() async throws {
+        for result in [IntroductionEndpoint.Reply.ready, .declinedTask] {
             let fixture = try IntroductionFixture([.ready, result, .declinedTask])
             await fixture.start()
             let first = try #require(fixture.exchange?.current)
@@ -361,6 +299,7 @@ struct AgentIntroductionSessionTests {
         let previous = try #require(fixture.exchange?.current)
         await fixture.session.check()
         #expect(fixture.exchange == nil)
+        #expect(fixture.store.introductionCandidates.isEmpty)
         await fixture.session.answer(previous, accept: true)
         await fixture.session.check()
         #expect(await fixture.endpoint.methods == ["POST", "GET"])
@@ -381,6 +320,7 @@ struct AgentIntroductionSessionTests {
             let fixture = try IntroductionFixture([.ready])
             await fixture.start()
             let item = try #require(fixture.exchange?.current)
+            #expect(fixture.store.introductionCandidates.count == 1)
             switch change {
             case "consent": fixture.store.profile?.aiConsentAt = nil
             case "owner": fixture.store.profile?.userId = UUID()
@@ -389,10 +329,24 @@ struct AgentIntroductionSessionTests {
             }
             fixture.session.validateAccess()
             #expect(fixture.exchange == nil)
+            #expect(fixture.store.introductionCandidates.isEmpty)
             #expect(fixture.session.choices.isEmpty)
             await fixture.session.answer(item, accept: true)
             #expect(await fixture.endpoint.methods == ["POST"])
             #expect(await fixture.endpoint.otherPaths.isEmpty)
         }
+    }
+}
+
+/// アプリを離れると、OS は scenePhase を変え、環境の redactionReasons に .privacy を入れる。
+private struct ConnectionScreen: View {
+    let store: Store
+    var left = false
+
+    var body: some View {
+        AgentIntroductionSheet()
+            .environment(store)
+            .environment(\.scenePhase, left ? .inactive : .active)
+            .environment(\.redactionReasons, left ? .privacy : [])
     }
 }

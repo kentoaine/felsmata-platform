@@ -3,7 +3,7 @@ import Foundation
 
 /// ホームの見た目を確かめる場面。起動引数 `-sampleData -sampleScene <場面>` で選ぶ。
 enum SampleScene: String, CaseIterable {
-    case usual, short, norecord, night, tired, long
+    case usual, short, norecord, night, tired, long, firstPlan
 
     static func requested(_ arguments: [String]) -> SampleScene? {
         guard let flag = arguments.firstIndex(of: "-sampleScene"), arguments.indices.contains(flag + 1) else { return nil }
@@ -12,7 +12,7 @@ enum SampleScene: String, CaseIterable {
 
     private var minutes: Int {
         switch self {
-        case .usual, .short: 9 * 60 + 30
+        case .usual, .short, .firstPlan: 9 * 60 + 30
         case .norecord: 10 * 60
         case .long: 13 * 60
         case .tired: 14 * 60
@@ -47,6 +47,18 @@ enum SampleScene: String, CaseIterable {
         rows[0].plannedAt = nil
         rows[0].dueAt = self == .night ? tomorrow : tomorrow.addingTimeInterval(2 * 86_400)
         rows[1].dueAt = tomorrow.addingTimeInterval(self == .short ? 0 : 3 * 86_400)
+        if self == .firstPlan {
+            rows[0].brief = TaskBrief(statement: "実験の流れを発表用にまとめる。", deliverable: "共有用の発表資料",
+                                      assumptions: ["初めて聞く人向けに、スライドは5枚にする"])
+            rows[0].fmTaskNodes?[2].needs = ["ノートPC", "先生の返信"]
+            rows[1].brief = TaskBrief(statement: "実験結果と考察を提出できる形にする。", deliverable: "図入りのレポート", assumptions: [])
+            rows[1].fmTaskNodes?[0].prepRequested = true
+            rows[1].fmTaskNodes?[0].prepStatus = "requested"
+            rows[1].fmTaskNodes?[1].prepRequested = true
+            rows[1].fmTaskNodes?[1].prepStatus = "received"
+            rows[1].fmTaskNodes?[2].prepStatus = "returned"
+            rows[1].fmTaskNodes?[2].preparation = Preparation(summary: "表には単位を、図には番号と短い説明を添える。")
+        }
         if self == .long {
             rows[0].title = "模擬試験"
             rows[0].fmTaskNodes = [TaskNode(id: UUID(), title: "通しで解く", isAction: true, position: 0, minutes: 90, splittable: false)]
@@ -90,6 +102,7 @@ struct SamplePlanner {
         let urgent = scene == .short ? 1 : 0
         let open = rows.filter { $0.status == "open" }
         for task in (open.dropFirst(urgent).prefix(1) + open.enumerated().filter { $0.offset != urgent }.map(\.element)) {
+            if let at = task.plannedAt, Timestamp.planDay(at) > Timestamp.planDay(now) { continue }
             for action in TaskTree(task.fmTaskNodes ?? []).actions where !action.done {
                 if declined.contains(action.id) { break }
                 let size = Self.sizes[action.title] ?? (25, 1)
@@ -115,6 +128,13 @@ struct SamplePlanner {
         }
         if let until = input.tiredAt?.addingTimeInterval(15 * 60), until > now { decision.next = .rest(until: until) }
         decision.outlooks = outlooks(open, declined: declined, urgent: urgent)
+        if scene == .firstPlan, let risk = decision.outlooks.first, risk.shortageMinutes > 0 {
+            decision.alternatives = [
+                .init(taskId: risk.taskId, kind: .earlier, resolves: true, shortageAfter: 0, minutesToday: risk.shortageMinutes),
+                .init(taskId: risk.taskId, kind: .place, resolves: false, shortageAfter: 10, minutesToday: 30, toPlace: "図書館"),
+                .init(taskId: risk.taskId, kind: .move, resolves: true, shortageAfter: 0),
+            ]
+        }
         if scene == .norecord, !answered {
             decision.question = .init(id: Self.question, text: "「講義」は毎週ある？", options: [
                 .init(id: "weekly", label: "毎週ある", outcome: "来週から、この時間に作業を置かない"),
@@ -132,7 +152,8 @@ struct SamplePlanner {
     }
 
     private func outlooks(_ open: [TaskDTO], declined: Set<UUID>, urgent: Int) -> [DayDecision.Outlook] {
-        guard scene == .short || scene == .night, open.indices.contains(urgent), let due = open[urgent].dueAt else { return [] }
+        guard scene == .short || scene == .night || scene == .firstPlan, open.indices.contains(urgent),
+              let due = open[urgent].dueAt else { return [] }
         let freed = open.enumerated().filter { $0.offset != urgent }.flatMap { $0.element.fmTaskNodes ?? [] }
             .filter { declined.contains($0.id) }.reduce(0) { $0 + (Self.sizes[$1.title]?.minutes ?? 0) }
         let shortage = max(0, 40 - freed)

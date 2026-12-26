@@ -153,8 +153,9 @@ struct TaskTreeTests {
         task.setAction(next.nodeId, done: true)
         #expect(plan.remainingToday(in: [task]) == 1)
         let spread = try #require(plan.spread?.first)
-        #expect(SpreadStrip.summary(spread) == "残り7個、今日2個、2026-12-11は2個、未配置 3個")
-        #expect(SpreadStrip.unplaced(2, complete: true) == "入りきらない行動 2個")
+        #expect(spread.remainingActions == 7 && spread.todayActions == 2)
+        #expect(spread.days.first?.date == "2026-12-11" && spread.days.first?.actionCount == 2)
+        #expect(spread.unplacedActions == 3 && !spread.horizonComplete)
     }
 
     @Test func addingActionsRespectsDepthAndCapacity() {

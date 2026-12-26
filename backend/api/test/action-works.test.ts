@@ -44,21 +44,15 @@ describe("分解で行動ごとに大きさを付ける", () => {
     expect(task.fm_task_steps.every(step => step.minutes === 25)).toBe(true);
   });
 
-  it("範囲外の値は端に寄せ、使えない分数とゴールの大きさは捨て、分解は成功させる", async () => {
-    const { task } = await decompose({ ...simple, nodes: [
-      { ...goal("g", "本文"), work: action("x", "x", null, { minutes: 90 }).work },
-      action("a", "返信を書く", "g", { minutes: 2, cognitive: 0, physical: -4, emotional: 9 }),
-      action("b", "全部書く", "g", { minutes: 600, cognitive: 2.4, physical: 5, emotional: 1.6 }),
-      action("c", "読む", null, { minutes: 0 }), action("d", "出す"),
-    ] });
-    expect(task.decompose_failed).toBe(false);
-    expect(task.fm_task_nodes).toMatchObject([
-      { title: "本文", minutes: null, minutes_source: null },
-      { title: "返信を書く", minutes: 5, demand_cognitive: 1, demand_physical: 1, demand_emotional: 3 },
-      { title: "全部書く", minutes: 180, demand_cognitive: 2, demand_physical: 3, demand_emotional: 2 },
-      { title: "読む", minutes: null, minutes_source: null, demand_cognitive: 1 },
-      { title: "出す", minutes: null, demand_cognitive: null },
-    ]);
+  it.each([
+    { minutes: 2 }, { minutes: 600 }, { minutes: 0 }, { minutes: 5.5 },
+    { cognitive: 0 }, { physical: -4 }, { emotional: 9 }, { cognitive: 2.4 },
+  ])("範囲外の見積もり %j を1回だけ直させ、直らなければ元の行動を保つ", async work => {
+    const { task, state } = await decompose({ ...simple, nodes: [action("a", "返信を書く", null, work)] }, { kind: "report" });
+    expect(task.decompose_failed).toBe(true);
+    expect(task.fm_task_nodes).toMatchObject([{ title: task.title, minutes: null }]);
+    expect(state.model).toHaveBeenCalledTimes(2);
+    expect(state.rpcBodies).toEqual([]);
   });
 
   const report = (minutes: [number, number]) => ({ ...simple, kind: "report", nodes: [
@@ -98,7 +92,7 @@ describe("分解で行動ごとに大きさを付ける", () => {
   it("通話で本人が決めた工程の倍率は反映し、過去の実績倍率は掛けない", async () => {
     const weight = { kind: "report", phase_key: "draft", multiplier: 0.5, skip: false, source: "call", updated_at: now };
     const actuals = { ...weight, phase_key: "@actuals", multiplier: 2, source: "actuals" };
-    const { task } = await decompose(report([200, 100]), { kind: "report" }, [], { weights: [weight, actuals] });
+    const { task } = await decompose(report([100, 50]), { kind: "report" }, [], { weights: [weight, actuals] });
     expect(total(task.fm_task_nodes.filter(n => n.title.endsWith("論を書く")))).toBe(45);
   });
 
@@ -164,9 +158,9 @@ describe("計画に渡す行動の大きさ", () => {
     });
     const [write, send] = [task.fm_task_nodes?.[3]?.id, task.fm_task_nodes?.[1]?.id];
     expect(actionWorks(task, none)).toEqual([
-      { id: write, taskId: task.id, title: "書く", order: 0, minutes: 60, minutesSource: "table",
+      { id: write, taskId: task.id, goalId: task.fm_task_nodes?.[0]?.id, skippable: false, title: "書く", order: 0, minutes: 60, minutesSource: "table",
         demand: { cognitive: 3, physical: 1, emotional: 3 }, splittable: true, aiAssist: "prep", place: "work" },
-      { id: send, taskId: task.id, title: "出す", order: 1, minutes: 5, minutesSource: "llm",
+      { id: send, taskId: task.id, goalId: null, skippable: false, title: "出す", order: 1, minutes: 5, minutesSource: "llm",
         demand: { cognitive: 1, physical: 1, emotional: 1 }, splittable: false, aiAssist: "none", place: null },
     ]);
   });

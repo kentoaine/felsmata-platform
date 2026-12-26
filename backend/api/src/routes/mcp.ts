@@ -1,14 +1,14 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { introductionInstructions, introductionPrompt } from "../agent-introduction";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
+import { validate } from "../group-http";
 import { sha256Hex } from "../hash";
 import { indexAfterSave, reserveMcpQueries } from "../memory-background";
-import { InsufficientScope } from "../mcp-context";
-import { isToolName, SERVER_INSTRUCTIONS, toolList, TOOLS } from "../mcp-tools";
-import { FULL_SCOPE, MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl } from "../oauth";
+import { prompts, SERVER_INSTRUCTIONS, toolList, toolReply } from "../mcp-tools";
+import { runTool } from "../tool-run";
+import { FULL_SCOPE, linkClient, MCP_PATH, newPairingCode, newSecret, resourceMetadataUrl, resourceUrl } from "../oauth";
 
 /** 2026-07-28 からは要求ごとに版を名乗る（modern）。それより前は initialize で決める（legacy）。両方を受ける。 */
 const MODERN_VERSIONS = ["2026-07-28"];
@@ -35,6 +35,10 @@ const message = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
 });
 const toolCall = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()).default({}) });
+const issuedLink = z.union([
+  z.object({ connectionId: z.uuid(), expiresAt: z.iso.datetime({ offset: true }) }),
+  z.object({ error: z.literal("limit") }),
+]);
 
 function rpcError(c: Context<AppEnv>, id: RpcId | null, code: number, text: string, status: 200 | 400 | 403 | 404 = 200, data?: unknown) {
   return c.json({ jsonrpc: "2.0", id, error: { code, message: text, ...(data === undefined ? {} : { data }) } }, status);
@@ -58,36 +62,26 @@ function headerValue(value: string | undefined): string | undefined {
   return new TextDecoder().decode(bytes);
 }
 
-async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, args: Record<string, unknown>) {
-  if (!isToolName(name)) return null;
-  const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
-  try {
-    const data = await TOOLS[name].run({
-      db, tokenHash, env: c.env, reserveQueries: reserveMcpQueries(c.env, tokenHash),
-      onCreated: taskId => { indexAfterSave(c, taskId); },
-    }, args);
-    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
-  } catch (error) {
-    if (error instanceof InsufficientScope) return error;
-    const text = error instanceof z.ZodError
-      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join("; ")}`
-      : "temporarily_unavailable";
-    return { content: [{ type: "text", text }], isError: true };
-  }
-}
-
 export const mcp = new Hono<AppEnv>()
   .on(["GET", "DELETE"], MCP_PATH, (c) => c.body(null, 405, { Allow: "POST" }))
   .post(MCP_PATH, async (c) => {
-    const origin = new URL(c.req.url).origin;
+    const { origin, searchParams } = new URL(c.req.url);
     const sentOrigin = c.req.header("Origin");
     if (sentOrigin !== undefined && sentOrigin !== origin) return rpcError(c, null, INVALID_REQUEST, "origin not allowed", 403);
 
-    const token = /^Bearer\s+(fma_[A-Za-z0-9_-]{43})$/.exec(c.req.header("Authorization") ?? "")?.[1];
-    if (!token) return unauthorized(c, origin, c.req.header("Authorization") !== undefined);
+    const authorization = c.req.header("Authorization");
+    const keys = searchParams.getAll("k");
+    const usingLink = authorization === undefined && keys.length > 0;
+    const token = usingLink ? (keys.length === 1 ? keys[0] : undefined) : /^Bearer\s+(\S+)$/iu.exec(authorization ?? "")?.[1];
+    if (usingLink) c.header("Cache-Control", "no-store");
+    if (!token || !/^fma_[A-Za-z0-9_-]{43}$/u.test(token)) {
+      return usingLink ? c.notFound() : unauthorized(c, origin, authorization !== undefined);
+    }
     const tokenHash = await sha256Hex(token);
     const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
-    if (!await db.rpc("fm_mcp_auth", { p_token_hash: tokenHash }, z.boolean())) return unauthorized(c, origin, true);
+    if (!await db.rpc("fm_mcp_auth", { p_token_hash: tokenHash }, z.boolean())) {
+      return usingLink ? c.notFound() : unauthorized(c, origin, true);
+    }
 
     const body: unknown = await c.req.json().catch(() => undefined);
     if (body === undefined) return rpcError(c, null, PARSE_ERROR, "Parse error", 400);
@@ -138,14 +132,15 @@ export const mcp = new Hono<AppEnv>()
           supportedVersions: SUPPORTED_VERSIONS, capabilities, instructions: SERVER_INSTRUCTIONS, ...cacheable,
         });
       case "prompts/list":
-        return reply({ prompts: [introductionPrompt], ...cacheable });
+        return reply({ prompts: prompts.map(entry => entry.prompt), ...cacheable });
       case "prompts/get": {
-        if (params.name !== introductionPrompt.name || !z.strictObject({}).optional().safeParse(params.arguments).success) {
+        const entry = prompts.find(({ prompt }) => prompt.name === params.name);
+        if (!entry || !z.strictObject({}).optional().safeParse(params.arguments).success) {
           return rpcError(c, id, INVALID_PARAMS, "Invalid params");
         }
         return reply({
-          description: introductionPrompt.description,
-          messages: [{ role: "user", content: { type: "text", text: "FELSMATA の初回確認を開始してください。\n" + introductionInstructions } }],
+          description: entry.prompt.description,
+          messages: [{ role: "user", content: { type: "text", text: entry.text } }],
         });
       }
       case "tools/list":
@@ -153,12 +148,18 @@ export const mcp = new Hono<AppEnv>()
       case "tools/call": {
         const call = toolCall.safeParse(params);
         if (!call.success) return rpcError(c, id, INVALID_PARAMS, "Invalid params");
-        const result = await callTool(c, tokenHash, call.data.name, call.data.arguments);
-        if (result instanceof InsufficientScope) {
+        const result = await runTool(call.data.name, call.data.arguments, {
+          surface: "mcp", maxEffect: "write", db, tokenHash, env: c.env, reserveQueries: reserveMcpQueries(c.env, tokenHash),
+          onCreated: taskId => { indexAfterSave(c, taskId); },
+        });
+        if (result.kind === "respond_to_model" && result.code === "unknown_tool") {
+          return rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
+        }
+        if (result.kind === "blocked" && result.code === "insufficient_scope") {
           challenge(c, origin, "insufficient_scope");
           return rpcError(c, id, INVALID_REQUEST, "insufficient_scope: この操作には schedule と context の許可が必要です。FELSMATA につなぎ直して、本人に許可してもらってください。", 403);
         }
-        return result ? reply(result) : rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
+        return reply(toolReply(result));
       }
       default:
         return notFound();
@@ -179,6 +180,16 @@ export const mcp = new Hono<AppEnv>()
       return { ...grant, can_prepare: canPrepare, can_queue_preparation: canPrepare, can_introduce: canPrepare };
     });
     return c.json({ serverUrl: resourceUrl(new URL(c.req.url).origin), connections });
+  })
+  .post("/v1/mcp/links", requireUser, validate("json", z.strictObject({ client: linkClient })), async (c) => {
+    c.header("Cache-Control", "no-store");
+    const key = newSecret("fma_");
+    const link = await c.var.db.rpc("fm_mcp_issue_link", {
+      p_client: c.req.valid("json").client, p_token_hash: await sha256Hex(key),
+    }, issuedLink);
+    if ("error" in link) return c.json({ error: "rate_limited" }, 429);
+    const url = resourceUrl(new URL(c.req.url).origin) + "?k=" + key;
+    return c.json({ ...link, url }, 201);
   })
   .post("/v1/mcp/pairing", requireUser, async (c) => {
     const code = newPairingCode();

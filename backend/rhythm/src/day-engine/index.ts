@@ -1,7 +1,11 @@
-export { decideDay, projectSchedule } from "./decide.js";
+export { alternatives, decideDay, projectSchedule } from "./alternatives.js";
+export { dayPauses } from "./changes.js";
+export { projectWork, remainingTasks } from "./decide.js";
+export { firstReadyAction } from "./dependencies.js";
+export { comparePlanIds } from "./order.js";
+export { verifyDecision, type Violation } from "./verify.js";
+export { tryChange, type Trial } from "./trial.js";
 export { focusBreaks } from "./pacing.js";
-export { firstPieceMinutes, needOf } from "./piece.js";
-export { compareAnswers, type AnswerComparison, type QuestionCandidate, type QuestionImpact } from "./answers.js";
-export type {
-  Band, DayDecision, DayWindow, EngineInput, EngineTask, Next, Outlook, Placed, Reason, Remedy, Rest,
-} from "./types.js";
+export { firstPieceMinutes, needOf, reviewWork } from "./piece.js";
+export { compareAnswers } from "./answers.js";
+export type { Alternative, DayDecision, DayWindow, EngineInput, EngineTask, Milestone, Outlook, Placed, PlanChange, Projection } from "./types.js";

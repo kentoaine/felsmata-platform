@@ -125,6 +125,8 @@ struct CallRules: Encodable, Equatable {
     struct Span: Encodable, Equatable {
         var start: Date
         var end: Date
+        var prepareAt: Date?
+        var coveredInMorning: Bool?
     }
 
     struct Place: Encodable, Equatable {
@@ -148,6 +150,7 @@ struct CallRules: Encodable, Equatable {
     var wakeMinutesByWeekday: [Int]
     var aiConsent: Bool
     var place: Place?
+    var ladder: CallLadder?
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -161,11 +164,12 @@ struct CallRules: Encodable, Equatable {
         try container.encode(wakeMinutesByWeekday, forKey: .wakeMinutesByWeekday)
         try container.encode(aiConsent, forKey: .aiConsent)
         if aiConsent { try container.encodeIfPresent(place, forKey: .place) }
+        try container.encodeIfPresent(ladder, forKey: .ladder)
     }
 
     private enum CodingKeys: String, CodingKey {
         case timeZone, morningMinutes, eveningMinutes, bedtimeMinutes, busy, avoidCalls, checkinAfter
-        case wakeMinutesByWeekday, aiConsent, place
+        case wakeMinutesByWeekday, aiConsent, place, ladder
     }
 }
 

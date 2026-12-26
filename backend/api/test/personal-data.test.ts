@@ -5,6 +5,7 @@ import { contextByIds } from "../src/context-items";
 import { Db } from "../src/db";
 import { app } from "../src/index";
 import { newSecret } from "../src/oauth";
+import { containsPersonalData } from "../src/personal-data";
 import { canSendToSarashina, embed } from "../src/sarashina";
 import { hash, SUPABASE_URL } from "./fake-mcp-db";
 
@@ -15,16 +16,15 @@ const mail = "ｆｉｘ\u200bｔｕｒｅ＠ｅｘａｍｐｌｅ．ｉｎｖａ
 const id = "00000000-0000-4000-8000-000000000000";
 const privateText = [
   person, "本 名 は 架空例子", "お名前：カクウ レイコ", "担当者名=架空例子", "担当：架空例子", "架空例子さんに渡す", "架空　例子 に送る",
-  "Ｆｕｌｌ　ｎａｍｅ：ｔｅｓｔ　ｆｉｘｔｕｒｅ", "送付先はFicta Exemplar", "Fic\u200bta Exemplarと打合せ",
-  "Ficta\u200bExemplar", "ＦＩＣＴＡ　ＥＸＥＭＰＬＡＲ", "Ficta D. Exemplar",
+  "Ｆｕｌｌ　ｎａｍｅ：ｔｅｓｔ　ｆｉｘｔｕｒｅ",
   mail, "連絡先 fixture @ example.invalid", "０５０ー００００ー００００", "＋８１（０）３−００００−００００",
   "自宅住所：架空荘", "住まいは架空市例町", "住所 架空市例町", "自宅は架空市", "架空町１−２−３", "000 Example Road", "ｌａｔ＝０．１",
   id, id.replaceAll("-", ""), "ｕｓｅｒ＿ｉ\u200bｄ＝fixture", "内部ＩＤ：例示０１", "taskId: item-42", "user_id fixture",
   "認証コード：００００００", "ＡＰＩ キー：例示", "Bearer fixture", "password=fixture", "fma_" + "x".repeat(43),
   "service_role_key=fixture", "hmac_key: fixture", "secret_key=fixture", "token_key=fixture",
   "ＡＰＩ＿ＫＥＹ　ｆｉｘｔｕｒｅ", "パスワード 仮の値", "ＢＥＡＲＥＲ　ａｂｃ", "ＨＲＶ（４８ｍｓ）", "ＨＲ　７４",
-  "https://example.invalid/?q=fixture%40example.invalid", "https://example.invalid/?q=Ficta+Exemplar",
-  "fixture％４\u200b０example.invalid", "user_id\u200bfixture", "Ficta\u0007Exemplar",
+  "https://example.invalid/?q=fixture%40example.invalid",
+  "fixture％４\u200b０example.invalid", "user_id\u200bfixture",
   "血圧 １２０／８０", "７０拍／分", "ＳｐＯ２：９８％", "ＨＲ\u200bＶ ４８ｍｓ", "９０ mg/dL", "３７．５℃",
   "昨日は5時間睡眠", "今日は6,500歩", "血中酸素濃度97%", "血圧の測定値は120、80",
   "resting HR 74", "measured ＨＲ： ７４", "baseline HR = 74", "今日のHR 74", "resting HR(74)",
@@ -39,6 +39,13 @@ const project = { kind: "project", statement: ordinary[0], basis: "user_said" };
 const invalid = { status: "invalid" };
 const vector = { data: [{ embedding: Array<number>(1536).fill(1) }] };
 
+it.each([
+  "送付先はFicta Exemplar", "Fic\u200bta Exemplarと打合せ", "Ficta\u200bExemplar", "ＦＩＣＴＡ　ＥＸＥＭＰＬＡＲ",
+  "Ficta D. Exemplar", "https://example.invalid/?q=Ficta+Exemplar", "Ficta\u0007Exemplar",
+])("英字の大文字や区切りだけで人名と決めない %#", text => {
+  expect(containsPersonalData(text)).toBe(false);
+});
+
 function connection() {
   const requests: { name: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
@@ -49,8 +56,9 @@ function connection() {
     if (name === "fm_mcp_proposal_context") return Promise.resolve(Response.json({
       ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: "2026-12-01T00:00:00Z", titles: [person, mail], cached: [],
     }));
-    if (name === "fm_reserve_query_embeddings") return Promise.resolve(Response.json(body.p_count));
+    if (name === "fm_reserve_mcp_embeddings") return Promise.resolve(Response.json({ count: body.p_count, display_name: "" }));
     if (name === "embeddings") return Promise.resolve(Response.json(vector));
+    if (name === "fm_mcp_intake_memories") return Promise.resolve(Response.json({ memories: [], schedules: [] }));
     if (name === "fm_mcp_context_gaps") return Promise.resolve(Response.json({
       undated: [person, ordinary[0]], unsized: [mail],
       known: { evening: true, time: true, place: true, way: true, project: true },
@@ -134,9 +142,9 @@ it("混在時も安全な項目だけを照合し、通常の時刻と作業時�
   expect(requests.filter(r => r.name === "embeddings").map(r => r.body.input)).toEqual(titles);
   expect(requests.find(r => r.name === "fm_mcp_propose_tasks")?.body).toMatchObject({
     p_candidates: [null, ...candidates.map((item, n) => ({ ...item, reference_hash: hash("task-research-" + String(n)) }))],
-    p_queries: { hashes: titles.map(hash) },
+    p_queries: { hashes: titles.map(hash), values: titles.map(title => ({ text_hash: hash(title) })) },
   });
-  expect(requests.find(r => r.name === "fm_mcp_share_context")?.body.p_items).toMatchObject([...items, null]);
+  expect(requests.find(r => r.name === "fm_mcp_share_context")?.body.p_items).toMatchObject(items.slice(0, 8));
   expect(JSON.stringify(requests)).not.toMatch(/処理対象外|架空|ｆｉｘ/u);
   expect(ordinary.every(canSendToSarashina)).toBe(true);
 });

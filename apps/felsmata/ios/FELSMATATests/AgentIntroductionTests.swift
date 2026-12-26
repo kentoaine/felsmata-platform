@@ -55,6 +55,16 @@ struct AgentIntroductionTests {
         #expect(done.remaining == 0)
     }
 
+    @Test func anUnknownReplacementDoesNotHideTheNextQuestion() throws {
+        let unknown = """
+        {"topic":"approach","text":"案","kind":"memory","basis":"inferred","answer":"pending",
+         "replacement":{"target":"future","id":"\(UUID())","before":"元の案"}}
+        """
+        let exchange = try response("ready", items: [unknown, item("draft")].joined(separator: ","))
+        #expect(exchange.current?.topic == "draft")
+        #expect(exchange.remaining == 1)
+    }
+
     @Test func inconsistentResponsesCannotOfferAnAnswer() {
         for (phase, items) in [
             ("ready", ""), ("ready", item("draft", answer: "declined")),
@@ -67,5 +77,59 @@ struct AgentIntroductionTests {
         ] {
             #expect(throws: DecodingError.self) { try response(phase, items: items) }
         }
+    }
+
+    @Test func everyOriginalTopicHasAnOnDeviceQuestionAndReply() throws {
+        let tasks = ["coursework", "report", "seminar", "video_edit", "captions", "social_draft"]
+        let memories = ["student", "research", "creator", "outline_first", "supplied_media", "small_steps", "morning", "evening"]
+        var replies = Set<String>()
+        for topic in tasks + memories {
+            let json = item(topic, kind: tasks.contains(topic) ? "task" : "memory", basis: "inferred")
+            let session = try response("ready", items: json)
+            let dialogue = session.dialogue(for: try #require(session.current), client: "見本のAI")
+            #expect(dialogue.source == "見本のAI")
+            #expect(dialogue.question.hasSuffix("？"))
+            #expect(dialogue.question != AgentPrompts.introductionQuestion)
+            #expect(dialogue.inferred && dialogue.evidence == nil)
+            #expect(dialogue.answer != "見出しを決める")
+            replies.insert(dialogue.answer)
+        }
+        #expect(replies.count == 14)
+    }
+
+    @MainActor @Test func sampleAnswersAddOnlyTheApprovedTaskAndMemoryAndOpenThePlan() async throws {
+        let store = try #require(SampleData.store(scene: .firstPlan, onboarded: false))
+        await store.load()
+        let session = AgentIntroductionSession(store: store)
+        #expect(!session.allowed)
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
+        await session.resume()
+        let client = try #require(session.choices.first)
+        await session.start(client.id)
+        for (topic, accept) in [("report", true), ("outline_first", false), ("small_steps", true)] {
+            guard case .conversation(_, let exchange) = session.screen else { Issue.record("対話を再開できません"); return }
+            let item = try #require(exchange.current)
+            #expect(item.topic == topic)
+            #expect(exchange.firstPending == item && item.hasFixedSpeech)
+            let dialogue = exchange.dialogue(for: item, client: client.clientName)
+            #expect(dialogue.answer == item.text && dialogue.source == client.clientName)
+            if topic == "report" {
+                #expect(dialogue.question == "いま、どんな仕事を進めていますか？")
+                #expect(dialogue.answer == "レポートを書く" && !dialogue.inferred && dialogue.dueOn != nil)
+            } else {
+                #expect(dialogue.question == "どんな進め方が合っていますか？")
+                #expect(item.label == "好み" && dialogue.inferred == (topic == "outline_first"))
+            }
+            #expect(store.confirmations.introductions.first?.item == item)
+            await session.answer(item, accept: accept)
+        }
+        guard case .conversation(_, let done) = session.screen else { Issue.record("確認を完了できません"); return }
+        #expect(done.phase == .done)
+        #expect(done.items.map(\.answer) == [.accepted, .declined, .accepted])
+        #expect(store.confirmations.introductions.isEmpty)
+        #expect(try await store.memories().map(\.body) == ["紙にメモする", "作業を小さく分けて進めたい"])
+        try await store.finishOnboarding(ProfilePatch(onboarded: true))
+        let task = try #require(store.tasks.first { $0.title == "レポートを書く" })
+        #expect(store.currentPlan(at: store.sources.now())?.blocks.contains { $0.taskId == task.id } == true)
     }
 }

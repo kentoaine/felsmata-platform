@@ -168,3 +168,5 @@ begin
   end loop;
   for i in 1..2 loop perform dblink_disconnect(names[i]); end loop;
 end $$;
+
+\ir group_slack_actions_concurrent.sql

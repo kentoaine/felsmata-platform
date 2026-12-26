@@ -1,21 +1,24 @@
 import SwiftUI
 
 extension TaskState {
-    fileprivate var symbol: String {
+    var symbol: String {
         switch self {
         case .notStarted: "circle"
         case .inProgress: "circle.lefthalf.filled"
-        case .done: "checkmark"
+        case .done: "checkmark.circle.fill"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .notStarted: "未着手"
+        case .inProgress: "実施中"
+        case .done: "完了"
         }
     }
 
     func accessibilityLabel(countDescription: String) -> String {
-        let label = switch self {
-        case .notStarted: "未着手"
-        case .inProgress: "実行中"
-        case .done: "完了"
-        }
-        return "\(label)、\(countDescription)"
+        "\(label)、\(countDescription)"
     }
 }
 
@@ -32,18 +35,28 @@ struct TaskStateChips: View {
             ForEach(TaskState.allCases, id: \.self) { state in
                 let selected = selection == state
                 Button {
-                    selection = selected ? nil : state
+                    selection = selection == state ? nil : state
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: state.symbol)
-                            .accessibilityHidden(true)
-                        Text(listing.countText(for: state)).monospacedDigit()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) {
+                            Image(systemName: state.symbol).accessibilityHidden(true)
+                            Text(state.label)
+                            Text(listing.countText(for: state)).monospacedDigit()
+                        }
+                        HStack(spacing: 4) {
+                            Text(state.label)
+                            Text(listing.countText(for: state)).monospacedDigit()
+                        }
+                        VStack(spacing: 2) {
+                            Text(state.label)
+                            Text(listing.countText(for: state)).monospacedDigit()
+                        }
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.text2)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .frame(minWidth: 44, minHeight: 30)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(selected ? Theme.action : Theme.text2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 36)
                     .background { if selected { Capsule().fill(Theme.surface2) } }
                     .overlay(Capsule().stroke(selected ? Theme.action : Theme.line))
                     .frame(minHeight: 44)
@@ -51,6 +64,8 @@ struct TaskStateChips: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(state.accessibilityLabel(countDescription: listing.countDescription(for: state)))
+                .accessibilityHint(selected ? "もう一度押すと絞り込みを解除します" : "")
+                .accessibilityRemoveTraits(selected ? [] : .isSelected)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

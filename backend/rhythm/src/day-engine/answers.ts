@@ -1,7 +1,10 @@
 import { withoutInterval } from "../day.js";
 import { MINUTE } from "../time.js";
-import { decideDay } from "./decide.js";
+import { projectWork } from "./decide.js";
+import { comparePlanIds } from "./order.js";
 import type { DayDecision, EngineInput, Next } from "./types.js";
+
+const MAX_ANSWER_REPLANS = 128;
 
 export interface QuestionCandidate {
   id: string;
@@ -40,17 +43,23 @@ function change(before: DayDecision, after: DayDecision, answer: EngineInput) {
 }
 
 export function compareAnswers(input: EngineInput, questions: readonly QuestionCandidate[]): AnswerComparison {
-  const before = decideDay(input);
-  const ranked = questions.map(question => {
+  const before = projectWork(input);
+  const ordered = [...questions].sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
+  let remaining = MAX_ANSWER_REPLANS;
+  const ranked = ordered.flatMap(question => {
+    const trials = question.answers.filter(answer => answer.input !== input).length;
+    if (trials > remaining) return [];
+    remaining -= trials;
     const answers = question.answers.flatMap(answer => {
-      const decision = answer.input === input ? before : decideDay(answer.input);
-      if (answer.applicable && !answer.applicable(decision)) return [];
-      return [{ id: answer.id, score: decision === before ? 0 : change(before, decision, answer.input), decision }];
+      const after = answer.input === input ? before : projectWork(answer.input);
+      if (answer.applicable && !answer.applicable(after.expectedDecision)) return [];
+      const score = after === before ? 0 : change(before.expectedDecision, after.expectedDecision, answer.input);
+      return [{ id: answer.id, score, decision: after.decision }];
     });
     const score = Math.max(0, ...answers.map(a => a.score));
     return { id: question.id, dueAt: question.dueAt ?? Infinity, score, answers };
   }).filter(q => q.score > 0)
-    .sort((a, b) => b.score - a.score || a.dueAt - b.dueAt || a.id.localeCompare(b.id))
+    .sort((a, b) => b.score - a.score || a.dueAt - b.dueAt || comparePlanIds(a.id, b.id))
     .map(({ id, score, answers }) => ({ id, score, answers }));
   const best = ranked[0];
   return { ranked, card: best && best.score >= 2 ? best : null, contact: best && best.score >= 3 ? best : null };

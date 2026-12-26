@@ -45,7 +45,10 @@
 .task-calendar-day time[aria-current=date] { background: var(--action-soft); color: var(--action); font-weight: 600; }
 .task-calendar-day time span { display: none; }
 .task-calendar-day button { border: 1px solid transparent; border-radius: var(--radius-small); font-size: var(--caption); min-height: 28px; text-align: start; }
-.task-calendar-day .task-event { background: var(--surface-2); border-inline-start-width: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-calendar-day .task-event { padding: 4px 8px; min-height: 44px; background: var(--surface-2); border-inline-start-width: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-calendar-day :is(.task-event, .task-meeting) small { display: block; font-size: var(--meta); }
+.task-meeting { padding: 4px 8px; background: var(--blue-soft); border-radius: var(--radius-small); font-size: var(--caption); overflow-wrap: anywhere; }
+.task-meeting small { color: var(--text); }
 .task-event[data-done=true] { color: var(--text-2); text-decoration: line-through; }
 .task-more { color: var(--text-2); background: none; }
 .task-date-group { display: grid; gap: 8px; min-width: 0; }
@@ -77,7 +80,7 @@
   .task-calendar-day { min-height: 0; padding: 12px 0; }
   .task-calendar-day time span { display: inline; }
   .task-calendar-day button { min-height: 44px; padding-inline: 12px; font-size: var(--account-name); }
-  .task-calendar-day .task-event { white-space: normal; overflow-wrap: anywhere; }
+  .task-calendar-day :is(.task-event, .task-meeting) { white-space: normal; overflow-wrap: anywhere; padding: 8px 12px; }
 }
 .task-board { display: grid; align-items: start; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .task-board section, .other-tasks, .my-felsmata-tasks { display: grid; gap: 8px; min-width: 0; padding: 16px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-card); }
@@ -98,8 +101,17 @@
 .task-editor { width: min(540px, calc(100% - 32px)); max-height: 90dvh; padding: 24px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); }
 .task-editor::backdrop { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 .task-editor h2, .task-editor label { overflow-wrap: anywhere; }
+.task-editor .task-fields > strong { overflow-wrap: anywhere; }
+.task-editor .task-actions button { min-height: 44px; }
+.task-editor .task-actions .task-delete { margin-inline-end: auto; }
 .task-editor h2 { font-size: var(--title); margin-bottom: 16px; }
 .task-editor fieldset, .share-options { border: 0; padding: 0; margin: 0; min-width: 0; }
+.task-editor[open]:has(.task-edit-form) { display: flex; flex-direction: column; padding: 0; }
+.task-edit-form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+.task-edit-form .task-fields { min-height: 0; padding: 24px; overflow-y: auto; scroll-padding-block: 24px; }
+.task-edit-form .task-fields h2 { margin: 0; }
+.task-edit-form .task-editor-actions { padding: 12px 24px 20px; border-top: 1px solid var(--line); }
+.task-editor-actions :is(small, p) { flex-basis: 100%; }
 .task-fields, .task-fields > label, .task-dates label { display: grid; gap: 6px; }
 .task-fields { gap: 16px; }
 .team-create { max-width: 480px; }
@@ -126,6 +138,11 @@
 .task-requests li:last-child { padding-bottom: 0; border-bottom: 0; }
 .task-requests li > span { display: grid; gap: 4px; flex: 1 1 180px; overflow-wrap: anywhere; }
 .task-requests .task-actions button, .task-page > header .task-actions button { min-width: 44px; min-height: 44px; }
+.slack-link { overflow-wrap: anywhere; }
+.slack-link code { padding: 12px; background: var(--surface-2); border-radius: var(--radius-small); user-select: all; }
+.slack-link code strong { font-size: var(--title); }
+.slack-link .task-actions button { min-height: 44px; }
+.slack-link .task-actions button:hover { border-color: var(--action); color: var(--text); }
 .task-requests time { font-variant-numeric: tabular-nums; }
 .task-distribution[open] { display: flex; flex-direction: column; gap: 16px; }
 .task-distribution h2 { margin: 0; }
@@ -133,17 +150,19 @@
 .task-distribution .task-actions .primary { min-height: 48px; }
 .distribution-list { min-height: 80px; overflow-y: auto; padding-inline: 4px; }
 .distribution-list li > span { display: grid; flex: 1 1 160px; overflow-wrap: anywhere; }
+.distribution-candidate { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); width: 60%; }
+.distribution-candidate small { text-wrap: balance; }
 .distribution-list select { max-width: 100%; min-height: 44px; }
 @media (max-width: 520px) {
   .task-distribution { padding: 16px; }
-  .distribution-list select { width: 100%; }
+  .distribution-candidate { width: 100%; }
 }
 
 .share-options { display: grid; gap: 8px; }
 .share-options label { display: flex; gap: 8px; align-items: flex-start; }
 .share-consent { display: grid; gap: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); }
 .share-consent p { margin: 0; line-height: 1.7; }
-.muripo-settings { max-width: 680px; gap: 16px; }
+.muripo-settings { gap: 16px; }
 .muripo-settings > section { display: grid; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .muripo-settings strong { color: var(--text-2); font-size: var(--caption); }
 .muripo-settings .task-actions button { min-height: 44px; }

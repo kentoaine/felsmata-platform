@@ -281,21 +281,22 @@ struct QuestionNoticeTests {
         }
     }
 
-    @Test func openingTheNoticeShowsTheQuestionOnHome() async throws {
+    @Test func openingTheNoticeShowsTodaysConfirmations() async throws {
         let phone = try Phone()
         await phone.read(phone.question())
         let request = try #require(phone.pending)
         phone.now = phone.at(11)
-        phone.store.tab = .call
+        phone.store.tab = .tasks
         phone.store.showsSettings = true
         phone.store.openQuestion(from: request)
         #expect(phone.store.tab == .home && !phone.store.showsSettings)
-        #expect(phone.store.openedQuestion == "q1")
+        #expect(phone.store.showsConfirmations)
+        #expect(phone.store.confirmations.question?.id == "q1")
 
         let other = try Phone()
-        other.store.tab = .call
+        other.store.tab = .tasks
         let foreign = UNNotificationRequest(identifier: "question-" + UUID().uuidString, content: request.content, trigger: nil)
         other.store.openQuestion(from: foreign)
-        #expect(other.store.tab == .call && other.store.openedQuestion == nil)
+        #expect(other.store.tab == .tasks && !other.store.showsConfirmations)
     }
 }

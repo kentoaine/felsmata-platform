@@ -65,7 +65,7 @@ extension Store {
         return Date(timeIntervalSince1970: (end.timeIntervalSince1970 / 1800).rounded(.down) * 1800)
     }
 
-    func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
+    func planRequestBody(now: Date, for route: DayInput.Route) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
         let available = sources.calendarAvailable()
         let calendarEvents = available ? events : []
         var schedule = LifeBlockSchedule.plan(calendarEvents: calendarEvents, blocks: lifeBlocks, now: now,
@@ -82,6 +82,10 @@ extension Store {
         input.dayStart = Self.dayStart(metrics, now: now)
         input.tiredAt = replies.tiredAt(at: now)
         input.lighterUntil = replies.lighterUntil(at: now)
+        if route.acceptsCapacity, CapacitySignals.enabled {
+            input.capacity = CapacitySignals(metrics: metrics, now: now, replies: replies.today,
+                                             easeSleep: lookahead.day == Timestamp.day(now) && lookahead.easeToday)
+        }
         let declined = replies.exclusions(for: tasks, at: now)
         input.declined = declined.isEmpty ? nil : declined
         if lookahead.planDay == Timestamp.planDay(now), let future = lookahead.future {
@@ -106,8 +110,8 @@ extension Store {
         return titles + Timeline.events(calendar, in: window).map(\.title)
     }
 
-    func callStartInput(kind: CallKind, now: Date = .now) -> CallStartInput {
-        let (day, schedule) = planRequestBody(now: now)
+    func callStartInput(kind: CallKind, invitation: CallInvitation? = nil, now: Date = .now) -> CallStartInput {
+        let (day, schedule) = planRequestBody(now: now, for: .call)
         let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: sources.calendarAvailable() ? events : [], now: now)
         let memories = (try? memory.search(kind.memoryQuery, topics: topics, now: now)) ?? []
         let calendar = Timestamp.planCalendar
@@ -125,10 +129,10 @@ extension Store {
             "作業を置かない時間 " + spans.dropFirst(offset).prefix(10).joined(separator: "、")
         }
         let local = (rules + memories).prefix(12).map { $0.clipped(toUTF16: 300) }
-        return CallStartInput(kind: kind, day: day, localMemories: local)
+        return CallStartInput(kind: kind, day: day, localMemories: local, invitation: invitation)
     }
 
     func dayInput(now: Date = .now) -> DayInput {
-        planRequestBody(now: now).input
+        planRequestBody(now: now, for: .today).input
     }
 }

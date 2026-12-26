@@ -1,5 +1,6 @@
 import {
-  addDays, atLocal, projectSchedule, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
+  addDays, atLocal, comparePlanIds, dayPauses, projectSchedule, projectWork, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart,
+  type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { actionWorks } from "./action-works";
@@ -19,9 +20,8 @@ export interface FutureAssignment {
   actions: { actionId: string; start: number }[];
 }
 
-function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInput) {
+function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInput, canPrepare: boolean) {
   const { timeZone, ratios = new Map<string, number>() } = input;
-  const canPrepare = input.questions?.preparationGrant && hasAIConsent(input.profile);
   const bedtimes = new Map(days.map(d => [d.date, d.bedtime]));
   return open.flatMap((task): EngineTask[] => {
     const actions = actionWorks(task, ratios, canPrepare);
@@ -32,7 +32,7 @@ function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInp
     const eve = dueAt !== null && localMinuteOfDay(dueAt, timeZone) === DATE_ONLY_MINUTE
       ? addDays(localDate(dueAt, timeZone), -1) : undefined;
     const workUntil = eve ? bedtimes.get(eve) : undefined;
-    return [{ id: task.id, dueAt, actions, workUntil, notBefore }];
+    return [{ id: task.id, dueAt, actions, workUntil, notBefore, teamLinked: input.teamTaskIds?.has(task.id) }];
   });
 }
 
@@ -54,71 +54,58 @@ function timesFor(input: DayPlanInput, date: string, time: Bands, place: Bands, 
   return { 1: windows("light"), 2: windows("normal"), 3: windows("heavy") };
 }
 
-function remaining(tasks: EngineTask[], decision: DayDecision) {
-  const booked = new Map<string, number>();
-  for (const b of decision.blocks) booked.set(b.actionId, (booked.get(b.actionId) ?? 0) + (b.end - b.start) / MINUTE);
-  const conflicts = new Set(decision.conflicts.map(c => c.actionId));
-  return tasks.flatMap(task => {
-    if (task.actions.some(a => conflicts.has(a.id))) return [];
-    const actions = task.actions.flatMap(a => {
-      const minutes = a.minutes - (booked.get(a.id) ?? 0);
-      return minutes > 0 ? [{ ...a, minutes }] : [];
-    });
-    return actions.length ? [{ ...task, actions }] : [];
-  });
-}
-
 export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; future: PlanWindow[]; spans: PlaceSpan[] }) {
   const { timeZone } = input;
   const date = planDateFor(input.now, timeZone);
   const spans = reuse?.spans ?? placeTimeline(input.events, input.places);
   const today = reuse?.today ?? planningWindow(input, date, input.events, spans);
-  const future = reuse?.future ?? futureAvailabilityFor(input, date);
+  const future = reuse?.future ?? futureAvailabilityFor(input, date, today.capacity);
   const open = input.tasks.filter(task => task.status === "open" && !task.completed_at);
-  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
+  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || comparePlanIds(a.id, b.id));
   const days = [today, ...future];
   const through = planDayStart(addDays((future.at(-1) ?? today).date, 1), timeZone);
   const dayEnd = planDayStart(addDays(today.date, 1), timeZone);
-  const setAside = new Set((input.declined ?? []).filter(d => Date.parse(d.until) >= dayEnd).map(d => d.actionId));
-  const paused = new Set<string>();
-  const tasks = engineTasks(ordered, days, input).map(task => {
-    const stopped = task.actions.every(action => setAside.has(action.id));
-    if (stopped) paused.add(task.id);
-    return {
-      ...task, workUntil: stopped && (task.workUntil ?? Infinity) <= dayEnd ? undefined : task.workUntil,
-      horizonComplete: task.dueAt === null || (task.dueAt <= through
-        && (task.dueAt <= dayEnd || input.future?.calendarChecked !== false)),
-    };
-  });
-  const agreed = (work: EngineTask[], date: string) => {
-    const starts = agreedBlocks(work, ordered, date, timeZone, Date.parse(input.now));
-    return date === today.date ? starts.filter(start => !setAside.has(start.actionId)) : starts;
+  const declined = (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) }));
+  const preparationAllowed = input.questions?.preparationGrant === true && hasAIConsent(input.profile);
+  const pauses = dayPauses(engineTasks(ordered, days, input, preparationAllowed), declined, dayEnd, timeZone);
+  const tasks = pauses.tasks.map(task => ({
+    ...task, horizonComplete: task.dueAt === null || (task.dueAt <= through
+      && (task.dueAt <= dayEnd || input.future?.calendarChecked !== false)),
+  }));
+  const agreed = (date: string) => {
+    const starts = agreedBlocks(tasks, ordered, date, timeZone, Date.parse(input.now));
+    return date === today.date ? starts.filter(start => !pauses.setAside.has(start.actionId)) : starts;
   };
   const time = (date: string) => timeBandsFor(date, timeZone, input.timePreferences);
   const place = placeBandsFor(spans, input.placePreferences);
   const timeBands = time(today.date);
+  const doneHeavy = input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0;
   const engine: EngineInput = {
-    date: today.date, now: Date.parse(input.now), timeZone, days, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
-    agreed: agreed(tasks, today.date), places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
+    date: today.date, now: Date.parse(input.now), timeZone, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
+    preparationAllowed, calendarChecked: input.future?.calendarChecked,
+    days: [today, ...future.map(day => ({
+      ...day, agreed: agreed(day.date), times: timesFor(input, day.date, time(day.date), placeBandsFor([])),
+    }))],
+    agreed: agreed(today.date), places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
     doneMinutesToday: input.doneMinutesToday ?? input.habit?.doneMinutesToday ?? 0,
     undatedToday: input.habit?.undatedToday,
-    doneHeavyMinutesToday: input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0,
+    doneHeavyMinutesToday: typeof doneHeavy === "number" ? { cognitive: doneHeavy, physical: doneHeavy } : doneHeavy,
     times: timesFor(input, today.date, timeBands, place, spans),
-    declined: (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) })),
+    declined,
     ease: {
-      easeToday: !input.rest && input.easeToday,
-      recoveryLow: input.easeForNow === true || input.axes?.recovery === "low",
       tiredAt: input.tiredAt ? Date.parse(input.tiredAt) : undefined,
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
   };
-  return { engine, open, today, future, spans, timeBands, place, tasks, agreed, time, paused };
+  return { engine, open, today, future, spans, timeBands, place, tasks, paused: pauses.paused, revision: !!reuse };
 }
 
-export type PreparedDay = ReturnType<typeof prepareDay>;
+export type PreparedDay = ReturnType<typeof prepareDay> & { tested?: ReturnType<typeof projectSchedule>["tested"] };
 
-export function projectDays(input: DayPlanInput, { engine, open, today, future, tasks, agreed, time }: PreparedDay) {
-  const { decision, forecast } = projectSchedule(engine);
+export function projectDays(input: DayPlanInput, { engine, open, today, future, tasks, revision }: PreparedDay) {
+  const schedule = revision ? projectWork(engine) : projectSchedule(engine);
+  const tested = "tested" in schedule ? schedule.tested : undefined;
+  const { decision } = schedule;
   const suggestions = input.habit?.breakdownSuggestions.filter(({ taskId, actionId }) =>
     tasks.some(t => t.id === taskId && t.actions.some(a => a.id === actionId)));
   if (suggestions?.length) decision.breakdownSuggestions = suggestions;
@@ -172,17 +159,10 @@ export function projectDays(input: DayPlanInput, { engine, open, today, future, 
     }
   }
   count(today.date, decision);
-  let pending = remaining(tasks, decision);
-  let tomorrow: DayDecision | undefined;
-  for (const [i, day] of future.entries()) {
-    if (i > 0 && pending.length === 0) break;
-    const { date } = day;
-    const later = forecast(i, {
-      tasks: pending, agreed: agreed(pending, date), times: timesFor(input, date, time(date), placeBandsFor([])),
-    });
-    if (i === 0) tomorrow = later;
-    count(date, later);
-    pending = remaining(pending, later);
+  const futureDecisions = schedule.futureDecisions.slice(0, future.length);
+  for (const [i, later] of futureDecisions.entries()) {
+    const day = future[i];
+    if (day) count(day.date, later);
   }
-  return { decision, tomorrow, spread: [...spread.values()], assignments };
+  return { decision, futureDecisions, tomorrow: futureDecisions[0], spread: [...spread.values()], assignments, tested };
 }

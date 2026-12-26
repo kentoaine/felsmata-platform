@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case home, tasks, condition, call
+    case home, tasks
 }
 
 struct TaskItem: Identifiable, Equatable {
@@ -17,6 +17,7 @@ struct TaskItem: Identifiable, Equatable {
     var tree = TaskTree([])
     var questions: [TaskQuestion] = []
     var preparation: Preparation?
+    var brief: TaskBrief?
 
     var nodes: [TaskNode] {
         get { tree.nodes }
@@ -202,7 +203,8 @@ enum TaskMapping {
             decomposeFailed: task.decomposeFailed ?? false,
             tree: TaskTree(nodes),
             questions: TaskQuestion.pending(task.fmTaskQuestions),
-            preparation: task.preparation)
+            preparation: task.preparation,
+            brief: task.brief)
     }
 
     static func inboxItem(_ task: TaskDTO) -> InboxItem? {
@@ -311,7 +313,7 @@ enum Timeline {
         }
     }
 
-    static func shouldReplaceTimeline(with slots: [Slot], planDate: String, now: Date, calendar: Calendar = .current) -> Bool {
+    static func shouldReplaceTimeline(with slots: [Slot], planDate: String, now: Date, calendar: Calendar = Timestamp.planCalendar) -> Bool {
         !slots.isEmpty || planDate == Timestamp.day(now, calendar: calendar)
     }
 }

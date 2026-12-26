@@ -51,8 +51,12 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var archivedAt: Date?
     var minutes: Int?
     var splittable: Bool?
+    var skippable: Bool?
+    var needs: [String]?
+    var aiAssist: String?
     var preparation: Preparation?
     var prepRequested: Bool?
+    var prepStatus: String?
     var progressPercent: Int?
 
     var completedWithoutDate = false
@@ -60,18 +64,29 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var done: Bool { doneAt != nil || completedWithoutDate }
     var canReceivePreparation: Bool { isAction && !done && archivedAt == nil && preparation == nil }
     var awaitingPreparation: Bool { canReceivePreparation && prepRequested == true }
+    var preparationStatus: String? {
+        switch prepStatus {
+        case "requested" where !done: "下準備・依頼中"
+        case "received" where !done: "下準備・AIに届いた"
+        case "returned": "下準備・結果が戻った"
+        default: nil
+        }
+    }
+    func showsPreparation(taskDone: Bool, hasGeneral: Bool) -> Bool {
+        guard isAction else { return false }
+        if taskDone || done { return prepStatus == "returned" }
+        return preparationStatus != nil || awaitingPreparation || preparation != nil || hasGeneral
+    }
     var checkpoint: ActionCheckpoint? {
         guard isAction, !done, let progressPercent else { return nil }
         return ActionCheckpoint(rawValue: progressPercent)
     }
-    var progressText: String? {
-        guard let checkpoint, checkpoint != .none else { return nil }
-        return checkpoint.title
-    }
+    var inProgress: Bool { (checkpoint ?? .none) != .none }
+    var progressText: String? { inProgress ? checkpoint?.title : nil }
 
     private enum CodingKeys: String, CodingKey {
         case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt, minutes, splittable
-        case preparation, prepRequested, progressPercent
+        case skippable, needs, aiAssist, preparation, prepRequested, prepStatus, progressPercent
     }
 
     static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {

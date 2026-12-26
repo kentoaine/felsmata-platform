@@ -178,12 +178,12 @@ extension TaskListingTests {
         (view.accessibilityElements as? [NSObject] ?? []).filter(\.isAccessibilityElement)
     }
 
-    private func subview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+    func subview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
         if let match = view as? T { return match }
         return view.subviews.lazy.compactMap { self.subview(type, in: $0) }.first
     }
 
-    private func waitUntil(_ description: Comment? = nil, _ condition: @escaping () -> Bool) async throws {
+    func waitUntil(_ description: Comment? = nil, _ condition: @escaping () -> Bool) async throws {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
         let result = await XCTWaiter.fulfillment(of: [ready], timeout: 5)
         try #require(result == .completed, description)
@@ -367,10 +367,11 @@ extension TaskListingTests {
 
     @Test func theCategoryFilterHasNoCreationButton() throws {
         let store = try #require(SampleData.store())
-        let bar = CategoryBar(selection: nil, includesAll: true) { _ in }
+        let bar = TaskCategoryFilter(category: .constant(nil))
         let (window, host) = try mounted(bar.environment(store).environment(\.accessibilityEnabled, true), height: 90)
         defer { window.isHidden = true }
         let elements = accessibilityElements(in: host.view)
+        #expect(elements.contains { $0.accessibilityLabel == "区分で絞る" })
         #expect(!elements.contains { $0.accessibilityLabel == "区分を追加" })
     }
 }

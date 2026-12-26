@@ -32,20 +32,66 @@ struct SettingsButton: View {
     }
 }
 
-struct ScreenHeader: View {
+struct ScreenHeader<Accessory: View>: View {
     let title: String
-    var isDate = false
+    let date: String?
+    let character: String
+    let accessory: Accessory
+
+    init(title: String, date: String? = nil, character: String = "full_neutral",
+         @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+        self.title = title
+        self.date = date
+        self.character = character
+        self.accessory = accessory()
+    }
 
     var body: some View {
-        HStack {
-            Text(title)
-                .font(isDate ? .system(size: 15, weight: .semibold) : .system(size: 28, weight: .bold))
-                .foregroundStyle(isDate ? Theme.text2 : .white)
-                .monospacedDigit()
-            Spacer()
+        HStack(spacing: 12) {
+            CharacterCallButton(character: character)
+                .accessibilityIdentifier(date == nil ? "tasks-open-call" : "home-open-call")
+            VStack(alignment: .leading, spacing: 4) {
+                if let date {
+                    Text(date)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.text2)
+                        .monospacedDigit()
+                }
+                Text(title)
+                    .font(date == nil ? .title.bold() : .headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if date != nil { QuietTodayButton() }
+            }
+            Spacer(minLength: 0)
+            accessory
             SettingsButton()
         }
-        .frame(height: 44)
+        .padding(.vertical, 4)
+    }
+}
+
+struct CharacterCallButton: View {
+    @Environment(Store.self) private var store
+    let character: String
+
+    var body: some View {
+        Button { store.startCall() } label: {
+            Image(character)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 68, height: 68)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "phone.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.action)
+                        .frame(width: 26, height: 26)
+                        .background(Theme.surface, in: Circle())
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("通話を始める")
     }
 }
 
@@ -90,7 +136,6 @@ struct CategoryBar: View {
     @Environment(Store.self) private var store
     @State private var adding = false
     let selection: String?
-    var includesAll = false
     let select: (TaskCategory?) -> Void
 
     var body: some View {
@@ -98,9 +143,6 @@ struct CategoryBar: View {
             ScrollViewReader { reader in
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        if includesAll {
-                            chip(name: "すべて", color: nil, isOn: selection == nil) { select(nil) }
-                        }
                         ForEach(store.categories) { category in
                             chip(name: category.name, color: category.color, isOn: selection == category.name) {
                                 select(category)
@@ -114,40 +156,35 @@ struct CategoryBar: View {
                     if let selected { reader.scrollTo(selected) }
                 }
             }
-            if !includesAll {
-                Button { adding = true } label: {
-                    Image(systemName: "plus")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.text2)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("区分を追加")
-                .sheet(isPresented: $adding) {
-                    CategoryNameEditor { category in
-                        adding = false
-                        select(category)
-                    }
+            Button { adding = true } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Theme.text2)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("区分を追加")
+            .sheet(isPresented: $adding) {
+                CategoryNameEditor { category in
+                    adding = false
+                    select(category)
                 }
             }
         }
     }
 
-    private func chip(name: String, color: Color?, isOn: Bool, action: @escaping () -> Void) -> some View {
-        let tint = color ?? .white
+    private func chip(name: String, color: Color, isOn: Bool, action: @escaping () -> Void) -> some View {
         return Button(action: action) {
             HStack(spacing: 6) {
-                if let color {
-                    Circle().fill(color).frame(width: 8, height: 8)
-                }
+                Circle().fill(color).frame(width: 8, height: 8)
                 Text(name)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(isOn ? .white : Theme.text2)
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
-            .background(isOn ? tint.opacity(0.2) : .clear, in: Capsule())
-            .overlay(Capsule().stroke(isOn ? tint.opacity(0.9) : Theme.line))
+            .background(isOn ? color.opacity(0.2) : .clear, in: Capsule())
+            .overlay(Capsule().stroke(isOn ? color.opacity(0.9) : Theme.line))
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }

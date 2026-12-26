@@ -2,15 +2,17 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { CalendarDays, ChartGantt, Check, Circle, CircleDot, Columns3, List, Plus, RefreshCw, SquareCheck } from "lucide-react";
 import { ApiRequestError } from "./api";
 import { useDayRefresh } from "./dayRefresh";
+import { listCalendarMeetings, type ListCalendarMeetings } from "./meetings";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
 import { assignees, canDistribute, memberInitial, statusLabels, taskRepository, typeColor,
-  type Member, type RequestReply, type Task, type TaskData, type TaskRepository, type TaskRequest, type TaskType } from "./tasks";
+  type Member, type RequestReply, type Task, type TaskData, type TaskDates, type TaskRepository, type TaskRequest, type TaskType } from "./tasks";
 import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
 import { TaskDistribution } from "./TaskDistribution";
 import { TaskEditor } from "./TaskEditor";
 import { TaskRequests } from "./TaskRequests";
 import { TaskCalendar, TaskList } from "./TaskViews";
 import { Timeline } from "./Timeline";
+import type { TimelinePeriod } from "./timelineLayout";
 import "./tasks.css";
 
 const states = ["todo", "doing", "done"] as const;
@@ -109,23 +111,26 @@ function MyFelsmataTasks({ load, taskLinks, onShare, add }: {
 
 type Props = {
   groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository; myTasks?: ListMyTasks; taskAdd?: MyTaskAddServices;
+  listMeetings?: ListCalendarMeetings;
 };
-export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks, taskAdd = {} }: Props) {
+export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks, taskAdd = {},
+  listMeetings = listCalendarMeetings }: Props) {
   const [data, setData] = useState<TaskData | null>();
   const loads = useRef({ started: 0, applied: 0, scope: 0 });
   const [kind, setKind] = useState<Task["kind"]>("team");
   const [view, setView] = useState<typeof views[number]["id"]>("board");
   const [month, setMonth] = useState<Date>();
+  const [period, setPeriod] = useState<TimelinePeriod>({ scale: "day", weekOffset: 0 });
   const [replyFilter, setReplyFilter] = useState<typeof replyFilters[number]["id"]>();
   const [typeId, setTypeId] = useState("");
   const typeSelect = useRef<HTMLSelectElement>(null);
   const [who, setWho] = useState("");
   const [state, setState] = useState<Task["status"]>();
-  const [editing, setEditing] = useState<Task | "new" | null>(null);
+  const [editing, setEditing] = useState<{ task: Task; dates?: TaskDates } | "new" | null>(null);
   const [distribution, setDistribution] = useState<Pick<TaskData, "tasks" | "members">>();
   const [replying, setReplying] = useState(false);
   const [notice, setNotice] = useState<RequestNotice>();
-  const tick = useDayRefresh(kind === "team" && !editing && !distribution && !replying);
+  const tick = useDayRefresh(kind === "team" && !editing && !distribution && !replying, undefined, { onFocus: true });
   const refresh = useCallback(async () => {
     const request = ++loads.current.started;
     try {
@@ -154,7 +159,9 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
     };
   }, [reload]);
   useEffect(() => {
-    if (tick > 0) void refresh().catch(() => setData(null));
+    if (tick === 0) return;
+    setNotice(undefined);
+    void refresh().catch(() => setData(null));
   }, [tick, refresh]);
   const toggleShare: ShareTask = async (fmTaskId, groupTaskId) => {
     if (groupTaskId) await repository.unshare(groupId, groupTaskId);
@@ -191,6 +198,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const available = unassigned.filter(task => !data?.requests?.has(task.id));
   const waiting = unassigned.length - available.length;
   const members = data?.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member) ?? [];
+  const addTask = () => setEditing("new");
   const header = <header className="task-spread task-heading"><h1><SquareCheck aria-hidden="true" />タスク</h1>
     {data && !readOnly && <div className="task-actions">
       {kind === "team" && <button title="依頼を更新" aria-label="依頼を更新" disabled={replying}
@@ -201,7 +209,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
         {available.length > 0 && <button aria-haspopup="dialog" aria-describedby="unassigned-count" disabled={replying}
           onClick={() => { setNotice(undefined); setDistribution({ tasks: available, members }); }}>配分を提案</button>}
       </>}
-      <button className={distribution || editing ? undefined : "primary"} onClick={() => setEditing("new")}><Plus />タスクを追加</button>
+      <button className={distribution || editing ? undefined : "primary"} onClick={addTask}><Plus />タスクを追加</button>
     </div>}</header>;
   const feedback = kind === "team" && notice && <small role={notice.role}>{notice.text}</small>;
   if (!data) return <main className="content task-page">{header}{feedback}{data === null
@@ -232,10 +240,11 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const rows = kind === "team" ? members : members.filter(member => member.id === userId || others.some(task => task.createdBy === member.id))
     .sort((a, b) => Number(b.id === userId) - Number(a.id === userId));
   const isWaiting = (task: Task) => canDistribute(task, groupId) && Boolean(data.requests?.has(task.id));
-  const viewProps = { tasks: visible, members: rows, types, onOpen: setEditing };
+  const onOpen = (task: Task, dates?: TaskDates) => setEditing({ task, dates });
+  const viewProps = { tasks: visible, members: rows, types, onOpen };
   const card = (task: Task) => <TaskCard key={task.id} task={task} type={types.find(type => type.id === task.typeId)} members={members}
     waiting={isWaiting(task)}
-    showStatus={task.kind === "personal" && task.createdBy !== userId} onOpen={setEditing} />;
+    showStatus={task.kind === "personal" && task.createdBy !== userId} onOpen={onOpen} />;
 
   return <main className="content task-page">{header}
     <div className="task-spread task-toolbar">
@@ -281,8 +290,10 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       }}>絞り込みを解除</button>}
     </div>
     {view === "list" && <TaskList {...viewProps} isWaiting={isWaiting} />}
-    {view === "gantt" && <Timeline {...viewProps} kind={kind} />}
-    {view === "calendar" && <TaskCalendar {...viewProps} month={month} onMonthChange={setMonth} />}
+    {view === "gantt" && <Timeline {...viewProps} kind={kind} period={period} onPeriodChange={setPeriod} onAdd={addTask}
+      editor={readOnly ? undefined : members.find(member => member.id === userId)} />}
+    {view === "calendar" && <TaskCalendar {...viewProps} month={month} onMonthChange={setMonth}
+      groupId={kind === "team" ? groupId : undefined} listMeetings={listMeetings} tick={tick} />}
     {view === "board" && <>
       <div className="task-board">{states.map(status => {
         const column = visible.filter(task => task.status === status && (kind === "team" || task.createdBy === userId));
@@ -302,8 +313,8 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
         else if (requested) setNotice({ role: "status", text: `${sent}引き受けるまでは担当なしです。` });
         if (refresh) reload();
       }} />}
-    {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
-      pendingRequest={editing !== "new" && data.requests?.has(editing.id)}
+    {editing && <TaskEditor {...(editing === "new" ? {} : editing)} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
+      pendingRequest={editing !== "new" && data.requests?.has(editing.task.id)}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}
   </main>;

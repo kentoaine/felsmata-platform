@@ -1,3 +1,4 @@
+import { localIso } from "@felsmata/rhythm";
 import { z } from "zod";
 import { suitableMemory } from "./life-context";
 
@@ -50,11 +51,24 @@ export function template({ kind, tone }: DraftStyle) {
   return requests[kind][tone][0] + (tone === "brief" ? "" : "よろしくお願いいたします。");
 }
 
-export function insertMeeting(text: string, title: string) {
+export function referenceTitle(title: string, fallback: "会議" | "タスク") {
   const compact = title.normalize("NFKC").replace(/\s/gu, "");
   const unsafe = !compact || !suitableMemory(title)
     || /[!@#<>{}「」\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u20e3]|https?:|\w+:\/\/|www\.|[\p{L}\d]\.[a-z]{2}/iu.test(compact)
     || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(title)
     || /必ず|治[するり]|効果|予防|処方|受診|検診|体重|血中酸素|点数|スコア|[\d一二三四五六七八九十百零〇]点|\d(?:°[CF]?|mmHg|拍\/分)|べき|ください|休みましょう/iu.test(compact);
-  return text.replace(marker, () => unsafe ? "会議" : title);
+  return unsafe ? fallback : title;
+}
+
+export function insertMeeting(text: string, title: string) {
+  return text.replace(marker, () => referenceTitle(title, "会議"));
+}
+
+export const meetingReference = z.strictObject({
+  title: z.string(), start_at: z.iso.datetime({ offset: true }), end_at: z.iso.datetime({ offset: true }), action_id: z.uuid(),
+});
+
+export function meetingFooter({ title, start_at, end_at }: z.infer<typeof meetingReference>, zone: string) {
+  const date = (at: string) => localIso(Date.parse(at), zone).slice(0, 16).replace("T", " ");
+  return `\n会議「${referenceTitle(title, "会議")}」 ${date(start_at)}〜${date(end_at)}（${zone}）`;
 }

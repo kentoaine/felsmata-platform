@@ -16,10 +16,10 @@ import { schedulerFor } from "../scheduler";
 import { planChange } from "../question-text";
 import { withTimeChange, type LocalTime } from "../time-questions";
 import { placeKind, placeName } from "../memory-context";
-import { axisBand, busyInterval, conditionRow, sleepNight } from "../models";
-import { loadPlacementHabit, recordPlacements } from "../placements";
+import { axisBand, busyInterval, capacitySignals, conditionRow, sleepNight } from "../models";
+import { completedHeavyMinutes, loadPlacementHabit, recordPlacements } from "../placements";
 import { placementPreferences } from "./memories";
-import { allowsAutomaticCalls, loadProfile } from "./profile";
+import { allowsAutomaticCalls, hasAIConsent, loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
 const planCondition = z.object({
@@ -51,6 +51,7 @@ export const dayInput = z.object({
   prepMinutes: z.number().int().min(0).max(180).optional(),
   /** 端末が「今日は抑える」と判断したときの印。理由は受け取らず、保存もしない。 */
   easeToday: z.boolean().optional(),
+  capacity: capacitySignals.optional(),
   rest: z.enum(["usual", "short", "very_short", "unknown"]).optional(),
   omitCondition: z.boolean().optional(),
   easeForNow: z.boolean().optional(),
@@ -71,20 +72,28 @@ async function loadDay(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
 ): Promise<DayPlanInput> {
   const today = planDateFor(input.now, env.TIME_ZONE);
-  const [profile, tasks, rows, habit, preferences, ratios, questions] = await Promise.all([
+  const [profile, tasks, rows, habit, preferences, ratios, questions, links] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
-    input.omitCondition ? [] :
+    input.omitCondition || input.capacity ? [] :
       db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
     loadPlacementHabit(db, Date.parse(input.now), env.TIME_ZONE),
     placementPreferences(db),
     loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
     loadQuestions(db, input.now).catch(() => undefined),
+    db.selectAll("fm_group_task_links", `select=fm_task_id&user_id=eq.${userId}&order=fm_task_id.asc`,
+      z.object({ fm_task_id: z.uuid() }), AbortSignal.timeout(2500)).catch(() => []),
   ]);
+  if (!hasAIConsent(profile)) {
+    delete input.places;
+    for (const event of input.events) delete event.place;
+  }
   const condition = rows.find((row) => row.day === today);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
   return {
     ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios, questions,
+    teamTaskIds: new Set(links.map(link => link.fm_task_id)),
+    doneHeavyMinutesToday: input.capacity ? await completedHeavyMinutes(db, tasks, habit) : habit.doneHeavyMinutesToday,
     timePreferences: preferences.time, placePreferences: preferences.place,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   };
@@ -92,8 +101,11 @@ async function loadDay(
 
 async function assemble(input: DayPlanInput, structured?: LocalTime, purpose: "plan" | "call" = "plan") {
   const day = structured ? withTimeChange(input, { structured }, prepareDay(input)) : input;
-  const { selection, slotContext, deadlineRisks, pausedTasks, ifResting, assignments, ...plan } = await buildDayPlan(day, purpose);
-  return { plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks, pausedTasks, ifResting };
+  const { selection, slotContext, deadlineRisks, pausedTasks, ifResting, assignments, callProjection, ...plan } = await buildDayPlan(day, purpose);
+  return {
+    plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks, pausedTasks, ifResting,
+    ...(callProjection ? { callProjection } : {}),
+  };
 }
 
 type PlanEnv = Pick<Env, "TIME_ZONE"> & Partial<Pick<Env, "CALL_SCHEDULER">>;
@@ -142,7 +154,7 @@ export const plan = new Hono<AppEnv>()
     const selected = before.selection;
     const choice = selected?.question.id === id && selected.choices.find(item => item.id === optionId);
     if (!choice) throw new HttpError(409, "question_changed");
-    const result = await saveAnswer(db, id, choice);
+    const result = await saveAnswer(db, id, choice, c.env);
     const structured = choice.time && "structured" in choice.time ? choice.time.structured : undefined;
     const appliedAt = Date.now();
     const after = await assemble(await loadDay(db, c.env, user.userId, day), structured);

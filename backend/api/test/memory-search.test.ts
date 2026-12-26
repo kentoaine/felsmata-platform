@@ -134,6 +134,20 @@ it("対象外の文はタスク・予定ともに検索に使わず、新着は4
     .toEqual(["40", "40"]);
 });
 
+it("GET /v1/memories は長期・短期ともに確認済みの記憶だけを取り出して返す", async () => {
+  const db = fakeDb().mockImplementation(url => {
+    const query = url.searchParams;
+    const item = query.has("context_kind") ? preferences[0] : query.get("kind") === "eq.short" ? short : facts[0];
+    return Response.json([{ ...item, confirmed_at: now }, { ...item, id: crypto.randomUUID(), confirmed_at: null }]);
+  });
+  const response = await request("GET", "/v1/memories");
+  expect(response.status).toBe(200);
+  const data = z.object({ memories: z.array(z.object({ id: z.uuid() })) }).parse(await response.json());
+  expect({
+    ids: data.memories.map(row => row.id), filters: db.mock.calls.map(([url]) => url.searchParams.get("confirmed_at")),
+  }).toEqual({ ids: [preferences[0]?.id, facts[0]?.id, short.id], filters: ["not.is.null", "not.is.null", "not.is.null"] });
+});
+
 it.each([0, 2, 40, 41])("事実が %i 件でも保存結果を読み、進め方と事実をそれぞれ先頭に移す", async count => {
   const active = task("研究の課題");
   const state = fixture({

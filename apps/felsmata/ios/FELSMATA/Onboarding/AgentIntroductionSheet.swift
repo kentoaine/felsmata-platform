@@ -48,7 +48,7 @@ private struct IntroductionContent: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("閉じる") { dismiss() }.disabled(saving)
                 }
-                if case .conversation(_, let exchange) = session.screen, exchange.phase != .done, session.allowed {
+                if case .conversation(_, let exchange) = session.screen, !exchange.firstFinished, session.allowed {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("確認を終了", systemImage: "phone.down") { confirmsEnd = true }
                             .disabled(session.busy)
@@ -64,7 +64,7 @@ private struct IntroductionContent: View {
             }
         }
         .interactiveDismissDisabled(saving)
-        .privacySensitive()
+        // 離脱中は透明にして隠す。privacySensitive は離脱のたびに中身を作り直すので、NavigationStack に掛けると落ちる。
         .opacity(scenePhase == .active ? 1 : 0)
         .task(id: active) {
             if active { await session.resume() }

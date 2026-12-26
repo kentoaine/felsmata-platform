@@ -3,6 +3,7 @@ import { apiRequest, json, readJson } from "./api";
 import { groupPath, listGroupMembers, memberName, type Member } from "./tasks";
 
 export const attendanceOptions = ["attending", "declined", "async"] as const;
+export const attendanceLabels = { attending: "出席", declined: "欠席", async: "非同期" };
 const attendance = z.nullable(z.enum(attendanceOptions));
 export type Attendance = z.infer<typeof attendance>;
 
@@ -14,6 +15,8 @@ export interface Meeting extends MeetingDraft {
   attendance?: ReadonlyMap<string, Attendance>;
 }
 export interface MeetingData { meetings: Meeting[]; members: Member[]; hasMore: boolean }
+export type CalendarMeeting = Pick<Meeting, "id" | "groupId" | "title" | "startAt" | "endAt">;
+export type ListCalendarMeetings = (groupId: string, range: { from: string; to: string }, signal: AbortSignal) => Promise<CalendarMeeting[]>;
 export interface MeetingRepository {
   load(groupId: string, offset?: number): Promise<MeetingData>;
   get(groupId: string, id: string): Promise<Meeting>;
@@ -36,13 +39,34 @@ const meetingRow = z.object({
 const rows = z.object({ meetings: z.array(meetingRow), has_more: z.boolean() });
 export const meetingPath = (group: string, id: string) => `${groupPath(group)}/meetings/${encodeURIComponent(id)}` as const;
 
+function toCalendarMeeting(row: z.infer<typeof meetingRow>): CalendarMeeting {
+  return { id: row.id, groupId: row.group_id, title: row.title, startAt: row.start_at, endAt: row.end_at };
+}
+
+export const listCalendarMeetings: ListCalendarMeetings = async (groupId, { from, to }, signal) => {
+  const query = new URLSearchParams({ from: `${from}T00:00:00+09:00`, to: `${to}T00:00:00+09:00` });
+  const meetings = new Map<string, CalendarMeeting>();
+  let offset = 0;
+  for (;;) {
+    const page = await readJson(apiRequest(`${groupPath(groupId)}/meetings?${query.toString()}`, { signal }), rows);
+    const previous = meetings.size;
+    for (const row of page.meetings) {
+      if (row.group_id === groupId) meetings.set(row.id, toCalendarMeeting(row));
+    }
+    if (!page.has_more) return Array.from(meetings.values());
+    if (previous === meetings.size) throw new Error("会議の続きが取得できません。");
+    offset += page.meetings.length;
+    query.set("offset", String(offset));
+  }
+};
+
 function toMeeting(row: z.infer<typeof meetingRow>): Meeting {
   const answers = new Map<string, Attendance>();
   for (const person of row.participants) {
     if (person.attendance !== undefined) answers.set(person.user_id, person.attendance);
   }
   return {
-    id: row.id, groupId: row.group_id, createdBy: row.created_by, title: row.title, startAt: row.start_at, endAt: row.end_at,
+    ...toCalendarMeeting(row), createdBy: row.created_by,
     meetingUrl: row.meeting_url, participantIds: row.participants.map(person => person.user_id),
     attendance: answers.size ? answers : undefined,
   };

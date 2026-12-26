@@ -1,22 +1,24 @@
 import { taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
 import { actionPhases } from "./action-works";
-import { hasStoredAIConsent } from "./ai-consent";
+import { AI_CONSENT_VERSION, DECOMPOSITION_EXCERPT_VERSIONS, hasStoredAIConsent } from "./ai-consent";
+import { asksDeadline } from "./answer-deadline";
 import type { Db } from "./db";
+import type { Env } from "./env";
 import { withinDeadline } from "./http";
 import { suitableMemory } from "./life-context";
-import { relatedTaskMemories } from "./memory-search";
+import { indexTaskForDecomposition } from "./memory-background";
+import { contextFor } from "./memory-search";
 import { nodeRow, taskRow, type TaskWithTree } from "./models";
 import { containsPersonalData } from "./personal-data";
 import { compact } from "./placement-rule";
 import { loadPlacementHabit } from "./placements";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind } from "./task-plan";
-import { includesPhase, outsideScope } from "./task-scope";
+import { includesPhase, mentionsTaskSchedule, outsideScope } from "./task-scope";
 import { siblingKey, TREE_LIMITS } from "./task-tree";
 
 const CONTEXT_TIMEOUT_MS = 3000;
-const MEMORY_LIMIT = 5;
 const MEMORY_BODY_LENGTH = 200;
 const PAST_CANDIDATES = 40;
 const PAST_LIMIT = 2;
@@ -31,7 +33,7 @@ const pastNode = nodeRow.pick({
 }).extend({ archived_at: z.string().nullable(), phase_key: nodeRow.shape.phase_key.default(null) });
 type PastNode = z.infer<typeof pastNode>;
 type Scope = { kind: TaskKind; quantity: number | null; allowed: ReadonlySet<string> };
-type ScopeOptions = Omit<Scope, "kind"> & { timeZone?: string };
+type ScopeOptions = Omit<Scope, "kind"> & { env: Env; excerpt?: string };
 type PastEntry = { title: string; kind: string | null; did?: string[]; own?: string[]; removed?: string[] };
 type Granularity = { phaseKey: string | null; actions: number };
 
@@ -54,22 +56,27 @@ export const contextInstructions = [
   "今回必要と明示された作業を残し、removed と同じ種類の行動や、本人がやっていない一般論の工程を足しません。",
   "context.granularity は近い量の作業で本人が直したか、繰り返し完了した行動数の目安です。phaseKey が null ならタスク全体、それ以外はその工程だけに使います。actions は確定済みも含む目安で、数合わせの分割や工程の追加はしません。",
   "context.smallerFirst にある工程では、普段の行動数よりも、最初の未完了の一歩を小さく具体的にすることを優先します。null ならタスクの最初の一歩が対象です。固定した節と残りの範囲を変えません。",
-  "context.answers は本人が以前、同じ種類の別のタスクで選んだ答えです。今回の手がかりにし、今回も当てはまりそうな問いを questions で聞き直しません。",
+  "context.answers は本人が以前、同じ種類の別のタスクで選んだ答えです。今回も当てはまる答えは questions で聞き直さず、way とともに最初に着手する行動とその後の順序に反映します。",
   "context.category はタスクの区分、context.excerpt はタスクの出どころの抜粋です。範囲を読み取る手がかりにだけ使います。",
   "context に無いことを推測で書きません。context の文を行動の題名へそのまま写さず、このタスクの行動として書きます。",
   "いつ・どこでやるかは別に決めるので、context に場所や時間帯、分数や時間の話があっても、行動の題名や完了の基準に場所・時刻・分数・所要時間を書きません。",
 ].join("\n");
 
 function sendable(text: string) {
-  return text.trim().length > 0 && !/[\p{Cc}\p{Cs}]/u.test(text) && suitableMemory(text) && !containsPersonalData(text);
+  return text.trim().length > 0 && !/[\p{Cc}\p{Cs}]/u.test(text) && suitableMemory(text)
+    && !containsPersonalData(text) && !mentionsTaskSchedule(text);
 }
 
-async function memories(db: Db, taskId: string) {
-  const related = await relatedTaskMemories(db, [taskId], { limit: MEMORY_LIMIT, kinds: ["way", "fact"] });
+async function memories(db: Db, env: Env, taskId: string, signal: AbortSignal) {
+  if (env.SARASHINA_API_KEY?.trim()) {
+    await withinDeadline(1500, attempt => indexTaskForDecomposition(env, taskId, AbortSignal.any([signal, attempt])));
+  }
+  if (signal.aborted) return [];
+  const related = await contextFor(db, { purpose: "decompose", taskIds: [taskId], allowed: sendable });
   return related.flatMap(item => {
     const kind = item.context_kind ?? "fact";
-    if ((kind !== "way" && kind !== "fact") || !sendable(item.body)) return [];
-    return [{ kind, body: Array.from(item.body).slice(0, MEMORY_BODY_LENGTH).join("") } as const];
+    if (kind !== "way" && kind !== "fact") return [];
+    return [{ kind, source: item.source, basis: item.basis, body: Array.from(item.body).slice(0, MEMORY_BODY_LENGTH).join("") } as const];
   });
 }
 
@@ -201,7 +208,8 @@ async function pastAnswers(db: Db, task: TaskWithTree, scope: Scope | undefined,
   const seen = new Set<string>();
   return rows.filter(({ question, answer }) => {
     const key = siblingKey(question);
-    if (seen.has(key) || !sendable(question) || !sendable(answer) || outsideScope(scope.kind, answer, scope.allowed)) return false;
+    if (seen.has(key) || asksDeadline.test(question) || !sendable(question) || !sendable(answer)
+      || outsideScope(scope.kind, answer, scope.allowed)) return false;
     seen.add(key);
     return true;
   }).slice(0, ANSWER_LIMIT).map(({ question, answer }) => ({ question, answer }));
@@ -218,25 +226,23 @@ async function categoryName(db: Db, task: TaskWithTree, signal: AbortSignal) {
  * 健康や位置に触れる記憶・題名は除く。
  */
 export async function loadDecompositionContext(
-  db: Db, task: TaskWithTree, kind: string | null, excerpt?: string, options?: ScopeOptions,
+  db: Db, task: TaskWithTree, kind: string | null, options: ScopeOptions,
 ): Promise<DecompositionContext | undefined> {
   return withinDeadline(CONTEXT_TIMEOUT_MS, async signal => {
     if (!(await hasStoredAIConsent(db, signal))) return;
-    const text = compact(task.title + "。" + task.goal);
-    const scope = isTaskKind(kind) ? {
-      kind, quantity: options ? options.quantity : task.quantity ?? writtenQuantity(kind, text),
-      allowed: options?.allowed ?? new Set(taskKindSpec(kind).phases.filter(p => includesPhase(kind, p.key, text)).map(p => p.key)),
-    } : undefined;
+    const scope = isTaskKind(kind) ? { kind, quantity: options.quantity, allowed: options.allowed } : undefined;
     const [remembered, examples, category, answers, smallerFirst] = await Promise.all([
-      memories(db, task.id),
+      memories(db, options.env, task.id, signal),
       pastTrees(db, task, scope, signal).catch(() => []),
       categoryName(db, task, signal).catch(() => undefined),
       pastAnswers(db, task, scope, signal).catch(() => []),
-      smallerFirstFor(db, task, scope, options?.timeZone ?? "UTC"),
+      smallerFirstFor(db, task, scope, options.env.TIME_ZONE),
     ]);
     const past = examples.map(example => example.entry);
     const granularity = granularityOf(examples);
-    const note = excerpt && sendable(excerpt) ? Array.from(excerpt.trim()).slice(0, 400).join("") : undefined;
+    const source = options.excerpt ?? task.origin?.excerpt;
+    const note = DECOMPOSITION_EXCERPT_VERSIONS.includes(AI_CONSENT_VERSION) && source && sendable(source)
+      ? Array.from(source.trim()).slice(0, 400).join("") : undefined;
     if (!remembered.length && !past.length && !category && !note && !answers.length && !smallerFirst.length) return;
     return {
       category, excerpt: note,

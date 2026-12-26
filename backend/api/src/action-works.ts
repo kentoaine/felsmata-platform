@@ -1,5 +1,5 @@
 import {
-  ACTION_MINUTES, actionMinutes, demandForLoad, effortRatios, estimateTask, fitToPhase, needOf, taskKindSpec,
+  ACTION_MINUTES, actionMinutes, demandForLoad, effortRatios, estimateTask, fitToPhase, reviewWork, taskKindSpec,
   type ActionWork, type Demand, type EffortSample, type PhaseWeight, type TaskLoad,
 } from "@felsmata/rhythm";
 import { z } from "zod";
@@ -10,7 +10,6 @@ import { writtenQuantity } from "./task-kind-text";
 import { inRangeQuantity, isTaskKind } from "./task-plan";
 
 export const loadFor: Record<Demand, TaskLoad> = { 1: "light", 2: "normal", 3: "heavy" };
-const REVIEW_SHARE: Record<Demand, number> = { 1: 1 / 4, 2: 1 / 3, 3: 1 / 2 };
 const RECENT_ACTIONS = 6;
 const MIN_COMPARABLE = 3;
 const MAX_SIZE_RATIO = 1.5;
@@ -83,11 +82,12 @@ function effortRatio(ratios: ReadonlyMap<string, number>, kind: PlanningTask["ki
   return nearby ?? ratios.get(kind) ?? 1;
 }
 
+function hasFixedStart(task: PlanningTask, action: ActionWork) {
+  return action.order === 0 && !!task.planned_at;
+}
+
 export function reviewAfterPreparation(task: PlanningTask, action: ActionWork): ActionWork {
-  const fixedStart = action.order === 0 && !!task.planned_at;
-  const keepMinutes = fixedStart || action.aiAssist !== "prep" || personalEstimate(action.minutesSource);
-  const minutes = keepMinutes ? action.minutes : actionMinutes(Math.ceil(action.minutes * REVIEW_SHARE[needOf(action)]));
-  return { ...action, minutes, aiAssist: "none" };
+  return reviewWork(action, hasFixedStart(task, action));
 }
 
 /** 終えていない行動を木の順番で返す。大きさの無い行動は、工程表、タスクの負荷、既定の順に補う。 */
@@ -110,6 +110,9 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
     const usual = demandForLoad(estimates.get(phases.get(action.id) ?? "")?.load ?? stepLoad(task, action));
     const work: ActionWork = {
       id: action.id, taskId: task.id, title: action.title, order, minutes: actionMinutes(minutes * ratio), minutesSource,
+      goalId: node?.parent_id ?? null, skippable: node?.skippable ?? false,
+      ...(node?.after_ids ? { after: node.after_ids.filter(id => !byId.get(id)?.done_at) } : {}),
+      ...(node?.needs ? { needs: node.needs } : {}),
       demand: {
         cognitive: node?.demand_cognitive ?? usual.cognitive,
         physical: node?.demand_physical ?? usual.physical,
@@ -120,11 +123,11 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
     const progress = node?.progress_percent ?? 0;
     if (progress > 0) {
       // 本人の申告は行動全体に対する割合。下準備の到着や前回の配分で二重に差し引かない。
-      return { ...work, minutes: actionMinutes(Math.ceil(work.minutes * (100 - progress) / 100)), aiAssist: "none" };
+      return { ...work, minutes: actionMinutes(Math.ceil(work.minutes * (100 - progress) / 100)), aiAssist: "none", continued: true };
     }
     const prepared = task.fm_task_preparations?.some(p => p.node_id === action.id);
     if (prepared && node?.prep_requested) return reviewAfterPreparation(task, work);
-    if (prepared || (node?.prep_requested && canPrepare)) work.aiAssist = "none";
+    if (prepared || (node?.prep_requested && canPrepare) || hasFixedStart(task, work)) work.aiAssist = "none";
     return work;
   });
 }

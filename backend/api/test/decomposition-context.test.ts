@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { titleSimilarity } from "../src/decomposition-context";
+import type { Env } from "../src/env";
 import type { TaskWithTree } from "../src/models";
 import { decomposeTaskTree } from "../src/task-decomposition";
 import { fakeNode, project } from "./fake-task-tree";
-import { now, setup, slides, taskRow } from "./task-tree-api";
+import { consented, now, setup, slides, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -91,13 +92,63 @@ describe("分解に渡す本人の文脈", () => {
     expect(context(state)?.memories).toEqual([{ kind: "fact", body: fact.body }]);
   });
 
-  it.each(["ゼミ発表のスライド", "歯医者の予約を取る"])("題名 %s は埋め込まず、保存済みの順位で選ぶ", async title => {
+  it("文脈の中に書かれた締切日、空き時間、予定枠も分解には渡さない", async () => {
+    const related = [memory("提出は2026-12-11の予定"), memory("締切は１２月１１日"), memory("午後は空いている"),
+      memory("空き時間に作業をする", "way"), way];
+    const state = setup({ context: { related, categories: [{ name: "12/11締切" }],
+      answers: [{ question: "何から始める？", answer: "12/11までに作図" }] } });
+    await state.post("/tasks", { title: "資料", kind: "slides", categoryId: crypto.randomUUID() });
+    expect(context(state)).toEqual({ memories: [{ kind: "way", body: way.body }] });
+    expect(JSON.stringify(state.modelInput().input)).not.toMatch(/2026-12-11|１２月１１日|空いている|空き時間|12\/11/u);
+  });
+
+  it("本人が答えた締切は今のタスクでも過去のタスクでも、作業範囲の回答と分けて扱う", async () => {
+    const row = taskRow({ kind: "slides" });
+    const questions = [
+      { question: "いつまで？", answer: "来週" },
+      { question: "何から始める？", answer: "明日の午後5時に相談" },
+      { question: "図は何枚？", answer: "2枚" },
+    ].map((item, position) => ({ ...item, id: crypto.randomUUID(), task_id: row.id, position, options: [], closed_at: now }));
+    const state = setup({ rows: [row], questions, answer: slides, context: { answers: questions } });
+    await state.post("/tasks/" + row.id + "/decompose", {});
+    const answers = [{ question: "図は何枚？", answer: "2枚" }];
+    expect(state.modelInput().input).toMatchObject({ answers, context: { answers } });
+    expect(JSON.stringify(state.modelInput().input)).not.toMatch(/来週|明日の午後|いつまで/u);
+  });
+
+  it.each(["ゼミ発表のスライド", "歯医者の予約を取る"])("検索用の権限が無いときは題名 %s を埋め込まずに保存済みの順位で選ぶ", async title => {
     const state = setup({ env: { SARASHINA_API_KEY: "fixture" }, context: { related: [legacy, way, fact] } });
     await state.post("/tasks", { title });
     expect(state.embedded).toEqual([]);
     expect(state.searches).toHaveLength(1);
     expect(JSON.stringify(state.searches)).not.toContain(title);
     expect(context(state)?.memories?.map(item => item.body)).toEqual([legacy.body, way.body, fact.body]);
+  });
+
+  it("初回は同意済みの対象だけを埋め込んでから、そのタスクで関連する記憶を探す", async () => {
+    const row = taskRow({ title: "ゼミ発表のスライド" });
+    const env = { SUPABASE_URL: "https://db.example.invalid", SUPABASE_SERVICE_ROLE_KEY: "service-fixture",
+      SARASHINA_API_KEY: "fixture", OPENAI_API_KEY: "", OPENAI_MODEL: "" } as Env;
+    const state = setup({ rows: [row], context: { related: [way] } });
+    const ticket = crypto.randomUUID();
+    const beforeSearch: number[] = [];
+    state.model.mockResolvedValueOnce(Response.json({
+      kind: "task", task_status: "open", title: row.title, goal: "", ticket, display_name: "空想", ...consented,
+    })).mockResolvedValueOnce(Response.json({ data: [{ embedding: [3, 4, ...Array<number>(1534).fill(0)] }] }))
+      .mockImplementationOnce(() => {
+        beforeSearch.push(state.searches.length);
+        return Promise.resolve(Response.json(true));
+      });
+    await decomposeTaskTree(state.db, env, row);
+    expect(state.model.mock.calls.map(([url]) => new URL(url).pathname.split("/").at(-1)))
+      .toEqual(["fm_claim_embedding", "embeddings", "fm_finish_embedding", "completions"]);
+    expect(state.model.mock.calls[0]?.[1].body).toContain(row.id);
+    expect(state.model.mock.calls[1]?.[1].body).toContain("RETRIEVAL_QUERY");
+    expect(state.model.mock.calls[1]?.[1].body).toContain(row.title);
+    expect(state.model.mock.calls[2]?.[1].body).toContain(ticket);
+    expect(beforeSearch).toEqual([0]);
+    expect(state.searches).toMatchObject([{ p_task_ids: [row.id] }]);
+    expect(context(state)?.memories).toEqual([{ kind: "way", body: way.body }]);
   });
 
   it("検索が空なら別の経路で記憶を読み直さずに分解する", async () => {
@@ -137,17 +188,33 @@ describe("分解に渡す本人の文脈", () => {
     deadline.abort(new DOMException("context deadline", "TimeoutError"));
     expect(await (await pending).json()).toMatchObject({ decompose_failed: false });
     expect(state.modelInput().input).not.toHaveProperty("context");
-    expect(timeout.mock.calls).toEqual([[25_000], [3000], [500]]);
+    expect(timeout.mock.calls).toEqual([[25_000], [3000], [500], [350]]);
   });
 
-  it("出どころの抜粋は呼び出し側が渡したときだけ、同意の範囲で文脈に入れる", async () => {
-    const row = taskRow({ title: "輪講の準備" });
-    const env = { OPENAI_API_KEY: "", OPENAI_MODEL: "" };
-    const state = setup({ rows: [row], context: {} });
-    await decomposeTaskTree(state.db, env, row, { excerpt: " 第3章を担当。図は2つまで " });
-    expect(context(state)).toEqual({ excerpt: "第3章を担当。図は2つまで" });
+  it.each([
+    [undefined, "本文は第2章だけ"],
+    [" 第3章を担当。図は2つまで ", "第3章を担当。図は2つまで"],
+  ])("ai-v2 の同意があれば出どころの抜粋を、明示的に渡された抜粋 %s があればそちらを分解に送る", async (excerpt, sent) => {
+    const row = taskRow({ title: "輪講の準備", origin: { kind: "document", label: "案内", excerpt: "本文は第2章だけ" } });
+    const state = setup({ rows: [row], context: { related: [way] } });
+    await decomposeTaskTree(state.db, { OPENAI_API_KEY: "", OPENAI_MODEL: "" } as Env, row, { excerpt });
+    expect(context(state)).toEqual({ excerpt: sent, memories: [{ kind: "way", body: way.body }] });
+    expect(JSON.stringify(state.modelInput().input)).not.toContain("案内");
+  });
+
+  it.each(["連絡は fixture@example.invalid まで", "昨日は5時間睡眠だった", "12月11日の3限までに出す"])(
+    "同意があっても、連絡先・体調・日程に触れる抜粋「%s」は分解に送らない", async excerpt => {
+      const row = taskRow({ title: "輪講の準備", origin: { kind: "document", label: "案内", excerpt } });
+      const state = setup({ rows: [row], context: { related: [way] } });
+      await decomposeTaskTree(state.db, { OPENAI_API_KEY: "", OPENAI_MODEL: "" } as Env, row);
+      expect(context(state)).toEqual({ memories: [{ kind: "way", body: way.body }] });
+    });
+
+  it("同意がなければ、明示的に渡された抜粋も分解に送らない", async () => {
     const refused = setup({ rows: [taskRow()] });
-    await decomposeTaskTree(refused.db, env, refused.rows[0] ?? row, { excerpt: "第3章を担当" });
+    const [row] = refused.rows;
+    assert(row);
+    await decomposeTaskTree(refused.db, { OPENAI_API_KEY: "", OPENAI_MODEL: "" } as Env, row, { excerpt: "第3章を担当" });
     expect(refused.modelInput().input).not.toHaveProperty("context");
   });
 });

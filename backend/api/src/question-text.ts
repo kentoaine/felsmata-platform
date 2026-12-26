@@ -21,7 +21,9 @@ export function subject(title: string) {
 
 const outlookText = { short: "時間が足りない", tight: "余白が少ない", ok: "時間内に収まる", overdue: "期限を過ぎている", unknown: "まだ見通せない" };
 
-export function planChange(before: DayDecision, after: DayDecision, input: DayPlanInput) {
+type ComparedPlan = Pick<DayDecision, "blocks" | "next" | "outlooks">;
+
+export function planChange(before: ComparedPlan, after: ComparedPlan, input: DayPlanInput) {
   const time = (at: number) => clockTime(localMinuteOfDay(at, input.timeZone));
   const title = (taskId: string) => subject(input.tasks.find(task => task.id === taskId)?.title ?? "");
   for (const row of after.outlooks) {

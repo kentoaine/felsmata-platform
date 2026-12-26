@@ -1,4 +1,4 @@
-import { TASK_KIND_TABLE } from "@felsmata/rhythm";
+import { ACTION_MINUTES, TASK_KIND_TABLE } from "@felsmata/rhythm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { callRule } from "../src/call-rule-proposal";
@@ -26,9 +26,68 @@ describe("モデルに渡す木の形式と受信後の検査", () => {
     const state = setup();
     await state.post("/tasks", { title: "資料" });
     const sent = keywords(state.modelInput().schema);
-    expect(sent).toEqual(new Set(["$schema", "type", "properties", "required", "additionalProperties", "anyOf", "enum", "items"]));
+    expect(sent).toEqual(new Set(["$schema", "type", "properties", "required", "additionalProperties", "anyOf", "enum", "items", "description", "minimum", "maximum"]));
     const known = keywords(z.toJSONSchema(callRule));
     expect([...sent].filter(key => !known.has(key))).toEqual([]);
+  });
+
+  it("送信するスキーマでも負荷は整数の3段階、分数は保存可能な整数に制限する", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "資料" });
+    const level = { type: "number", enum: [1, 2, 3] };
+    expect(state.modelInput().schema).toMatchObject({ properties: { nodes: { items: { properties: {
+      work: { anyOf: [{ properties: {
+        cognitive: level, physical: level, emotional: level,
+        minutes: { type: "integer", minimum: ACTION_MINUTES.min, maximum: ACTION_MINUTES.max },
+      } }, { type: "null" }] },
+    } } } } });
+  });
+
+  it("言い直しと両方の完了基準に一文の区切り方を指示とスキーマで示す", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "資料" });
+    const { system, schema } = state.modelInput();
+    const sentence = /一文.*句点.*末尾.*1つまで/u;
+    expect(system).toMatch(sentence);
+    const field = { description: expect.stringMatching(sentence) as string };
+    expect(schema).toMatchObject({ properties: {
+      goal: field, brief: { properties: { statement: field } },
+      nodes: { items: { properties: { doneCriteria: field } } },
+    } });
+  });
+
+  it("必要な成果だけを待ち、並行できる行動は独立させ、省ける行動は行う場合の順序を残すように伝える", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "発表資料を作る" });
+    const { system } = state.modelInput();
+    expect(system).toMatch(/work\.after .*成果が.*必要.*key だけ/u);
+    expect(system).toMatch(/調べ物と素材集め.*並行.*\[\].*一列につなぎません/u);
+    expect(system).toMatch(/省ける行動でも、行うなら先に済ませる順序があるとき.*後に続く行動の after にその key を入れます/u);
+    expect(system).not.toContain("省ける行動を省けない行動の前提にしません");
+  });
+
+  it("省ける見直しを提出の前に置いた木を、順序と省ける印を保って保存する", async () => {
+    const state = setup({ answer: { ...simple, nodes: [
+      action("draft", "本文を最後まで書く", null, { after: [] }),
+      action("review", "友人に読んでもらい指摘を控える", null, { after: ["draft"], skippable: true }),
+      action("submit", "提出先に資料を出す", null, { after: ["review"] }),
+    ] } });
+    const response = await state.post("/tasks", { title: "資料" });
+    expect(await response.json()).toMatchObject({ decompose_failed: false });
+    expect(state.model).toHaveBeenCalledOnce();
+    expect(state.rpcBodies).toMatchObject([{ p_nodes: { nodes: [
+      { key: "draft", after: [], skippable: false },
+      { key: "review", after: ["draft"], skippable: true },
+      { key: "submit", after: ["review"], skippable: false },
+    ] } }]);
+  });
+
+  it("成果を作る行動と、手元にない資料や指示を入手する行動を忘れないように伝える", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "映像を編集する" });
+    const { system } = state.modelInput();
+    expect(system).toMatch(/完了の基準.*成果.*その工程の行動で.*作ります/u);
+    expect(system).toMatch(/入力に無い資料や指示.*入手済み.*必要なら先に.*行動/u);
   });
 
   it("受信後に親子のキー・工程・題名・完了基準の両端を整えてから照合する", async () => {
@@ -39,10 +98,10 @@ describe("モデルに渡す木の形式と受信後の検査", () => {
     const state = setup({ answer });
     const response = await state.post("/tasks", { title: "資料", kind: "slides" });
     expect(await response.json()).toMatchObject({ goal: "提出済み", decompose_failed: false });
-    expect(state.rpcBodies).toMatchObject([{ p_nodes: [
+    expect(state.rpcBodies).toMatchObject([{ p_nodes: { nodes: [
       { key: "g", title: "構成", done_criteria: "見出しが並んだ", phase_key: "outline" },
       { key: "a", title: "題名を書く", parent_key: "g" },
-    ] }]);
+    ] } }]);
   });
 
   it.each([

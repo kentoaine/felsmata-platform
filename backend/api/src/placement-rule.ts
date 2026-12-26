@@ -44,7 +44,7 @@ export function mentionsPlacementRule(text: string) {
     || (taskWord.test(value) && spokenDays(value).length > 0 && spokenWindow(value).length === 2);
 }
 
-function spokenDays(text: string): number[] {
+export function spokenDays(text: string): number[] {
   if (/[日月火水木金土]曜(?:日)?(?:から|〜|~)|[月火水木金土][・、と]?[月火水木金土]|[月火水木金土][・、と]日/u.test(text)) return [-1];
   if (text.includes("平日")) return [2, 3, 4, 5, 6];
   if (/土日|週末/u.test(text)) return [1, 7];

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiRequestError } from "./api";
-import { canDistribute, type Member, type Task, type TaskRepository } from "./tasks";
+import { canDistribute, type DistributionData, type Member, type Task, type TaskRepository, type TaskSuggestion } from "./tasks";
 
 interface Props {
   groupId: string; userId: string; tasks: Task[]; members: Member[]; repository: TaskRepository;
@@ -10,12 +10,22 @@ interface Props {
 
 interface Row {
   task: Task;
+  suggestion: TaskSuggestion;
   userId: string | null;
   requestId: string;
   result?: "requested" | "changed";
 }
 
 const accessHint = "ログイン状態とチームの参加権限を確認してください。";
+const reasonLabels = {
+  light_week: "今週の負荷が軽い", few_due_in_week: "同じ週の期限が少ない", fewer_recent_requests: "最近の引き受けが少ない",
+  fewest_tasks: "未完了の担当が少ない", done_same_type: "同じ種類の経験あり",
+};
+
+function shortfallAdvice({ actions }: NonNullable<DistributionData["shortfall"]>) {
+  if (!actions.includes("reduce_scope")) return "期限の相談を。";
+  return actions.includes("discuss_deadline") ? "範囲を絞るか、期限の相談を。" : "範囲を絞れないか相談を。";
+}
 
 function failureReason(error: unknown) {
   if (error instanceof ApiRequestError) {
@@ -28,6 +38,7 @@ function failureReason(error: unknown) {
 export function TaskDistribution({ groupId, userId, tasks, members, repository, canRequest, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<Row[] | null>();
+  const [shortfall, setShortfall] = useState<DistributionData["shortfall"]>();
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ReturnType<typeof failureReason>>();
@@ -40,15 +51,17 @@ export function TaskDistribution({ groupId, userId, tasks, members, repository, 
   }, []);
   useEffect(() => {
     let active = true;
-    void repository.suggestDistribution(groupId).then(suggestions => {
+    void repository.suggestDistribution(groupId).then(({ suggestions, shortfall }) => {
       if (!active) return;
       const available = new Map(tasks.filter(task => canDistribute(task, groupId)).map(task => [task.id, task]));
       const people = new Set(members.map(person => person.id));
+      setShortfall(shortfall);
       setRows(suggestions.flatMap(suggestion => {
         const task = available.get(suggestion.taskId);
         if (!task) return [];
         available.delete(task.id);
-        return [{ task, requestId: crypto.randomUUID(), userId: suggestion.userId && people.has(suggestion.userId) ? suggestion.userId : null }];
+        const userId = suggestion.userId && people.has(suggestion.userId) ? suggestion.userId : null;
+        return [{ task, suggestion, requestId: crypto.randomUUID(), userId }];
       }));
     }, error => {
       if (!active) return;
@@ -133,8 +146,9 @@ export function TaskDistribution({ groupId, userId, tasks, members, repository, 
     }}>再試行</button>}</div>}
     {rows?.length === 0 && <p role="status">配分できるタスクはありません。</p>}
     {rows && rows.length > 0 && <>
+      {shortfall && <p>今週は受け手が{shortfall.count}件分足りません。{shortfallAdvice(shortfall)}</p>}
       {!blocked && editable.length > 0 && <div className="task-spread">
-        <small>{pending.length ? "選んだ人にチーム内で依頼します。引き受けるまでは担当なしです。"
+        <small>{pending.length ? "設定済みの投稿先にも依頼先とタスク名・期限を通知します。引き受けるまでは担当なしです。"
           : "未割当のまま閉じられます。依頼する場合は候補を選んでください。"}</small>
         <small role="status">{pending.length} / {editable.length} 件を選択</small>
       </div>}
@@ -161,18 +175,24 @@ export function TaskDistribution({ groupId, userId, tasks, members, repository, 
 function DistributionRow({ row, members, busy, onSelect }: {
   row: Row; members: Member[]; busy: boolean; onSelect: (id: string | null) => void;
 }) {
-  const { task, userId, result } = row;
+  const { task, userId, result, suggestion } = row;
   const dueId = `distribution-due-${task.id}`;
+  const reasons = userId && userId === suggestion.userId ? suggestion.reasons : undefined;
+  const reasonId = `distribution-reasons-${task.id}`;
   return <li className="task-spread">
     <span>{task.title}
       <small id={dueId}>{task.dueAt ? <time dateTime={task.dueAt}>期限 {task.dueAt}</time> : "期限なし"}</small>
     </span>
     {result === "changed" ? <small>変更あり・対象外</small>
       : result === "requested" ? <small>{members.find(person => person.id === userId)?.name}・依頼済み</small>
-        : <select aria-label={`「${task.title}」の担当`} aria-describedby={dueId} value={userId ?? ""} disabled={busy}
-          onChange={event => onSelect(event.target.value || null)}>
-          <option value="">依頼しない</option>
-          {members.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
-        </select>}
+        : <div className="distribution-candidate">
+          <select aria-label={`「${task.title}」の担当`} aria-describedby={reasons ? `${dueId} ${reasonId}` : dueId}
+            value={userId ?? ""} disabled={busy} onChange={event => onSelect(event.target.value || null)}>
+            <option value="">依頼しない</option>
+            {members.map(person => <option key={person.id} value={person.id}>
+              {person.name}{suggestion.experiencedUserIds?.includes(person.id) && "・経験あり"}</option>)}
+          </select>
+          {reasons && <small id={reasonId}>{reasons.map(reason => reasonLabels[reason]).join("・")}</small>}
+        </div>}
   </li>;
 }

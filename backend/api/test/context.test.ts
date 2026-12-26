@@ -85,3 +85,26 @@ it("時刻が無いままでも却下でき、無い項目と形の違う返事�
   expect(missing.status).toBe(404);
   expect(await missing.json()).toEqual({ error: "context_not_found" });
 });
+
+it("変更前の文と提案を既存の表示欄に載せ、確認後は決定した本文を返す", async () => {
+  const change = { target: "memory", id: crypto.randomUUID(), before: "夜に集中しやすい", relation: "contradicts" };
+  const proposed = "朝に集中しやすい";
+  const pending = row({ kind: "preference", statement: proposed, structured: morning, source: "call", replacement: change,
+    confidence: 82, observed_at: "2026-10-01T00:00:00Z" });
+  saved([pending], { ...pending, status: "accepted" });
+  const query = "前は「夜に集中しやすい」と聞きました。今は「朝に集中しやすい」ですか？";
+  expect(await (await request("GET", "/v1/context")).json()).toMatchObject({ pending: [{
+    statement: query, question: query, proposedStatement: proposed, replacement: change,
+    source: "call", observedAt: "2026-10-01T00:00:00Z", confidence: 82,
+  }] });
+  const reply = await request("POST", `/v1/context/${pending.id}/reply`, { accept: true });
+  expect(await reply.json()).toMatchObject({ statement: proposed, status: "accepted", replacement: change });
+});
+
+it("生活の枠の名前に確認の質問文を混ぜず、置換対象を端末に渡す", async () => {
+  const change = { target: "context", id: crypto.randomUUID(), before: "火曜の夜はバイト", relation: "refines" };
+  const item = row({ replacement: change, source: "answer" });
+  saved([item], { ...item, status: "accepted" });
+  const reply = await request("POST", `/v1/context/${item.id}/reply`, { accept: true });
+  expect(await reply.json()).toMatchObject({ statement: item.statement, structured: evening, replacement: change });
+});

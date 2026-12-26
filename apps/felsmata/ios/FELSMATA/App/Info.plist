@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>FELSMATAIntroductionV2</key>
+	<string>$(FELSMATA_INTRODUCTION_V2)</string>
+	<key>FELSMATACapacityNotice</key>
+	<string>$(FELSMATA_CAPACITY_NOTICE)</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -33,7 +37,7 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
-	<string>睡眠・心拍・心拍変動・呼吸数を読み取り、今日の余裕の目安と計画の組み方に使います。月経の記録は、設定でオンにしたときだけ読み取ります。睡眠の時刻や長さ、心拍などの実測値と月経の記録の日付は、このiPhoneの中に置きます。サーバーには、目安の点数と段階を送ります。計画を作るときは、昨夜の睡眠がふだんより短いかの区分、活動を始めた時刻（30分単位）、「疲れた」と答えた時刻、休息の提案や一時的に負荷を軽くする印も送り、保存しません。直近の心拍変動による調整はチームに伝えません。電話の時刻を決めるため、曜日ごとのふだんの起床の目安（15分単位）をサーバーに送ります。</string>
+	<string>睡眠・心拍・心拍変動・呼吸数を読み取り、今日の余裕の目安と計画の組み方に使います。月経の記録は、設定でオンにしたときだけ読み取ります。睡眠の時刻や長さ、心拍などの実測値と月経の記録の日付は、このiPhoneの中に置きます。サーバーには、目安の点数と段階を送ります。計画を作るときは、昨夜の睡眠がふだんより短いかの区分、活動を始めた時刻（30分単位）、「疲れた」と答えた時刻、休息の提案や一時的に負荷を軽くする印も送り、保存しません。直近の心拍変動による調整はチームに伝えません。$(FELSMATA_CAPACITY_NOTICE)電話の時刻を決めるため、曜日ごとのふだんの起床の目安（15分単位）をサーバーに送ります。</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>FELSMATAはヘルスケアデータへの書き込みを行いません。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

@@ -67,7 +67,7 @@ struct ContextIntakeTests {
         #expect(store.intake.pending.count == waiting + 1)
         #expect(store.intake.pending.last?.statement == "集中するのは朝がいい")
         #expect(store.intake.paste.text.isEmpty)
-        #expect(store.intake.presented == nil && store.tab == .tasks)
+        #expect(store.intake.presented == nil && store.tab == .home && store.showsConfirmations)
         let bodies = await server.bodies(ingestion)
         let body = try json(#require(bodies.first))
         #expect(body["text"] as? String == "来週レポート提出\n集中するのは朝がいい")

@@ -10,6 +10,7 @@ import { HttpError } from "../src/http";
 import { callItemRow, type CallKind, type ProfileRow, type TaskWithTree } from "../src/models";
 import { calls } from "../src/routes/calls";
 import { fakeNode, fakeReplaceTree, project } from "./fake-task-tree";
+import { action, simple } from "./task-tree-api";
 import { fakeScheduler } from "./fake-scheduler";
 
 const now = "2026-12-07T09:30:00+09:00";
@@ -199,7 +200,7 @@ const transcript = [
 const chosen = { questionAnswer: { option: 1, text: null, line: 1 } };
 const tree = {
   kind: "slides", goal: "発表のスライドが提出される", questions: [],
-  nodes: [{ key: "a", parentKey: null, title: "10枚ぶんの見出しを並べる", isAction: true, doneCriteria: null, phaseKey: null, work: null }],
+  brief: simple.brief, nodes: [action("a", "10枚ぶんの見出しを並べる")],
 };
 
 afterEach(() => {
@@ -232,6 +233,28 @@ describe("計画を変えない未回答の質問", () => {
 
 describe("通話で答えた質問を確認画面に出す", () => {
   const asking = () => setup({ questions: [stored({ asked_call_id: callId })] });
+
+  it.each([
+    { question: "学籍番号は確認済み？" }, { options: ["マイナンバーカード", "学生証"] },
+    { question: "架空さんに渡す書類は？" }, { options: ["架空さん", "職員室"] },
+  ])("通話後の抽出にゴールと次の行動、通話で聞いた質問と選択肢を渡す %#", async fields => {
+    const row = slides();
+    row.goal = "会員番号の確認が済んでいる";
+    const first = row.fm_task_nodes[0];
+    if (!first) throw new Error("missing action");
+    first.title = "個人番号を確かめる";
+    project(row);
+    const asked = stored({ ...fields, asked_call_id: callId });
+    const state = setup({ tasks: [row], questions: [asked] });
+    await state.finish({ questionAnswer: null });
+    const request = state.asked.find(call => call.name === "call_outcome");
+    expect(request?.system).toContain("発表のスライド");
+    expect(request?.system).toContain(JSON.stringify(row.goal));
+    expect(request?.system).toContain(JSON.stringify(first.title));
+    expect(request?.system).toContain(asked.question);
+    for (const option of asked.options) expect(request?.system).toContain(option);
+    expect(request?.fields).toContain("questionAnswer");
+  });
 
   it("本人が選んだ答えを、タスクと質問を指す確認項目にする", async () => {
     const state = asking();

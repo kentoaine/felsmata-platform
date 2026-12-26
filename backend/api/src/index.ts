@@ -10,8 +10,10 @@ import { HttpError } from "./http";
 import { catchUpMemoryIndex } from "./memory-background";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
+import { callBrain } from "./routes/call-brain";
 import { context } from "./routes/context";
 import { focusSessions } from "./routes/focus-sessions";
+import { groupLoad } from "./routes/group-load";
 import { groupMeetings } from "./routes/group-meetings";
 import { consentPath, draftPath, groupMuripo } from "./routes/group-muripo";
 import { groupMyTasks } from "./routes/group-my-tasks";
@@ -19,6 +21,7 @@ import { groupNotices } from "./routes/group-notices";
 import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
+import { groupSlack, slackLinkPath, slackWebhook } from "./routes/group-slack";
 import { groupTasks } from "./routes/group-tasks";
 import { ingestions } from "./routes/ingestions";
 import { agentIntroductions } from "./routes/agent-introductions";
@@ -36,14 +39,17 @@ import { expireActionReactions } from "./connector-service";
 import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
+export { CallBrain } from "./call-brain";
 
 const groupApi = new Hono<AppEnv>()
+  .route("/", groupLoad)
   .route("/", groupMeetings)
   .route("/", groupMuripo)
   .route("/", groupMyTasks)
   .route("/", groupShares)
   .route("/", groupNotices)
   .route("/", groupConnectors)
+  .route("/", groupSlack)
   .route("/", groups)
   .route("/", groupTasks)
   .onError((error, c) => {
@@ -67,6 +73,7 @@ function ownDataForWeb(methods: string[]): MiddlewareHandler<AppEnv> {
 const v1 = new Hono<AppEnv>()
   .use(`/groups${consentPath}`, noStore)
   .use(`/groups${draftPath}`, noStore)
+  .use(`/groups${slackLinkPath}`, noStore)
   .use("/groups/*", cors({
     origin: butchinguWebOrigin,
     allowHeaders: ["Authorization", "Content-Type"],
@@ -99,6 +106,8 @@ export const app = new Hono<AppEnv>()
   .route("/", mcp)
   .route("/", notionCallback)
   .route("/", lineWebhook)
+  .route("/slack", slackWebhook)
+  .route("/", callBrain)
   .route("/v1", v1)
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);

@@ -1,8 +1,13 @@
 import { z } from "zod";
 import type { NodeRow, TaskWithTree } from "../src/models";
-import { actionSize } from "../src/models";
+import { actionSize, taskBrief } from "../src/models";
 import { keptAfterReplacement, retainedNodes } from "../src/task-tree";
 
+const incoming = z.strictObject({
+  key: z.string(), parent_key: z.string().nullable(), parent_id: z.uuid().nullable(),
+  title: z.string(), is_action: z.boolean(), done_criteria: z.string().nullable(), phase_key: z.string().nullable(),
+  after: z.string().array().optional(), needs: z.string().array().optional(), skippable: z.boolean().optional(),
+}).extend(actionSize.partial().shape).array();
 const args = z.strictObject({
   p_task_id: z.uuid(),
   p_expected_done_ids: z.uuid().array(),
@@ -10,10 +15,7 @@ const args = z.strictObject({
   p_kind: z.string().nullable(),
   p_quantity: z.number().int().nullable(),
   p_goal: z.string(),
-  p_nodes: z.strictObject({
-    key: z.string(), parent_key: z.string().nullable(), parent_id: z.uuid().nullable(),
-    title: z.string(), is_action: z.boolean(), done_criteria: z.string().nullable(), phase_key: z.string().nullable(),
-  }).extend(actionSize.partial().shape).array(),
+  p_nodes: z.union([incoming, z.strictObject({ brief: taskBrief, nodes: incoming })]),
 });
 
 export const unsized = {
@@ -56,20 +58,25 @@ export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
     || done.length !== change.p_expected_done_ids.length || done.some(id => !change.p_expected_done_ids.includes(id))) {
     return { conflict: true };
   }
-  const keep = keptAfterReplacement(task.fm_task_nodes, retainedNodes(task.fm_task_nodes).rows, change.p_nodes);
+  const nodes = Array.isArray(change.p_nodes) ? change.p_nodes : change.p_nodes.nodes;
+  if (!Array.isArray(change.p_nodes)) task.brief = change.p_nodes.brief;
+  const keep = keptAfterReplacement(task.fm_task_nodes, retainedNodes(task.fm_task_nodes).rows, nodes);
   task.fm_task_nodes = task.fm_task_nodes.filter(n => keep.has(n));
-  const ids = new Map(change.p_nodes.map(n => [n.key, crypto.randomUUID()]));
-  for (const n of change.p_nodes) {
-    const { key, parent_key, title, ...properties } = n;
+  const keptIds = new Set(task.fm_task_nodes.map(n => n.id));
+  for (const node of task.fm_task_nodes) if (node.after_ids) node.after_ids = node.after_ids.filter(id => keptIds.has(id));
+  const ids = new Map(nodes.map(n => [n.key, crypto.randomUUID()]));
+  for (const n of nodes) {
+    const { key, parent_key, title, after, ...properties } = n;
     const parent = parent_key ? ids.get(parent_key) ?? null : n.parent_id;
-    fakeNode(task, title, { ...properties, id: ids.get(key), parent_id: parent });
+    const dependencies = after ? { after_ids: after.map(id => ids.get(id) ?? id) } : {};
+    fakeNode(task, title, { ...properties, id: ids.get(key), parent_id: parent, ...dependencies });
   }
   task.kind = change.p_kind;
   task.quantity = change.p_quantity;
   task.goal ||= change.p_goal;
   task.decompose_failed = false;
   project(task);
-  return { nodes: change.p_nodes.length, actions: change.p_nodes.filter(node => node.is_action).length };
+  return { nodes: nodes.length, actions: nodes.filter(node => node.is_action).length };
 }
 
 const editArgs = z.strictObject({

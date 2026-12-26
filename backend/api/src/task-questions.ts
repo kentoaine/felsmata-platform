@@ -1,7 +1,10 @@
 import { z } from "zod";
+import { asksDeadline } from "./answer-deadline";
 import type { Db } from "./db";
 import { suitableMemory } from "./life-context";
+import { containsPersonalData, containsPrivateValue } from "./personal-data";
 import { compact } from "./placement-rule";
+import { mentionsTaskSchedule } from "./task-scope";
 import { generatedQuestion, siblingKey, validNodeText } from "./task-tree";
 
 export const QUESTION_LIMITS = { questions: 2, text: 40, option: 20, answer: 40 } as const;
@@ -10,6 +13,12 @@ const storedQuestion = z.object({ question: z.string(), answer: z.string().nulla
 const asksGoalOrTime = /何ができたら|どうなったら|終わりにする|完了の基準|ゴールは|いつまで|締切|期限|何分|何時間|所要時間|(?:どのくらい|どれくらい)(?:の?時間|かか)/u;
 const openEnded = /^(?:その他|ほか|わからない|分からない|未定|なし|特になし)$/u;
 const asksSchedule = /何時|いつ(?!も)|何曜|どの曜日|作業枠|時間帯|(?:開始|着手|作業)(?:の)?(?:時刻|時間|日[時程]?)|(?:\d{1,2}|[一二三四五六七八九十]+)時(?!間)|\d{1,2}:\d{2}|^(?:朝|昼|夕方|夜|午前中?|午後|今日|明日|明後日)(?:から|[にで])?$/u;
+
+export function validAssumption(value: string) {
+  const text = compact(value);
+  return validNodeText(value) && suitableMemory(value) && !containsPersonalData(value)
+    && !asksSchedule.test(text) && !/[月火水木金土日]曜/u.test(text) && !mentionsTaskSchedule(text);
+}
 
 const asking = [
   `questions は、答えによって木が大きく変わる点があるときだけ、最大${String(QUESTION_LIMITS.questions)}つ作ります。無ければ空の配列にします。`,
@@ -20,7 +29,7 @@ const asking = [
   "入力から分かることは聞きません。質問を作っても、nodes はいちばんありそうな答えを仮定して最後まで作ります。",
 ].join("\n");
 const notAsking = "questions は空の配列にします。";
-const answered = "answers は本人がこのタスクについて答えた内容です。必ずその答えに合わせて分けます。";
+const answered = "answers は本人がこのタスクについて答えた内容です。作業の分け方も、最初に着手する行動とその後の順序も、必ず答えに合わせます。";
 
 export function questionInstructions(mayAsk: boolean, hasAnswers: boolean) {
   return [mayAsk ? asking : notAsking, ...(hasAnswers ? [answered] : [])].join("\n");
@@ -36,7 +45,8 @@ export function checkedQuestions(raw: z.infer<typeof generatedQuestion>[], exclu
     const fits = Array.from(question).length <= QUESTION_LIMITS.text && choices.length >= 2 && choices.length <= 4
       && choices.every(choice => Array.from(choice).length <= QUESTION_LIMITS.option && !openEnded.test(choice));
     if (seen.has(key) || !fits || asksGoalOrTime.test(compact(question))
-      || [question, ...choices].some(text => !validNodeText(text) || asksSchedule.test(compact(text)) || excluded?.(text))) return [];
+      || [question, ...choices].some(text => !validNodeText(text) || containsPrivateValue(text)
+        || asksSchedule.test(compact(text)) || mentionsTaskSchedule(text) || excluded?.(text))) return [];
     seen.add(key);
     return [{ question, options: choices }];
   }).slice(0, QUESTION_LIMITS.questions);
@@ -53,7 +63,9 @@ export function freeAnswer(text: string) {
 export async function taskQuestionState(db: Db, taskId: string, signal: AbortSignal) {
   const rows = await db.select("fm_task_questions", `select=question,answer&task_id=eq.${taskId}&order=position.asc`, storedQuestion, signal)
     .catch(() => null);
-  const answers = (rows ?? []).flatMap(({ question, answer }) => answer === null ? [] : [{ question, answer }]);
+  const answers = (rows ?? []).flatMap(({ question, answer }) =>
+    answer === null || asksDeadline.test(question) || mentionsTaskSchedule(question) || mentionsTaskSchedule(answer)
+      ? [] : [{ question, answer }]);
   return { mayAsk: rows?.length === 0, answers };
 }
 

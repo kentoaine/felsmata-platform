@@ -174,12 +174,13 @@ export class FakeMcpDb {
           nodes: [
             {
               id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", parent_id: null, title: "文章を整える", done_criteria: "誤字を確認した",
-              is_action: false, position: 0, done: false, phase_key: "proof", kind: "other", easeToday: true,
+              is_action: false, position: 0, done: false, phase_key: "proof", kind: "other", easeToday: true, minutes: 10, ai_assist: "prep", after: [],
             },
             {
               id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", parent_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
               title: "校正", done_criteria: null, is_action: true, position: 0, done: false,
-              origin: "ai", minutes: 90, started_at: planned, axes: {}, reason_key: "internal",
+              origin: "ai", minutes: 90, ai_assist: "prep", after: [], started_at: planned, axes: {}, reason_key: "internal",
+              place: "work", minutes_source: "observed", prep_requested: true, received_at: planned, demand_emotional: 3,
             },
           ],
         }];

@@ -26,6 +26,8 @@ struct IntroductionReceipts {
         active()[connection]?.id
     }
 
+    var hasOpenIntroductions: Bool { !active().isEmpty }
+
     func confirmed(_ id: UUID, connection: UUID) {
         var entries = active()
         guard entries[connection]?.id == id else { return }

@@ -76,8 +76,7 @@ final class AppModel {
     private let push = DeviceRegistration(.push)
     var voipRegistration: PushRegistration { voip.state }
     @ObservationIgnored private var isSigningOut = false
-    @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
-    @ObservationIgnored private var waitingFocus: FocusReminders.Start?
+    @ObservationIgnored private var waitingAnswer: (id: UUID, invitation: CallInvitation)?
     @ObservationIgnored private var storeWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var restoringStore = true
 
@@ -94,11 +93,17 @@ final class AppModel {
         PlaceReader.shared.storeWhenReady = { [weak self] in await self?.readyStore() }
         let callKit = CallKitService.shared
         callKit.onVoipToken = { [weak self] token in self?.updateVoipToken(token) }
-        callKit.onAnswer = { [weak self] id, kind in
+        callKit.onAnswer = { [weak self] id, invitation in
             guard let self else { return }
-            if let store = self.store { store.startCall(kind, callKitID: id) } else { self.waitingAnswer = (id, kind) }
+            if let store = self.store { store.answerCall(invitation, id: id) } else { self.waitingAnswer = (id, invitation) }
         }
-        callKit.onEnd = { [weak self] id in self?.store?.callEndedBySystem(id) }
+        callKit.onEnd = { [weak self] id in
+            if self?.waitingAnswer?.id == id { self?.waitingAnswer = nil }
+            self?.store?.callEndedBySystem(id)
+        }
+        callKit.onRingResponse = { [weak self] reply in
+            Task { await self?.readyStore()?.sendRingResponse(reply) }
+        }
         callKit.onUnanswered = { [weak self] kind, response in
             let at = Date.now
             Task { await self?.readyStore()?.recordCallOutcome(kind: kind, response: response, at: at) }
@@ -110,11 +115,16 @@ final class AppModel {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-sampleData") {
-            store = SampleScene.requested(arguments).flatMap { SampleData.store(scene: $0) }
-                ?? SampleData.store(offline: arguments.contains("-sampleOffline"))
+            let onboarded = !arguments.contains("-sampleOnboarding")
+            let name = arguments.firstIndex(of: "-sampleCall").flatMap { arguments.dropFirst($0 + 1).first }
+            let demo = name.flatMap(SampleCalls.init)
+            let scene = SampleScene.requested(arguments) ?? (demo == .evening ? .night : .firstPlan)
+            store = arguments.contains("-sampleOffline") ? SampleData.store(onboarded: onboarded, offline: true)
+                : SampleData.store(scene: scene, onboarded: onboarded, demo: demo)
             if !arguments.contains("-sampleLoading") { await refresh(.load) }
-            if let store, let flag = arguments.firstIndex(of: "-sampleCall"), arguments.indices.contains(flag + 1) {
-                store.activeCall = CallSession.sample(arguments[flag + 1], store: store)
+            if let store, let name {
+                if let demo { demo.present(in: store) }
+                else { store.activeCall = CallSession.sample(name, store: store) }
             }
             return
         }
@@ -146,7 +156,7 @@ final class AppModel {
         WatchLink.shared.attach(store: opened, owner: user.id)
         if let answer = waitingAnswer {
             waitingAnswer = nil
-            opened.startCall(answer.kind, callKitID: answer.id)
+            opened.answerCall(answer.invitation, id: answer.id)
         }
         UIApplication.shared.registerForRemoteNotifications()
         if UIApplication.shared.applicationState == .background {
@@ -193,18 +203,10 @@ final class AppModel {
                 await store.load()
             }
         }?.value
-        if store.isLoaded, self.store === store, let pending = waitingFocus {
-            waitingFocus = nil
-            store.startFocus(from: pending)
-        }
     }
 
     nonisolated static func shouldRefreshOnActivation(lastRefresh: Date, now: Date, calendar: Calendar = .current) -> Bool {
         !calendar.isDate(lastRefresh, inSameDayAs: now) || now.timeIntervalSince(lastRefresh) > 5 * 60
-    }
-
-    func startFocus(from start: FocusReminders.Start) {
-        if let store, store.isLoaded { store.startFocus(from: start) } else { waitingFocus = start }
     }
 
     func readyStore() async -> Store? {
@@ -223,7 +225,6 @@ final class AppModel {
     func signOut() async {
         guard !isSigningOut else { return }
         isSigningOut = true
-        waitingFocus = nil
         defer { isSigningOut = false }
         store?.schedulingStopped = true
         if let store, store.focus != nil {
@@ -302,6 +303,9 @@ struct AppRoot: View {
                     FocusView().interactiveDismissDisabled()
                 }
                 .environment(store)
+                .task(id: store.sharesCallPlan) {
+                    if store.profile != nil { await model.registerDevice() }
+                }
             } else if auth.state == .signedOut {
                 SignInView()
             } else {
@@ -345,22 +349,18 @@ struct RootView: View {
     var body: some View {
         @Bindable var store = store
         TabView(selection: $store.tab) {
-            HomeView()
-                .tabItem { Label("ホーム", systemImage: "house") }
-                .tag(AppTab.home)
+            NavigationStack {
+                HomeView()
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(isPresented: $store.showsConfirmations) {
+                        ConfirmationsView()
+                    }
+            }
+            .tabItem { Label("今日", systemImage: "sun.max") }
+            .tag(AppTab.home)
             TasksView()
                 .tabItem { Label("タスク", systemImage: "checklist") }
                 .tag(AppTab.tasks)
-            NavigationStack {
-                ConditionView()
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
-            }
-            .tabItem { Label("コンディション", systemImage: "waveform.path.ecg") }
-            .tag(AppTab.condition)
-            CallView()
-                .tabItem { Label("通話", systemImage: "phone") }
-                .tag(AppTab.call)
         }
         .contextIntake()
         .sheet(isPresented: $store.showsSettings) {

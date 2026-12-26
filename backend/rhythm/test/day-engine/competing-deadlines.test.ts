@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, projectSchedule } from "../../src/index.js";
+import { decideDay, estimateCapacity, legacyCapacity, projectCapacity, projectSchedule, verifyDecision } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 
 const early = task("a", at(10, 25), action("a"));
@@ -8,6 +8,42 @@ const continuous = (id: string, minutes: number, due: number) =>
 const later = continuous("b", 25, at(10, 55));
 const small = [window(at(9), 15), window(at(9, 30), 10)];
 const shared = window(at(10), 25);
+
+const calendars = [estimateCapacity({ version: 1 }), legacyCapacity({ rest: "usual" })].map(capacity => ({
+  source: capacity.source,
+  days: [480, 120].map((length, i) => day(i, {
+    capacity: projectCapacity(capacity, i), free: [window(at(9, 0, i), length)],
+  })),
+}));
+
+it.each(calendars)(
+  "$source で今日20時の5分を足しても、朝の不足を明日締切の200分に重ねない", ({ days }) => {
+    const a = task("A", at(10), action("A", 120, 1));
+    const c = task("C", at(17, 0, 1), action("C", 200, 1));
+    const z = task("Z", at(20), action("Z", 5, 1));
+    for (const tasks of [[a, c], [a, z, c]]) {
+      const plan = input({ now: at(9), days, tasks });
+      const result = projectSchedule(plan);
+      const placed = [result.decision, ...result.futureDecisions].flatMap(d => d.blocks).filter(b => b.taskId === c.id);
+      expect(placed.reduce((sum, b) => sum + (b.end - b.start) / minute, 0)).toBe(200);
+      expect(result.decision.outlooks[0]).toMatchObject({ taskId: a.id, shortageMinutes: 90 });
+      expect(result.decision.outlooks.at(-1)).toMatchObject({ taskId: c.id, outlook: "tight", shortageMinutes: 0 });
+      expect(verifyDecision(plan, result)).toEqual([]);
+    }
+  },
+);
+
+it.each(calendars)(
+  "$source で依存先のない60分を挟んでも、明日締切の260分には新たな不足7分だけを数える", ({ days }) => {
+    const a = task("A", at(10), action("A", 120, 1));
+    const z = task("Z", at(20), { ...action("Z", 60, 1), after: ["missing"] });
+    const c = task("C", at(17, 0, 1), action("C", 260, 1));
+    const plan = input({ now: at(9), days, tasks: [a, z, c] });
+    const result = projectSchedule(plan);
+    expect(result.decision.outlooks.map(o => [o.taskId, o.shortageMinutes])).toEqual([["A", 90], ["Z", 60], ["C", 7]]);
+    expect(verifyDecision(plan, result)).toEqual([]);
+  },
+);
 
 it("後の締切に必要な唯一の25分を残し、先の25分を15分と10分で終える", () => {
   const free = [...small, shared, window(at(10, 40), 15)];
@@ -104,7 +140,7 @@ it("入れ替えると先の締切に間に合わないなら、合意枠と先�
 
 const tomorrow = at(9, 25, 1);
 const limited = input({
-  now: at(15), days: [day(0, { rest: "very_short" }), day(1, { free: [window(at(9, 0, 1), 25)] })],
+  now: at(15), days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }) }), day(1, { free: [window(at(9, 0, 1), 25)] })],
   tasks: [task("a", tomorrow, action("a"))], doneMinutesToday: 174,
 });
 
@@ -130,7 +166,7 @@ it.each([45, 50, 55, 60])("明朝に締切が3件続く日は、残り%d分で�
   const tasks = ["a", "b", "c"].map((id, i) => task(id, tomorrow + 25 * i * minute, action(id, 25, 1)));
   const result = decideDay({
     ...limited, tasks, doneMinutesToday: 189 - room,
-    days: [day(0, { rest: "very_short" }), day(1, { free: [window(at(9, 0, 1), 75)] })],
+    days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }) }), day(1, { free: [window(at(9, 0, 1), 75)] })],
   });
   expect(result.outlooks.map(o => o.todayMinutes)).toEqual([room >= 55 ? 25 : 15, 15, 15]);
   expect(result.usedMinutes).toBeLessThanOrEqual(result.limitMinutes);
@@ -150,8 +186,8 @@ it("今日置けない後続の分を差し引いて、余力に収まる一歩�
 
 it("全体に余力が残っていても、重い作業の上限を切り上げで超えない", () => {
   const result = decideDay({
-    ...limited, doneMinutesToday: 120, doneHeavyMinutesToday: 120,
-    days: [day(0, { rest: "unknown" }), day(1, { free: [window(at(9, 0, 1), 25)] })],
+    ...limited, doneMinutesToday: 120, doneHeavyMinutesToday: { cognitive: 120, physical: 120 },
+    days: [day(0, { capacity: legacyCapacity({ rest: "unknown" }) }), day(1, { free: [window(at(9, 0, 1), 25)] })],
     tasks: [task("a", tomorrow, action("a", 25, 3))],
   });
   expect(result.usedMinutes).toBe(135);

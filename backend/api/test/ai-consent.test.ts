@@ -1,8 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { profileRow } from "../src/models";
 import { AI_CONSENT_VERSION, hasAIConsent } from "../src/routes/profile";
+import { fakeScheduler } from "./fake-scheduler";
 import { fakeDb, request, userId } from "./group-request";
+import { day, readPlan, server } from "./question-api";
 import { env, rules, scheduler, start } from "./ring-support";
+import { instant } from "./student-day";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -19,6 +22,41 @@ it("今の版と同意時刻が揃ったときだけ許可する", () => {
   expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v1" })).toBe(false);
   expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v2" })).toBe(true);
 });
+
+const place = { kind: "work", name: "架空校舎" };
+const events = [
+  { start: instant("08:00"), end: instant("09:00"), title: "授業" },
+  { start: instant("11:00"), end: instant("12:00"), title: "会議" },
+];
+const locations = [
+  { source: "滞在", input: { ...day, events, places: [{ ...place, start: instant("09:00"), end: instant("11:00") }] } },
+  { source: "前後の予定", input: { ...day, events: events.map(event => ({ ...event, place })) } },
+];
+const permissions = [
+  { version: "未同意", profile: {}, allowed: false },
+  { version: "旧版", profile: { ...consent, ai_consent_version: "ai-v1" }, allowed: false },
+  { version: "現行版", profile: consent, allowed: true },
+];
+
+it.each(permissions.flatMap(permission => locations.map(input => ({ ...permission, ...input }))))(
+  "$version のとき $source の場所を計画と通話で同じように扱い、予定の時刻は保つ",
+  async ({ allowed, profile, input }) => {
+    const state = server();
+    Object.assign(state.profile, profile);
+    const plan = await readPlan(input);
+    const response = await request("POST", "/v1/calls", { ...input, kind: "manual" }, {
+      bindings: { ...fakeScheduler().bindings, ELEVENLABS_API_KEY: "fixture", ELEVENLABS_AGENT_ID: "agent_1" },
+    });
+    expect(response.status).toBe(201);
+    const { variables } = await response.json<{ variables: Record<string, string> }>();
+    expect(variables.proposed_plan).toContain(state.node.title);
+    expect(JSON.stringify(variables)).not.toContain(place.name);
+    expect(plan.blocks.length).toBeGreaterThan(0);
+    expect({
+      events: plan.events, place: plan.blocks[0]?.where?.kind, callPlace: variables.proposed_plan?.includes("学校・職場"),
+    }).toEqual({ events: allowed ? input.events : events, place: allowed ? "work" : undefined, callPlace: allowed });
+  },
+);
 
 it("朝夜の電話の自動・指定・停止をプロフィールに別々に保存する", async () => {
   let row = { ...profile, morning_call_auto: true, evening_call_auto: true };

@@ -22,7 +22,7 @@ declare
   stamp timestamptz; previous timestamptz; later_stamp timestamptz;
   fixed timestamptz := now() + interval '3 days';
   due timestamptz := now() + interval '5 days';
-  r jsonb;
+  r jsonb; receipts jsonb; first_read timestamptz;
 begin
   if has_function_privilege('anon','public.fm_set_preparation_request(uuid,uuid,timestamptz,boolean)','execute')
     then raise exception '匿名の依頼経路がある'; end if;
@@ -42,6 +42,9 @@ begin
     values (t,parent,'依頼しない兄弟',true,2,'prep') returning id into sibling;
   insert into public.fm_task_nodes(task_id,title,is_action,minutes,minutes_source,ai_assist,progress_percent)
     values (later,'下調べ',true,80,'stated','prep',25) returning id into c;
+  update public.fm_task_nodes set after_ids = '{}' where id = a;
+  update public.fm_task_nodes set after_ids = array[a], minutes = 35, minutes_source = 'stated', place = 'home' where id = b;
+  update public.fm_task_nodes set after_ids = array[b] where id = sibling;
   select updated_at into strict stamp from public.fm_tasks where id = t;
   select updated_at into strict later_stamp from public.fm_tasks where id = later;
   begin
@@ -97,6 +100,12 @@ begin
     perform public.fm_mcp_requested_preparations(md5('queue-expired'));
     raise exception '期限切れの接続で依頼を読めた';
   exception when sqlstate '28000' then null; end;
+  r := public.fm_mcp_tasks(view_token);
+  if r#>'{1,nodes,2,after}' is distinct from '[]'::jsonb or r#>'{1,nodes,3,after}' is distinct from to_jsonb(array[a])
+    or r#>>'{1,nodes,3,ai_assist}' is distinct from 'prep' or r#>>'{1,nodes,3,minutes}' is distinct from '35'
+    or r#>>'{1,steps,1,minutes}' is distinct from '25' or (r#>'{1,nodes,0}') ?| array['minutes','ai_assist','after']
+    or (r#>'{0,nodes,0}') ? 'after' or r::text ~ 'place|home|minutes_source|after_ids|received_at|prep_requested'
+    then raise exception '全件で行動の分数・下準備・順序と旧版の一歩を守れない'; end if;
   r := public.fm_mcp_requested_preparations(token);
   if jsonb_array_length(r) is distinct from 2 or r#>>'{0,id}' is distinct from later::text
     or (r#>>'{0,updated_at}')::timestamptz is distinct from later_stamp or r#>>'{1,id}' is distinct from t::text
@@ -105,14 +114,52 @@ begin
     or (r#>'{1,nodes,0}') ? 'prep_requested' or r#>>'{1,nodes,2,id}' is distinct from a::text
     or r#>>'{1,nodes,3,id}' is distinct from b::text or (r#>'{1,nodes,2,prep_requested}') is distinct from 'true'::jsonb
     or (r#>'{1,nodes,3,prep_requested}') is distinct from 'true'::jsonb
-    or r::text ~ '依頼しない兄弟|user_id|planned_at|steps|progress_percent|minutes|ai_assist|origin|ordinal'
+    or r#>>'{0,nodes,0,minutes}' is distinct from '80' or r#>>'{0,nodes,0,ai_assist}' is distinct from 'prep'
+    or r#>'{1,nodes,3,after}' is distinct from to_jsonb(array[a]) or (r#>'{1,nodes,2}') ? 'minutes'
+    or r::text ~ '依頼しない兄弟|user_id|planned_at|steps|progress_percent|minutes_source|place|origin|ordinal|received_at'
     then raise exception '複数の依頼と親の範囲、順序または版が違う'; end if;
   r := public.fm_mcp_preparation_target(token,b,null);
   if jsonb_array_length(r#>'{0,nodes}') is distinct from 3 or (r#>>'{0,updated_at}')::timestamptz is distinct from stamp
     or r#>>'{0,nodes,2,id}' is distinct from b::text or r#>'{0,nodes,2,prep_requested}' is distinct from 'true'::jsonb
     or (r#>'{0,nodes,0}') ? 'prep_requested' or (r#>'{0,nodes,1}') ? 'prep_requested'
-    or (r->0) ? 'prep_requested' or r::text ~ '一歩目|prep_original_assist|user_id'
+    or r#>>'{0,nodes,2,minutes}' is distinct from '35' or r#>>'{0,nodes,2,ai_assist}' is distinct from 'prep'
+    or (r->0) ? 'prep_requested' or r::text like '%' || a::text || '%'
+    or r::text ~ '一歩目|prep_original_assist|user_id|after|minutes_source|place|received_at'
     then raise exception '保存直前に依頼した一歩だけを照合できない'; end if;
+  receipts := jsonb_build_array(jsonb_build_object('id',a,'updated_at',stamp),jsonb_build_object('id',b,'updated_at',stamp));
+  reset role;
+  if has_column_privilege('anon','public.fm_preparation_receipts','node_id','select')
+    or has_column_privilege('authenticated','public.fm_preparation_receipts','received_at','select')
+    or has_table_privilege('authenticated','public.fm_preparation_receipts','insert')
+    or has_function_privilege('anon','fm_private.list_task_nodes(uuid,uuid,uuid[],boolean)','execute')
+    then raise exception '接続や本人の確認を通さず受領記録を操作できる'; end if;
+  set local role anon;
+  if public.fm_mcp_received_preparations(view_token,receipts) <> '{"error":"insufficient_scope"}'::jsonb
+    or public.fm_mcp_received_preparations(other_token,receipts) <> 'false'::jsonb
+    or public.fm_mcp_received_preparations(token,jsonb_set(receipts,'{1,id}',to_jsonb(sibling))) <> 'false'::jsonb
+    or public.fm_mcp_received_preparations(token,jsonb_set(receipts,'{1,updated_at}',to_jsonb(stamp - interval '1 second'))) <> 'false'::jsonb
+    or public.fm_mcp_received_preparations(token,'[{"id":"invalid"}]') <> 'false'::jsonb
+    then raise exception '許可や依頼、版の異なる行動を受け取れた'; end if;
+  reset role;
+  if exists (select from public.fm_preparation_receipts where task_id in (t,later))
+    then raise exception '一覧を返す前に依頼が届いている'; end if;
+  set local role anon;
+  if public.fm_mcp_received_preparations(token,receipts) is distinct from 'true'::jsonb
+    then raise exception '依頼を読んだ時刻を記録できない'; end if;
+  reset role;
+  select received_at into strict first_read from public.fm_preparation_receipts where node_id = a;
+  if public.fm_mcp_received_preparations(token,receipts) is distinct from 'true'::jsonb
+    or (select received_at from public.fm_preparation_receipts where node_id = a) is distinct from first_read
+    or not exists (select from public.fm_tasks where id = t and updated_at = stamp)
+    then raise exception '再読で最初の受領時刻やタスクの版が変わった'; end if;
+  set local role authenticated;
+  if (select count(node_id) from public.fm_preparation_receipts where task_id = t) <> 2
+    then raise exception '本人の受け取り記録を読めない'; end if;
+  perform set_config('request.jwt.claim.sub',md5('queue-other')::uuid::text,true);
+  if exists (select node_id from public.fm_preparation_receipts where task_id = t)
+    then raise exception '他人の受け取り記録が読める'; end if;
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  set local role anon;
   if public.fm_mcp_attach_preparation(token,t,a,'版なし','{}')->>'status' is distinct from 'stale'
     or public.fm_mcp_attach_preparation(other_token,t,a,'別人','{}',stamp)->>'status' is distinct from 'not_found'
     then raise exception '依頼の版か所有者の確認がない'; end if;
@@ -122,6 +169,7 @@ begin
   if public.fm_mcp_preparation_target(token,b,null)::text ~ 'prep_requested'
     then raise exception '同意を取り消した後の指定読取りに依頼が残った'; end if;
   if public.fm_mcp_requested_preparations(token) is distinct from '[]'::jsonb
+    or public.fm_mcp_received_preparations(token,receipts) is distinct from 'false'::jsonb
     or public.fm_mcp_attach_preparation(token,t,a,'同意取消後','{}',stamp)->>'status' is distinct from 'stale'
     then raise exception '同意の取り消し後も依頼を利用できた'; end if;
   update public.fm_profiles set ai_consent_version = 'ai-v2', ai_consent_at = now() where user_id = owner_id;
@@ -143,7 +191,10 @@ begin
     or r::text ~ '一歩目|本人が選んだ要点' then raise exception '受領後の依頼が残るか未着の依頼まで消えた'; end if;
   if public.fm_set_preparation_request(t,b,stamp,false) is distinct from 'saved'
     then raise exception '二歩目の依頼を取り消せない'; end if;
-  if public.fm_mcp_preparation_target(token,b,null)::text ~ 'prep_requested'
+  if exists (select node_id from public.fm_preparation_receipts where node_id = b)
+    or not exists (select node_id from public.fm_preparation_receipts where node_id = a)
+    or public.fm_mcp_received_preparations(token,receipts) is distinct from 'false'::jsonb
+    or public.fm_mcp_preparation_target(token,b,null)::text ~ 'prep_requested'
     then raise exception '依頼を取り消した後の指定読取りに依頼が残った'; end if;
   if not exists (select from public.fm_task_nodes where id = b and not prep_requested and ai_assist = 'none')
     or public.fm_mcp_attach_preparation(token,t,b,'取消後','{}',stamp)->>'status' is distinct from 'stale'
@@ -152,6 +203,9 @@ begin
   select updated_at into strict stamp from public.fm_tasks where id = t;
   if public.fm_set_preparation_request(t,b,stamp,true) is distinct from 'saved' then raise exception '再依頼できない'; end if;
   select updated_at into strict stamp from public.fm_tasks where id = t;
+  if exists (select node_id from public.fm_preparation_receipts where node_id = b)
+    or public.fm_mcp_received_preparations(token,receipts) is distinct from 'false'::jsonb
+    then raise exception '再依頼が前回の受け取り記録を引き継いだ'; end if;
   if public.fm_edit_task_node(t,b,stamp,jsonb_build_object('done_at',now(),'plan_date',current_date)) is not true
     then raise exception '依頼中の行動を完了できない'; end if;
   if jsonb_array_length(public.fm_mcp_requested_preparations(token)) is distinct from 1

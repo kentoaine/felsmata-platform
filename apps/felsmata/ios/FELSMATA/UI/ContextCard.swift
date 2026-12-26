@@ -13,7 +13,12 @@ struct ContextCard: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 origin
-                Text(verbatim: item.statement).font(.headline)
+                if let change = item.replacement {
+                    MemoryReplacementLabel(before: change.before, after: item.statement, question: item.question)
+                        .font(.headline)
+                } else {
+                    Text(verbatim: item.question ?? item.statement).font(.headline)
+                }
                 if let block = item.block {
                     Label(block.schedule.summary, systemImage: "calendar.badge.minus")
                         .font(.subheadline)
@@ -86,7 +91,7 @@ struct ContextCard: View {
             if item.needsTime {
                 answer("時刻を選ぶ") { asksTime = true }
             } else {
-                answer("そう") { await store.reply(to: item, accept: true) }
+                answer(item.replacement == nil ? "そう" : "置き換える") { await store.reply(to: item, accept: true) }
                     .accessibilityHint(item.block == nil ? "" : "この時間には作業を置きません")
             }
         }
@@ -101,6 +106,18 @@ struct ContextCard: View {
             Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 32)
         }
         .frame(minHeight: 44)
+    }
+}
+
+struct MemoryReplacementLabel: View {
+    let before: String
+    let after: String
+    let question: String?
+
+    var body: some View {
+        Text("\(Text(verbatim: before).foregroundStyle(Theme.text2)) \(Image(systemName: "arrow.right")) \(Text(verbatim: after))")
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(Text(verbatim: question ?? "\(before)から、\(after)に変更しますか？"))
     }
 }
 

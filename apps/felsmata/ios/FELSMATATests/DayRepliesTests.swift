@@ -57,7 +57,8 @@ struct DayRepliesTests {
         #expect(sent.map { $0["actionId"] as? String } == [piece.actionId.uuidString.lowercased()])
         #expect(await transport.reactions.isEmpty)
 
-        store.explainDecline(.wrongPlace)
+        let prompt = try #require(store.startPrompt)
+        await store.answerStartPrompt(prompt, reason: .wrongPlace)
         await store.sendReactions()?.value
         let reactions = await transport.reactions
         #expect(reactions.count == 1)
@@ -194,8 +195,8 @@ struct DayRepliesTests {
         #expect(store.replies.isPaused(task, at: now))
         #expect(store.replies.lastPause == task.id)
         #expect(store.nextAction?.task.id != task.id)
-        let future = try #require(store.taskHorizon.goals.first { $0.id == task.id })
-        #expect(future.weeks.flatMap(\.days).first?.id == Timestamp.planDay(now.addingTimeInterval(86_400)))
+        let future = store.upcomingDays.first { day in day.entries.contains { $0.taskID == task.id } }
+        #expect(future?.id == Timestamp.planDay(now.addingTimeInterval(86_400)))
         let sent = try #require(await transport.plans.last?["declined"] as? [[String: String]])
         #expect(Set(sent.compactMap { $0["actionId"].flatMap(UUID.init(uuidString:)) }) == Set(task.actions.filter { !$0.done }.map(\.id)))
         await store.pauseForToday(task.id, paused: false)

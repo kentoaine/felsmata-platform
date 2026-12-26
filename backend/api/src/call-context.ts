@@ -1,7 +1,8 @@
-import { conditionDrivers, localDate, localMinuteOfDay, planDayStart, taskKindSpec, type AxisKind, type ConditionAxes } from "@felsmata/rhythm";
+import { localDate, localMinuteOfDay, planDayStart, taskKindSpec, type Outlook } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { MAX_DEADLINE_NOTES, type RestForecast } from "./call-rest-forecast";
-import { selectCallMemories } from "./call-memories";
+import { selectCallMemories, type KnownForCall } from "./call-memories";
+import { MINUTE } from "./day-projection";
 import { deadlineRisks } from "./deadline-risk";
 import { canSendToSarashina } from "./sarashina";
 import { canQuoteTask, clockTime, subject } from "./question-text";
@@ -30,6 +31,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   recentSummaries: string[];
   memories: MemoryRow[];
   relatedMemories?: MemoryRow[];
+  known?: KnownForCall;
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
@@ -74,20 +76,6 @@ const LEVEL_NOTE = { low: "今日の余裕の目安は低め。", steady: "今�
 const EASED_NOTE = "今日の集中の上限を抑えてある。理由は説明しない。";
 const CAUTION_NOTE = "余裕の目安や理由も話さず、体調やその原因は断定しない。";
 
-/** 本人のふだんと比べた言い方だけにする。原因（ストレスなど）は名指ししない。 */
-const AXIS_PHRASES: Record<AxisKind, Record<"down" | "up", string>> = {
-  sleep: { down: "睡眠がふだんより短めなこと", up: "睡眠がふだんより長めなこと" },
-  recovery: { down: "心拍の記録からみた回復の傾向がふだんより低めなこと", up: "心拍の記録からみた回復の傾向がふだんより高めなこと" },
-  schedule: { down: "予定がほぼ埋まっていること", up: "予定にゆとりがあること" },
-};
-
-function axesNote(axes: ConditionAxes): string {
-  const { direction, axes: kinds } = conditionDrivers(axes);
-  if (direction === "level") return "";
-  const phrases = kinds.map((kind) => AXIS_PHRASES[kind][direction]);
-  return `目安を${direction === "down" ? "下げて" : "上げて"}いるのは、${phrases.join("と、")}。`;
-}
-
 function placeSource(plan: DayPlan): string {
   const reason = plan.blocks.find(b => b.where?.reason === "memory_suits" || b.where?.reason === "record_suits")?.where?.reason;
   return reason === "record_suits" ? "これまでの記録でよく進んでいた" : "本人が進めやすいと話していた";
@@ -109,12 +97,12 @@ function timePreferenceNote(plan: DayPlan): string {
 }
 
 function conditionNote(plan: DayPlan): string {
+  if (plan.capacity) return LEVEL_NOTE[plan.capacity.level] + CAUTION_NOTE;
   if (!plan.hasConditionToday) {
     return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。" + (plan.pacing.eased ? EASED_NOTE : "");
   }
-  const note = LEVEL_NOTE[plan.level] + (plan.axes ? axesNote(plan.axes) : "") + (plan.pacing.eased ? EASED_NOTE : "");
-  if (plan.axes) return `${note}点数や測った値は口にせず、${CAUTION_NOTE}`;
-  return plan.level === "low" ? note + CAUTION_NOTE : note;
+  const note = LEVEL_NOTE[plan.level] + (plan.pacing.eased ? EASED_NOTE : "");
+  return plan.axes || plan.level === "low" ? note + CAUTION_NOTE : note;
 }
 
 function localDay(iso: string, timeZone: string): string {
@@ -131,25 +119,44 @@ function clock(iso: string, timeZone: string): string {
 
 const PLACE_KIND_LABEL: Record<PlaceTag["kind"], string> = { home: "自宅", work: "学校・職場", away: "出先", other: "" };
 
+export function placeChange(kind: string, minutes: number) {
+  const label = Object.entries(PLACE_KIND_LABEL).find(([key]) => key === kind)?.[1];
+  const extra = "、今日にあと" + String(minutes) + "分";
+  return label === undefined ? "作業場所を変えて" + extra + "取れたら、" : (label || "その他の場所") + "でやると" + extra + "取れるよ。";
+}
+
+export function deadlineWindow(row: Outlook, now: number) {
+  const time = row.dueAt - now;
+  if (time <= 0 || time >= row.remainingMinutes * MINUTE) return;
+  const available = time < MINUTE ? "1分未満" : String(Math.floor(time / MINUTE)) + "分";
+  return "締切まであと" + available + "で、作業は" + String(row.remainingMinutes) + "分かかる見込みやよ。";
+}
+
 function fixedSchedule({ plan, timeZone, calendarUnconfirmed }: CallContextInput): string {
   return plan.events.filter(event => !event.noTaskOnly)
     .map(({ start, end }) => `${clock(start, timeZone)}-${clock(end, timeZone)}`)
     .join(" / ") || (calendarUnconfirmed ? "カレンダーの予定は未確認" : "今日の時間指定の予定はない");
 }
 
-function callText({ profile, plan, memories, relatedMemories, recentSummaries, localMemories }: CallContextInput) {
+export function callPrivacyFilter({ profile, plan }: CallContextInput) {
   const key = (value: string) => compact(value).replace(/[\p{Cc}\p{Cf}]/gu, "").toLowerCase();
   const names = [profile.display_name, ...plan.events.flatMap(event => [event.title, event.place?.name ?? ""]),
     ...plan.blocks.map(block => block.where?.name ?? "")].map(key).filter(Boolean);
-  const withoutNames = (text: string) => {
+  return (text: string) => {
     const value = key(text);
     return !names.some(name => value.includes(name));
   };
+}
+
+function callText(input: CallContextInput) {
+  const { memories, relatedMemories, recentSummaries, localMemories, known } = input;
+  const withoutNames = callPrivacyFilter(input);
   const allowed = (text: string) => withoutNames(text) && canSendToSarashina(text);
   return {
     canShare: (text: string) => allowed(text) && canQuoteTask(text),
     subject: (title: string) => allowed(title) ? subject(title) : "作業",
     memory: selectCallMemories({
+      known,
       memories: memories.filter(item => withoutNames(item.body)),
       relatedMemories: relatedMemories?.filter(item => withoutNames(item.body)),
       recentSummaries: recentSummaries.filter(withoutNames),
@@ -178,7 +185,7 @@ export function callQuestion(plan: DayPlan, now: number) {
   return q?.contact && (q.expiresAt === undefined || q.expiresAt > now) ? q : undefined;
 }
 
-function spokenQuestion(q: Question, { plan, tasks, timeZone }: CallContextInput, text: ReturnType<typeof callText>) {
+function spokenQuestion(q: Question, { plan, tasks, timeZone, now }: CallContextInput, text: ReturnType<typeof callText>) {
   if (q.topic === "context") {
     const when = q.text.replace(/^(?:「[^」]*」|作業)と聞いたけど、/u, "");
     return when.replace(/を空ける？$/u, "は空けとく？");
@@ -195,6 +202,8 @@ function spokenQuestion(q: Question, { plan, tasks, timeZone }: CallContextInput
     const row = plan.decision.outlooks.find(item => item.taskId === task.id);
     if (row?.outlook === "overdue") return `${name}、締切を過ぎとるよ。どうしよか？`;
     if (row?.outlook !== "short" || row.shortageMinutes <= 0) return;
+    const timing = row.shortageMinutes >= row.remainingMinutes && deadlineWindow(row, Date.parse(now));
+    if (timing) return name + "、" + timing + "どうしよか？";
     return `${name}、余裕をみると締切までに${String(row.shortageMinutes)}分足りん見込み。どうしよか？`;
   }
   if (q.options.some(option => option.id.startsWith("due-"))) {
@@ -312,7 +321,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     user_name: "",
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
-    condition_note: conditionNote(plan) + timePreferenceNote(plan),
+    condition_note: conditionNote(plan) + (plan.capacity ? "" : timePreferenceNote(plan)),
     schedule: fixedSchedule(input),
     proposed_plan: proposed,
     deadline_risk: urgent.slice(0, MAX_DEADLINE_NOTES).map(item => item.text).join(" / ")

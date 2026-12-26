@@ -22,10 +22,12 @@ function openEditor(task?: Task, userId = "b", readOnly = false) {
     plan: vi.fn<TaskRepository["plan"]>().mockResolvedValue("inbox-task"),
     assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),
     update: vi.fn<TaskRepository["update"]>().mockResolvedValue(undefined),
+    remove: vi.fn<TaskRepository["remove"]>().mockResolvedValue(undefined),
   };
   const onSaved = vi.fn();
   render(<TaskEditor kind="team" task={task} groupId="group" members={members} userId={userId} readOnly={readOnly}
-    types={[{ id: "type", name: "定例", color: "action" }]} repository={repository} onSaved={onSaved} onClose={vi.fn()} />);
+    types={[{ id: "type", name: "定例", color: "action" }, { id: "docs", name: "文書", color: "blue" }]}
+    repository={repository} onSaved={onSaved} onClose={vi.fn()} />);
   return { repository, onSaved };
 }
 
@@ -50,11 +52,52 @@ it("作成後の割り当てが途中で失敗したら未保存の担当だけ�
 it("チームタスクの担当は状態を変更でき、日付は読み取り専用", async () => {
   const { repository, onSaved } = openEditor(team);
   expect(screen.getByLabelText("開始日").matches(":disabled")).toBe(true);
+  expect(screen.queryByLabelText("題名")).toBeNull();
+  expect(screen.queryByRole("button", { name: "削除" })).toBeNull();
   fireEvent.click(screen.getByLabelText("完了"));
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(onSaved).toHaveBeenCalledWith("team"));
   expect(repository.update).toHaveBeenCalledWith("group", "task", { status: "done" });
   expect(repository.assign).not.toHaveBeenCalled();
+});
+
+it.each([
+  { task: team, user: "a" }, { task: importedTeam, user: "c" },
+  { task: { ...team, kind: "personal" as const }, user: "c" },
+])("編集権限があれば区分を保って題名と種類を変更できる ($task.kind, $user)", async ({ task, user }) => {
+  const { repository, onSaved } = openEditor(task, user);
+  expect(screen.queryByRole("group", { name: "区分" })).toBeNull();
+  const title = screen.getByLabelText("題名");
+  for (const value of ["　", "字".repeat(121)]) {
+    fireEvent.change(title, { target: { value } });
+    expect(screen.getByRole("button", { name: "保存" }).matches(":disabled")).toBe(true);
+  }
+  fireEvent.change(title, { target: { value: " 議事録の確認 " } });
+  fireEvent.click(screen.getByLabelText("文書"));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(task.kind));
+  expect(repository.update.mock.calls).toEqual([["group", "task", { title: "議事録の確認", typeId: "docs" }]]);
+});
+
+it("削除は保存済みの題名で確認し、戻ると編集内容を保つ。失敗したときだけ再試行できる", async () => {
+  const { repository, onSaved } = openEditor(team, "a");
+  repository.remove.mockRejectedValueOnce(new Error());
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  fireEvent.change(screen.getByLabelText("題名"), { target: { value: "未保存の変更" } });
+  click("削除");
+  expect(screen.getByRole("dialog", { name: "タスクを削除しますか" }).textContent).toContain(team.title);
+  click("戻る");
+  expect(screen.getByLabelText<HTMLInputElement>("題名").value).toBe("未保存の変更");
+  expect(repository.remove).not.toHaveBeenCalled();
+  click("削除");
+  click("削除する");
+  expect((await screen.findByRole("alert")).textContent).toContain("削除できませんでした");
+  expect(onSaved).not.toHaveBeenCalled();
+  click("削除する");
+  click("削除する");
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("team"));
+  expect(repository.remove.mock.calls).toEqual([["group", "task"], ["group", "task"]]);
+  expect(repository.update).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -75,6 +118,7 @@ it("自分がグループに出したタスクは状態だけを編集・保存�
   const { repository, onSaved } = openEditor({ ...team, kind: "personal", linkedFmTaskId: "fm-task", linkDirection: "to_group" }, team.createdBy);
   expect(screen.getByRole("heading", { name: team.title })).toBeTruthy();
   expect(screen.getByText("個人 · 定例")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "削除" })).toBeNull();
   expect(screen.queryByLabelText("題名")).toBeNull();
   expect(screen.queryByRole("group", { name: "種類" })).toBeNull();
   for (const label of ["開始日", "期限"]) expect(screen.getByLabelText(label).matches(":disabled")).toBe(true);
@@ -91,6 +135,7 @@ it.each([
 ])("他の人の個人タスクと停止中のチームの詳細は読むだけ", ({ task, user, stopped }) => {
   openEditor(task, user, stopped);
   expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "削除" })).toBeNull();
   for (const input of screen.getByRole("dialog").querySelectorAll("input")) {
     expect(input.matches(":disabled")).toBe(true);
   }

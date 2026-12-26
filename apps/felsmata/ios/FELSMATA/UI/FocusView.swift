@@ -26,6 +26,9 @@ struct FocusView: View {
                             .frame(width: 120, height: 120)
                             .accessibilityHidden(true)
                         titles(session)
+                        if let notice = store.focusStartNotice {
+                            Text(notice).font(.subheadline).foregroundStyle(Theme.text2)
+                        }
                         if session.phase != .completed, store.focusedPreparation != nil {
                             Button(HomeCopy.prepared, systemImage: "doc.text") { showsPreparation = true }
                                 .font(.subheadline.weight(.semibold))

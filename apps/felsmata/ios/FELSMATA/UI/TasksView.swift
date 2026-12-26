@@ -10,7 +10,6 @@ struct TasksView<CardContent: View>: View {
     @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
     @State private var showsAddSheet = false
-    @State private var reviewing: CaptureNotice?
 
     private let cardContent: (TaskCard) -> CardContent
 
@@ -21,76 +20,22 @@ struct TasksView<CardContent: View>: View {
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
     var body: some View {
-        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: .now,
+        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: store.sources.now(),
                                   completedPageIsFull: store.completedPageIsFull, retained: retained)
         let displayedCompletion = store.focus == nil ? listing.displayedCompletion : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ScreenHeader(title: "タスク")
-
-                HStack(spacing: 4) {
-                    CategoryBar(selection: category, includesAll: true) { category = $0?.name }
-                    Button {
-                        store.startCall()
-                    } label: {
-                        Image(systemName: "phone.badge.plus")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.text2)
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("通話で区分を見直す")
+                ScreenHeader(title: "タスク") {
+                    if !store.categories.isEmpty { TaskCategoryFilter(category: $category) }
                 }
-                .padding(.top, 6)
 
                 TaskStateChips(listing: listing, selection: $filter.state)
                     .padding(.vertical, 4)
 
-                if let next = store.nextAction, category == nil || category == next.task.category,
-                   filter.state == nil || filter.state == next.task.state {
-                    NextActionCard(task: next.task, action: next.action) {
-                        retained = listing.sections.compactMap { $0.position(of: next.task) }.first
-                        store.startFocus(on: next.task.id, nodeID: next.action.id)
-                    }
-                    .padding(.vertical, 8)
+                if listing.sections.isEmpty {
+                    ContentUnavailableView(filter.state.map { "\($0.label)のタスクはありません" } ?? "タスクはありません",
+                                           systemImage: "checklist")
                 }
-
-                let notices = WatchLink.shared.captures.notices
-                if !notices.isEmpty {
-                    sectionTitle("Watch の録音", count: nil)
-                    VStack(spacing: 0) {
-                        ForEach(notices) { notice in
-                            if notice.id != notices.first?.id {
-                                Divider().overlay(Theme.line)
-                            }
-                            recordingRow(notice)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .card()
-                }
-
-                if filter.state == nil, category == nil, let item = store.intake.pending.first {
-                    sectionTitle("確認", count: String(store.intake.pending.count))
-                    ContextCard(item: item)
-                        .id(item.id)
-                        .transition(.opacity)
-                }
-
-                if filter.state == nil, category == nil, !store.inbox.isEmpty {
-                    sectionTitle("Inbox", count: String(store.inbox.count))
-                    VStack(spacing: 0) {
-                        ForEach(Array(store.inbox.enumerated()), id: \.element.id) { index, item in
-                            if index > 0 { Divider().overlay(Theme.line) }
-                            InboxRow(item: item)
-                        }
-                    }
-                    .padding(.leading, 14)
-                    .padding(.trailing, 6)
-                    .card()
-                }
-
-                if filter.state == nil, category == nil { TeamOffersSection() }
-
                 ForEach(listing.sections) { section in
                     Section {
                         if filter.showsCards(in: section.kind) {
@@ -142,16 +87,12 @@ struct TasksView<CardContent: View>: View {
             filter.state = nil
             if category != nil, added != category { category = added }
         } }
-        .sheet(item: $reviewing) { WatchCaptureReview(id: $0.id) }
         .onChange(of: filter.state) { resetSelection() }
         .onChange(of: category) { resetSelection() }
-        .onChange(of: store.tab) { resetSelection() }
-        .onChange(of: store.intake.receipts) {
-            filter.state = nil
-            category = nil
-            scrollPosition.scrollTo(edge: .top)
+        .onChange(of: store.categories.map(\.name)) {
+            if let category, !store.categories.contains(where: { $0.name == category }) { self.category = nil }
         }
-        .animation(listAnimation, value: store.intake.pending)
+        .onChange(of: store.tab) { resetSelection() }
         .animation(listAnimation, value: displayedCompletion)
         .task(id: displayedCompletion) {
             guard let position = displayedCompletion else { return }
@@ -162,67 +103,8 @@ struct TasksView<CardContent: View>: View {
 
     private func resetSelection() {
         retained = nil
+        openID = nil
         swipe.close()
-    }
-
-    private func recordingRow(_ notice: CaptureNotice) -> some View {
-        let date = notice.finishedAt.formatted(.dateTime.month().day().hour().minute().second())
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(date)
-                    .font(.caption)
-                    .foregroundStyle(Theme.text2)
-                Text(notice.text)
-                    .font(.subheadline)
-            }
-            .monospacedDigit()
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
-            if notice.needsReview {
-                Button { reviewing = notice } label: {
-                    Text("確認")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("\(date)の文字起こしをこのiPhoneで確認")
-            } else if notice.detail == .speechNotDetermined {
-                Button {
-                    Task { await WatchLink.shared.requestSpeechAccess() }
-                } label: {
-                    Text("許可する")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("音声認識を許可して再試行")
-            } else if notice.detail == .speechDenied {
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                } label: {
-                    Text("設定を開く")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("音声認識の設定を開く")
-            } else if notice.canRetry {
-                Button { WatchLink.shared.retry(notice.id) } label: {
-                    Text("再試行")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("\(date)の録音を再試行")
-            }
-            Button(role: .destructive) { WatchLink.shared.deleteRecording(notice.id) } label: {
-                Text("削除")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.caution)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("\(date)の録音を削除")
-        }
-        .padding(.vertical, 4)
     }
 
     private func sectionTitle(_ title: String, count: String?) -> some View {
@@ -235,7 +117,7 @@ struct TasksView<CardContent: View>: View {
                     .font(.system(size: 12, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.text2)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
                     .frame(minWidth: 20, minHeight: 20)
                     .background(Theme.surface2, in: Capsule())
             }
@@ -264,5 +146,29 @@ struct TasksView<CardContent: View>: View {
         .accessibilityLabel(TaskState.done.accessibilityLabel(countDescription: listing.countDescription(for: .done)))
         .accessibilityValue(filter.showsCompleted ? "展開中" : "折りたたみ中")
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct TaskCategoryFilter: View {
+    @Environment(Store.self) private var store
+    @Binding var category: String?
+
+    var body: some View {
+        Menu {
+            Picker("区分", selection: $category) {
+                Text("すべて").tag(String?.none)
+                ForEach(store.categories) { item in Text(item.name).tag(Optional(item.name)) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let category { Text(category).font(.caption).lineLimit(1) }
+                Image(systemName: category == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    .font(.title3)
+            }
+            .foregroundStyle(category == nil ? Theme.text2 : Theme.action)
+            .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("区分で絞る")
+        .accessibilityValue(category ?? "すべて")
     }
 }

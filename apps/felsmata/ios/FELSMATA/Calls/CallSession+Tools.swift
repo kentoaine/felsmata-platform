@@ -2,6 +2,12 @@ import Foundation
 import os
 
 extension CallSession {
+    /// backend の calls.ts（MAX_NOTED_ITEMS・題名・transcript の max）と同じ。
+    static let notedLimit = 30
+    static let notedTitleLimit = 200
+    static let notedTimeLimit = 40
+    static let transcriptLimit = 40_000
+
     @discardableResult
     func receiveTool(id: String, name: String, parameters: Data, expectsResponse: Bool, now: Date = .now,
                      send: @escaping (CallToolReply) async throws -> Void, complete: @escaping () -> Void) -> Task<Void, Never>? {
@@ -38,6 +44,7 @@ extension CallSession {
             var title: String
             var due: String?
             var start: String?
+            var candidateId: UUID?
         }
         guard let note = try? JSONDecoder().decode(Note.self, from: parameters),
               let group = ReviewGroup(wire: note.group) else { return CallToolReply(text: "メモの形式が正しくない", isError: true) }
@@ -45,6 +52,11 @@ extension CallSession {
         let ignored = CallToolReply(text: "ignored", isError: true)
         let accepted = CallToolReply(text: "noted")
         guard !title.isEmpty else { return ignored }
+        if let id = note.candidateId {
+            guard group == .plan else { return ignored }
+            let item = NotedItem(group: note.group, title: title, candidateId: id)
+            return keepNote(item, group: group) ? accepted : ignored
+        }
         let time = { (text: String?) in
             text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).clipped(toUTF16: Self.notedTimeLimit) }.flatMap { $0.isEmpty ? nil : $0 }
         }

@@ -1,6 +1,7 @@
 import * as z from "zod/mini";
 import { ApiError, apiErrorCode, apiRequest, json, readJson } from "./api";
 import { callbackPaths, type OAuthProvider } from "./connector-callback";
+import type { Kind } from "./muripo";
 
 export const providers = ["slack", "discord", "line"] as const;
 const provider = z.enum(providers);
@@ -14,6 +15,9 @@ export function channelLabel(name: Provider, channel: string | null) {
 }
 
 const path = (groupId: string) => `/v1/groups/${encodeURIComponent(groupId)}/connectors` as const;
+const slackLinkPath = (groupId: string) => `/v1/groups/${encodeURIComponent(groupId)}/slack/link` as const;
+const slackLink = z.strictObject({ linked: z.boolean() });
+const slackCode = z.strictObject({ code: z.string().check(z.regex(/^\S+$/u)), expires_at: z.iso.datetime({ offset: true }) });
 const destination = z.object({ channel_name: z.nullable(z.string()), revision: z.int().check(z.positive()) });
 const connection = z.union([
   z.object({ provider, connected: z.literal(false), status: z.enum(["disconnected", "not_configured"]) }),
@@ -36,6 +40,8 @@ const channelList = z.object({
 const pairing = z.object({ phrase: z.string(), friend_url: z.url(), expires_at: z.string() });
 export type Connection = z.infer<typeof connection>;
 export type MessageTarget = Extract<Connection, { connected: true }> & { status: "active"; channel_name: string };
+export type MeetingMessage = { sendId: string; meetingId: string; kind: Kind; text: string };
+export type SlackCode = z.infer<typeof slackCode>;
 export type SendResult =
   | { status: "sent" }
   | { status: "unknown"; final: boolean }
@@ -50,14 +56,28 @@ const authorization = {
 };
 
 export const connectors = {
+  async getSlackLink(groupId: string, userId: string) {
+    const response = await apiRequest(slackLinkPath(groupId), { cache: "no-store" }, userId);
+    if (response.status !== 200) throw new Error("Slack の本人連携を確認できませんでした。");
+    return slackLink.parse(await response.json());
+  },
+  async issueSlackCode(groupId: string, userId: string) {
+    const response = await apiRequest(slackLinkPath(groupId), { method: "POST" }, userId);
+    if (response.status !== 200) throw new Error("連携コードを発行できませんでした。");
+    return slackCode.parse(await response.json());
+  },
+  async unlinkSlack(groupId: string, userId: string) {
+    const response = await apiRequest(slackLinkPath(groupId), { method: "DELETE" }, userId);
+    if (response.status !== 204) throw new Error("Slack の本人連携を確認できませんでした。");
+  },
   list(groupId: string, include?: "message_limits") {
     return readJson(apiRequest(`${path(groupId)}${include ? "?include=" + include : ""}`), listing);
   },
-  async send(groupId: string, target: MessageTarget, text: string, sendId: string): Promise<SendResult> {
+  async send(groupId: string, target: MessageTarget, message: MeetingMessage, userId: string): Promise<SendResult> {
     const { provider, revision } = target;
     const uncertain = { status: "unknown", final: false } as const;
     try {
-      const response = await apiRequest(`${path(groupId)}/${provider}/messages`, json("POST", { sendId, revision, text }));
+      const response = await apiRequest(`${path(groupId)}/${provider}/messages`, json("POST", { ...message, revision }), userId);
       return response.status === 204 ? { status: "sent" } : uncertain;
     } catch (failure) {
       if (!(failure instanceof ApiError)) return uncertain;
@@ -146,7 +166,7 @@ export function connectorProblem(provider: Provider, code: string | null) {
     case "discord_leave_failed": return "接続を解除しました。Discord の管理者が Bot の退出を確認してください。";
     case "line_monthly_limit": return "LINE の月間通数を確認し、管理者が利用枠を見直してください。";
     case "line_pairing_required": return "owner が新しい合言葉で投稿先をつないでください。";
-    case "message_too_long": return "表示名を含めると上限を超えます。文面を短くしてください。";
+    case "message_too_long": return "表示名と会議情報を含めると上限を超えます。文面を短くしてください。";
     case "rate_limited":
     case `${provider}_rate_limited`: return "操作が続きました。少し待ってからお試しください。";
     case `${provider}_not_configured`: return `管理者がサーバーに ${label} の接続設定を追加してください。`;

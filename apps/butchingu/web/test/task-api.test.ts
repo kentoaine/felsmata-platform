@@ -53,19 +53,67 @@ it("作成・期限の解除・担当の追加と解除を PR2 の個別の経�
   ]);
 });
 
+it("題名と種類の変更、削除は選んだグループのタスクに限る", async () => {
+  request.mockResolvedValue(new Response(null, { status: 204 }));
+  await repo.update("g/1", "t/1", { title: "資料を読む", typeId: "docs" });
+  await repo.remove("g/1", "t/1");
+  const path = "/v1/groups/g%2F1/tasks/t%2F1";
+  expect(request.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+    [path, "PATCH", JSON.stringify({ title: "資料を読む", type_id: "docs" })],
+    [path, "DELETE", undefined],
+  ]);
+});
+
 it("選んだチームタスクを POST し、作成した本人のタスク ID を返す", async () => {
   request.mockResolvedValueOnce(Response.json({ fm_task_id: "inbox-task" }, { status: 201 }));
   expect(await repo.plan("g", "t")).toBe("inbox-task");
   expect(request.mock.calls).toEqual([["/v1/groups/g/tasks/t/plan", { method: "POST" }]]);
 });
 
-it("配分の読み取りは担当の候補と候補なしを区別する", async () => {
+it("詳細を求めても従来の配分が返ったら、担当の候補と候補なしだけを読む", async () => {
   request.mockResolvedValueOnce(Response.json({ suggestions: [
     { task_id: "a", user_id: "m", reason: "fewest_tasks" },
     { task_id: "b", user_id: null, reason: "no_candidate" },
   ] }));
-  expect(await repo.suggestDistribution("g/1")).toEqual([{ taskId: "a", userId: "m" }, { taskId: "b", userId: null }]);
-  expect(request.mock.calls).toEqual([["/v1/groups/g%2F1/tasks/distribution"]]);
+  expect(await repo.suggestDistribution("g/1")).toEqual({ suggestions: [{ taskId: "a", userId: "m" }, { taskId: "b", userId: null }] });
+  expect(request.mock.calls).toEqual([["/v1/groups/g%2F1/tasks/distribution?details=1"]]);
+});
+
+it("知らない理由が混ざった候補だけ理由を外し、他の候補と今週の不足は残す", async () => {
+  const reasons = ["light_week", "few_due_in_week", "fewest_tasks"];
+  const shortfall = { count: 1, actions: ["reduce_scope", "discuss_deadline"] };
+  request.mockResolvedValueOnce(Response.json({ suggestions: [
+    { task_id: "a", user_id: "m", reason: "fewest_tasks", reasons: ["light_week", "unknown"] },
+    { task_id: "b", user_id: "n", reason: "fewest_tasks", reasons },
+    { task_id: "c", user_id: null, reason: "no_candidate" },
+  ], shortfall }));
+  expect(await repo.suggestDistribution("g")).toEqual({ suggestions: [
+    { taskId: "a", userId: "m" }, { taskId: "b", userId: "n", reasons }, { taskId: "c", userId: null },
+  ], shortfall });
+});
+
+it("経験のある人の一覧を候補なしの行でも読み、一覧が読めなければ候補と理由だけを残す", async () => {
+  const row = { task_id: "a", user_id: "m", reason: "fewest_tasks", reasons: ["fewer_recent_requests", "done_same_type"] };
+  request.mockResolvedValueOnce(Response.json({ suggestions: [
+    { ...row, experienced_user_ids: ["m", "n"] }, { task_id: "b", user_id: null, reason: "no_candidate", experienced_user_ids: ["n"] },
+    { ...row, task_id: "c", experienced_user_ids: [{ user_id: "n", count: 2 }] },
+  ] }));
+  expect(await repo.suggestDistribution("g")).toEqual({ suggestions: [
+    { taskId: "a", userId: "m", reasons: row.reasons, experiencedUserIds: ["m", "n"] },
+    { taskId: "b", userId: null, experiencedUserIds: ["n"] }, { taskId: "c", userId: "m", reasons: row.reasons },
+  ] });
+});
+
+it("不足の件数や対策を読めないときも配分の候補は残す", async () => {
+  for (const shortfall of [
+    { count: 1, actions: ["reduce_scope", "unknown"] }, { count: 0, actions: ["discuss_deadline"] },
+    { count: 2, actions: [] }, { count: 1.5, actions: ["reduce_scope"] }, null,
+  ]) {
+    request.mockResolvedValueOnce(Response.json({
+      suggestions: [{ task_id: "a", user_id: "m", reason: "fewest_tasks", reasons: ["light_week"] }], shortfall,
+    }));
+    expect(await repo.suggestDistribution("g")).toEqual({ suggestions: [{ taskId: "a", userId: "m", reasons: ["light_week"] }] });
+  }
 });
 
 it("従来の担当追加は担当なしの条件を引き続き指定できる", async () => {

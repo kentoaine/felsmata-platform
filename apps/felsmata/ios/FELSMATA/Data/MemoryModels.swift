@@ -1,5 +1,18 @@
 import Foundation
 
+struct MemoryReplacement: Codable, Equatable {
+    enum Target: String, Codable { case memory, context }
+    let target: Target
+    let id: UUID
+    let before: String
+    var relation: String?
+}
+
+struct MemoryInfoDTO: Codable, Equatable {
+    var replacement: MemoryReplacement?
+    var question: String?
+}
+
 struct MemoryContextDTO: Codable, Equatable {
     var stance: String
     var load: String

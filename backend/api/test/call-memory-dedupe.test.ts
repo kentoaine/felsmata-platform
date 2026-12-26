@@ -82,7 +82,7 @@ describe("通話に渡す記憶", () => {
         return Promise.resolve(Response.json([]));
       }
       expect(query.get("kind")).toBe("eq.long");
-      expect(query.get("order")).toBe("created_at.desc,id.asc");
+      expect(query.get("order")).toBe("confirmed_at.desc.nullslast,created_at.desc,id.asc");
       if (query.has("context_kind")) {
         expect(query.get("context_kind")).toBe("in.(place,time,way)");
         const offset = Number(query.get("offset"));

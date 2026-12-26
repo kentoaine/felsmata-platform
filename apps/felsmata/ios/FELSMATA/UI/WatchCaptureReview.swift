@@ -22,48 +22,65 @@ struct WatchExtractionToggle: View {
 }
 
 struct WatchCaptureReview: View {
-    @Environment(\.dismiss) private var dismiss
-    let id: UUID
+    @Environment(\.openURL) private var openURL
+    @State private var confirmsDeletion = false
+    let notice: CaptureNotice
 
     var body: some View {
         let link = WatchLink.shared
-        let dates = [Date.now, link.captures.entry(id)?.expiresAt].compactMap { $0 }
-        NavigationStack {
-            TimelineView(.explicit(dates)) { timeline in
-                if let review = link.captures.review(id), timeline.date < review.expiresAt {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Label("録音日　\(review.recordedOn)（日本時間）", systemImage: "applewatch")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.text2)
-                            Text(verbatim: review.text)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
-                                .card()
-                            Text("タスクと締切の候補を作るため、この文章と録音日をサーバー経由で OpenAI に送ります。音声は送りません。")
-                                .font(.footnote)
-                                .foregroundStyle(Theme.text2)
-                            PrimaryButton("この1件を送って候補を作る", symbol: "tray.and.arrow.down") {
-                                link.retry(id, approved: review)
-                                dismiss()
-                            }
-                            Text("次回から自動で候補を作るには、設定の「Watch の録音」で選べます。")
-                                .font(.footnote)
-                                .foregroundStyle(Theme.text2)
-                        }
-                        .padding(20)
+        let dates = [Date.now, link.captures.entry(notice.id)?.expiresAt].compactMap { $0 }
+        TimelineView(.explicit(dates)) { timeline in
+            VStack(alignment: .leading, spacing: 10) {
+                if let review = link.captures.review(notice.id), timeline.date < review.expiresAt {
+                    Text("録音日　\(review.recordedOn)（日本時間）")
+                        .font(.caption)
+                        .foregroundStyle(Theme.text2)
+                        .monospacedDigit()
+                    Text(verbatim: review.text)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("タスクと締切の候補を作るため、この文章と録音日をサーバー経由で OpenAI に送ります。音声は送りません。")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.text2)
+                    ConfirmationActions(decline: "削除", accept: "この1件を送る", symbol: "paperplane") {
+                        confirmsDeletion = true
+                    } onAccept: {
+                        link.retry(notice.id, approved: review)
                     }
-                } else {
-                    ContentUnavailableView("確認待ちの録音がありません", systemImage: "waveform")
+                } else if !notice.needsReview {
+                    Text(notice.finishedAt.formatted(.dateTime.month().day().hour().minute().second()))
+                        .font(.caption)
+                        .foregroundStyle(Theme.text2)
+                        .monospacedDigit()
+                    Text(notice.text).font(.subheadline)
+                    ConfirmationActions(decline: "削除", accept: action, symbol: "arrow.clockwise") {
+                        confirmsDeletion = true
+                    } onAccept: {
+                        switch notice.detail {
+                        case .speechNotDetermined:
+                            Task { await link.requestSpeechAccess() }
+                        case .speechDenied:
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        default:
+                            link.retry(notice.id)
+                        }
+                    }
                 }
             }
-            .screenBackground()
-            .navigationTitle("Watch のメモ")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } }
-            }
+            .padding(16)
+            .card()
+        }
+        .alert("この録音を削除しますか？", isPresented: $confirmsDeletion) {
+            Button("キャンセル", role: .cancel) {}
+            Button("削除", role: .destructive) { link.deleteRecording(notice.id) }
+        }
+    }
+
+    private var action: String {
+        switch notice.detail {
+        case .speechNotDetermined: "音声認識を許可"
+        case .speechDenied: "設定を開く"
+        default: "再試行"
         }
     }
 }

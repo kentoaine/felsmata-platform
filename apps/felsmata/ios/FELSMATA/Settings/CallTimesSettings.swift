@@ -113,6 +113,7 @@ struct CallTimesSettings: View {
             }
             .listRowBackground(Theme.surface2)
             if rings {
+                CallPromptSettings()
                 CallTimeSection(setting: $morning)
                 CallTimeSection(setting: $evening)
             }

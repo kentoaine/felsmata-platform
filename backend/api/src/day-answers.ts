@@ -3,7 +3,9 @@ import { type answerRecord, optionHash, recordFor } from "./answer-record";
 import { contextByIds, listContext } from "./context-items";
 import type { Choice, QuestionState } from "./day-questions";
 import type { Db } from "./db";
+import type { Env } from "./env";
 import { HttpError } from "./http";
+import { captureNotes } from "./memory-notes";
 import type { LocalTime } from "./time-questions";
 
 const receipt = z.object({ question_id: z.string(), option_hash: z.string() });
@@ -18,8 +20,12 @@ export async function loadQuestions(db: Db, now: string): Promise<QuestionState>
   return { pending, preparationGrant: grants.length > 0, answered: new Map(answers.map(row => [row.question_id, row.option_hash])) };
 }
 
-export async function saveAnswer(db: Db, id: string, choice: Choice) {
-  return saveRecord(db, await recordFor(id, choice));
+export async function saveAnswer(db: Db, id: string, choice: Choice, env: Env) {
+  const result = await saveRecord(db, await recordFor(id, choice));
+  if (result === "applied" && choice.id.startsWith("first-") && choice.effect.question) {
+    await captureNotes(db, env, { source: "answer", ids: [choice.effect.question.id] });
+  }
+  return result;
 }
 
 export async function saveRecord(db: Db, { id, hash, effect }: z.infer<typeof answerRecord>) {

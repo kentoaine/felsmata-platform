@@ -1,5 +1,28 @@
 import SwiftUI
 
+struct ActionNeeds: View {
+    let actions: [TaskNode]
+
+    private var text: String {
+        var seen = Set<String>()
+        return actions.flatMap { $0.needs ?? [] }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .joined(separator: "・")
+    }
+
+    var body: some View {
+        let needs = text
+        if !needs.isEmpty {
+            Text(verbatim: "要るもの：\(needs)")
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+                .lineLimit(1)
+                .privacySensitive()
+        }
+    }
+}
+
 struct TaskDetails: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -11,7 +34,7 @@ struct TaskDetails: View {
     @State private var deleting: TaskNode?
     @State private var preparing: TaskNode?
     @State private var error: String?
-    @State private var answering: UUID?
+    @State private var adjustment: String?
 
     private var tree: TaskTree { task.tree }
     private var nextID: UUID? { store.nextStep(for: task)?.id }
@@ -21,6 +44,18 @@ struct TaskDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let brief = task.brief, !brief.statement.isEmpty || !brief.deliverable.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !brief.statement.isEmpty { Text(verbatim: brief.statement).font(.subheadline) }
+                    if !brief.deliverable.isEmpty {
+                        Label(brief.deliverable, systemImage: "flag")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                            .accessibilityLabel("できあがるもの、\(brief.deliverable)")
+                    }
+                }
+                .padding(.vertical, 8)
+                .privacySensitive()
+            }
             if let schedule = store.dayPlan(for: task) {
                 TaskDayPlanView(plan: schedule)
                     .padding(.vertical, 8)
@@ -35,14 +70,6 @@ struct TaskDetails: View {
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Theme.text2)
             }
-            if !task.isDone {
-                ForEach(task.questions) { question in
-                    TaskQuestionRow(question: question, sending: answering == question.id) { answer in
-                        apply(.answer(question.id, answer))
-                    }
-                    Divider().overlay(Theme.line)
-                }
-            }
             let next = nextID
             ForEach(tree.visibleRows(expanded: openGoals)) { row in
                 HStack(alignment: .center, spacing: 0) {
@@ -51,8 +78,11 @@ struct TaskDetails: View {
                     if !task.isDone { menu(row) }
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
-                if row.node.isAction && !row.node.done && !task.isDone,
-                   row.node.awaitingPreparation || row.node.preparation != nil || (row.id == next && task.preparation != nil) {
+                if row.node.isAction {
+                    ActionNeeds(actions: [row.node])
+                        .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)
+                }
+                if row.node.showsPreparation(taskDone: task.isDone, hasGeneral: row.id == next && task.preparation != nil) {
                     PreparationLink(node: row.node, general: row.id == next ? task.preparation : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)
@@ -63,11 +93,12 @@ struct TaskDetails: View {
                     if tree.canAddAction(atParentDepth: 0) { addAction(parent: nil) }
                     Spacer(minLength: 0)
                     if !tree.unfinishedGoals.isEmpty { emptyHeadings }
-                    if store.editingTrees.contains(task.id), !task.questions.contains(where: { $0.id == answering }) {
+                    if store.editingTrees.contains(task.id) {
                         ProgressView()
                     }
                 }
                 .foregroundStyle(Theme.text2)
+                pauseControl
                 if task.decomposeFailed {
                     HStack {
                         Text(TaskCopy.decomposeFailed).font(.footnote)
@@ -105,6 +136,24 @@ struct TaskDetails: View {
             Button("削除", role: .destructive) { apply(.delete(node.id)) }
             Button("キャンセル", role: .cancel) {}
         } message: { node in Text(node.title) }
+    }
+
+    @ViewBuilder private var pauseControl: some View {
+        let now = store.sources.now()
+        let paused = store.replies.isPaused(task, at: now)
+        if task.canPauseForToday(at: now), paused || task.isPlannedToday {
+            Button {
+                Task { adjustment = await store.pauseForToday(task.id, paused: !paused) }
+            } label: {
+                Label(paused ? "今日の候補に戻す" : "今日はここまでにする",
+                      systemImage: paused ? "arrow.uturn.backward" : "pause.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityHint(paused ? "このタスクを今日の計画に戻します" : "締切を変えずに明日以降に組み直します")
+            .dimmedWhenDisabled(store.replies.held != nil)
+        }
+        if let adjustment { Text(adjustment).font(.footnote).foregroundStyle(Theme.text2) }
     }
 
     private var emptyHeadings: some View {
@@ -247,72 +296,14 @@ struct TaskDetails: View {
     }
 
     private func apply(_ edit: TaskTreeEdit) {
-        guard answering == nil else { return }
-        if case let .answer(id, _) = edit { answering = id }
         error = nil
         Task {
-            defer { answering = nil }
             do {
                 try await store.editTree(edit, in: task.id)
-                switch edit {
-                case .decompose, .answer(_, .option): expanded = nil
-                default: break
-                }
+                if case .decompose = edit { expanded = nil }
             } catch {
-                if let answering {
-                    let pending = store.task(task.id)?.questions.contains { $0.id == answering } == true
-                    if !pending, case .answer(_, .option) = edit { expanded = nil }
-                    self.error = pending ? "送信を確認できません。もう一度押してください" : "質問が更新されました"
-                } else {
-                    self.error = TaskTreeEdit.message(for: error)
-                }
+                self.error = TaskTreeEdit.message(for: error)
             }
-        }
-    }
-}
-
-private struct TaskQuestionRow: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let question: TaskQuestion
-    let sending: Bool
-    let submit: (TaskQuestion.Answer) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                Text(verbatim: question.text)
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if sending {
-                    ProgressView().frame(minWidth: 44, minHeight: 44).accessibilityLabel("送信中")
-                } else {
-                    Button { submit(.dismiss) } label: {
-                        Text("このまま進める")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.text2)
-                            .fixedSize()
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityHint("回答せずにこの質問を閉じます")
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { options }
-                VStack(alignment: .leading, spacing: 4) { options }
-            }
-            .font(.subheadline.weight(.semibold))
-        }
-        .padding(.bottom, 8)
-    }
-
-    private var options: some View {
-        ForEach(question.options.indices, id: \.self) { index in
-            TaskOptionChip(title: question.options[index]) { submit(.option(index)) }
-                .accessibilityHint(question.text)
         }
     }
 }

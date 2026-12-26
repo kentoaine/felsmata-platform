@@ -1,3 +1,4 @@
+import * as rhythm from "@felsmata/rhythm";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildDayPlan } from "../src/day-plan";
 import { fakeScheduler } from "./fake-scheduler";
@@ -6,7 +7,7 @@ import { answer, day, question, readPlan, server } from "./question-api";
 import { instant, studentDay } from "./student-day";
 import { consented, taskRow } from "./task-tree-api";
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const input = { ...day, future: { through: "2026-12-10", busy: [] } };
 
@@ -16,6 +17,141 @@ function shortage() {
   Object.assign(state.node, { minutes: 55, minutes_source: "table", splittable: true, ai_assist: "prep" });
   return state;
 }
+
+const checked = {
+  ...input, capacity: { version: 1 },
+  events: [{ start: instant("09:50"), end: "2026-12-08T04:00:00+09:00", title: "授業と外出" }],
+  future: { ...input.future, busy: [
+    { start: "2026-12-08T04:00:00+09:00", end: "2026-12-09T04:00:00+09:00", title: "外出" },
+  ] },
+};
+
+const usual = {
+  version: 1, sleep: { nights: 28, lastNight: 60, debt: 60, regularity: 60 },
+  recovery: { days: 28, hrv: 60, restingHeartRate: 60 }, subjective: { level: "good", at: instant("08:00") },
+} as const;
+
+it("延長の質問と通話用の休む試算で代替案を再探索しない", async () => {
+  const urgent = taskRow({ due_at: instant("09:25") });
+  fakeNode(urgent, "提出する", { minutes: 40, minutes_source: "stated" });
+  const later = taskRow({ due_at: "2026-12-08T17:00:00+09:00" });
+  fakeNode(later, "まとめる", { minutes: 30, minutes_source: "stated" });
+  const search = vi.spyOn(rhythm, "projectSchedule");
+  const retry = vi.spyOn(rhythm, "tryChange");
+  const result = await buildDayPlan({
+    ...studentDay("09:00", "usual"), capacity: usual, events: [], tasks: [urgent, later],
+    future: { ...input.future, calendarChecked: true }, questions: { answered: new Map(), pending: [] },
+  }, "call");
+  expect(result.decision.question?.options.some(o => o.id.startsWith("ask-"))).toBe(true);
+  expect(result.ifResting?.has(later.id)).toBe(true);
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(retry).not.toHaveBeenCalled();
+});
+
+it("腕時計の有無で開始指定を外す質問の選択肢を変えない", async () => {
+  const urgent = taskRow({ title: "提出", due_at: instant("10:00") });
+  fakeNode(urgent, "提出する", { minutes: 45, minutes_source: "stated" });
+  const other = taskRow({ title: "資料", load: "heavy", due_at: "2026-12-10T17:00:00+09:00", planned_at: instant("09:00") });
+  fakeNode(other, "確認する", { minutes: 20, minutes_source: "stated", splittable: false });
+  for (const title of ["前半", "後半"]) fakeNode(other, title, { minutes: 150, minutes_source: "stated" });
+  const mid = taskRow({ title: "連絡", load: "light", due_at: "2026-12-09T17:00:00+09:00" });
+  fakeNode(mid, "連絡する", { minutes: 60, minutes_source: "stated" });
+  const scenario = {
+    ...studentDay("09:00", "usual"), tasks: [urgent, other, mid], future: input.future,
+    events: [{ start: instant("07:30"), end: instant("09:00"), title: "移動", noTaskOnly: true },
+      { start: instant("10:00"), end: instant("14:00"), title: "授業", noTaskOnly: true },
+      { start: instant("14:50"), end: "2026-12-08T04:00:00+09:00", title: "外出", noTaskOnly: true }],
+    questions: { answered: new Map<string, string>(), pending: [] },
+  };
+  const withWatch = await buildDayPlan({ ...scenario, capacity: usual });
+  const noWatch = await buildDayPlan({ ...scenario, capacity: { version: 1 } });
+  const options = withWatch.decision.question?.options;
+  expect(options?.map(o => o.id)).toEqual(["move-" + other.id, expect.stringMatching(/^ask-/u), "decline"]);
+  expect(noWatch.decision.question?.options).toEqual(options);
+});
+
+it("同じ余力なら腕時計がなくても、端末に届く不足・対策・延長の質問は同じ", async () => {
+  shortage();
+  const withWatch = await readPlan({ ...checked, capacity: usual });
+  const noWatch = await readPlan(checked);
+  expect(withWatch.capacity?.uncertain).toBe(false);
+  expect(noWatch.capacity?.uncertain).toBe(true);
+  expect(noWatch.decision.outlooks[0]?.remedies).toEqual(["ask"]);
+  expect(noWatch.decision.question?.topic).toBe("shortage");
+  for (const key of ["outlooks", "alternatives", "question"] as const) {
+    expect(noWatch.decision[key]).toEqual(withWatch.decision[key]);
+  }
+});
+
+it("新しい計画では翌日に空きがなければ、試算で不足が消えた最初の期限を相談してから保存する", async () => {
+  const { task, effects } = shortage();
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives).toEqual([{ kind: "deadline", taskId: task.id, extendDays: 2, resolves: true, shortageAfter: 0 }]);
+  expect(decision.outlooks[0]?.remedies).toEqual(["ask"]);
+  const q = decision.question;
+  const ask = q?.options.find(o => o.id.startsWith("ask-"));
+  if (!q || !ask) throw new Error("試算した締切の選択肢がない");
+  expect(ask.label).toContain("12月9日9時50分");
+  expect(effects).toEqual([]);
+  const result = await answer(q, ask.id, checked);
+  const reply: unknown = await result.json();
+  expect(reply).toMatchObject({ plan: { decision: { outlooks: [{ shortageMinutes: 0 }] } } });
+  expect(JSON.stringify(reply)).not.toContain("callProjection");
+  expect(task.due_at).toBe("2026-12-09T00:50:00.000Z");
+  expect(effects).toHaveLength(1);
+});
+
+it("先の予定が未確認なら延長案を出さず、以前の選択肢でも変更しない", async () => {
+  const { effects } = shortage();
+  const q = await question(checked);
+  const ask = q.options.find(o => o.id.startsWith("ask-"));
+  if (!ask) throw new Error("相談する期限がない");
+  const unconfirmed = { ...checked, future: { ...checked.future, calendarChecked: false } };
+  const { decision } = await readPlan(unconfirmed);
+  expect(decision.alternatives).toEqual([]);
+  expect(decision.outlooks[0]?.remedies).toEqual([]);
+  expect(decision.question).toBeUndefined();
+  expect((await answer(q, ask.id, unconfirmed)).status).toBe(409);
+  expect(effects).toEqual([]);
+});
+
+it("新しい計画の下準備は同意と接続があるときだけ提案し、到着するまで見積もりを変えない", async () => {
+  const { task, node, profile, grants } = shortage();
+  grants.push({ id: crypto.randomUUID() });
+  expect((await readPlan(checked)).decision.alternatives.some(a => a.kind === "prep")).toBe(false);
+  Object.assign(profile, consented);
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives).toContainEqual({ taskId: task.id, kind: "prep", resolves: true, shortageAfter: 0 });
+  expect(decision.outlooks[0]?.remedies).toEqual(["prep", "ask"]);
+  const q = decision.question;
+  if (!q) throw new Error("下準備の選択肢がない");
+  const result = await answer(q, "prep-" + node.id, checked);
+  expect(await result.json()).toMatchObject({ plan: { decision: { outlooks: [{ remainingMinutes: 55 }] } } });
+  expect((await readPlan(checked)).decision.alternatives.some(a => a.kind === "prep")).toBe(false);
+});
+
+it("開始指定を過ぎた一歩は下準備が届いても分数が変わらないので短縮案に数えない", async () => {
+  const { task, profile, grants } = shortage();
+  task.planned_at = instant("08:00");
+  Object.assign(profile, consented);
+  grants.push({ id: crypto.randomUUID() });
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives.some(a => a.kind === "prep")).toBe(false);
+  expect(decision.outlooks[0]?.remedies).toEqual(["ask"]);
+});
+
+it("省略案では DB の省略可の一歩だけを外し、旧端末用の種類を増やさない", async () => {
+  const { task, node } = shortage();
+  node.minutes = 30;
+  const optional = fakeNode(task, "補足の図", { minutes: 25, minutes_source: "table", skippable: true, after_ids: [node.id] });
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives).toContainEqual({
+    taskId: task.id, kind: "scope", dropIds: [optional.id], resolves: true, shortageAfter: 0,
+  });
+  expect(decision.outlooks[0]?.remedies).toEqual(["ask"]);
+  expect(node.done_at).toBeNull();
+  expect(optional.done_at).toBeNull();
+});
 
 it("接続と同意がそろえば下準備を依頼でき、届くまでは不足も分数も変えない", async () => {
   const { task, node, profile, grants, effects } = shortage();

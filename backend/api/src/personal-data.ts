@@ -2,20 +2,77 @@ const names = [
   /(?:氏名|姓名|本名|フルネーム|お?名前|名義人?|担当者名|差出人|宛名|ふりがな|フリガナ)[:=はが「『]\S|担当者?[:=]|(?:^|[、,])(?:姓|名)[:=]/u,
   /(?:氏名|姓名|本名|フルネーム|お?名前|名義人|担当者名|差出人|宛名|ふりがな|フリガナ)[\p{Script=Han}\p{Script=Katakana}a-z]{2}/iu,
   /(?:^|[^a-z])(?:(?:full|first|last|given|family|real|display|user)[_-]?)?name["']?[:=]|mynameis/iu,
-  /\p{Script=Han}{2,6}(?:さん|さま|(?<!仕)様(?!式|子)|くん|君|殿|氏(?!名))/u,
+  /\p{Script=Han}{2,6}(?:さん|さま|(?<![多同模仕異一有])様(?!式|子|態|相|々)|くん|君|(?<![神宮本拝御仏社大])殿(?!堂)|氏(?!名))/u,
+  /\p{Script=Latin}(?:さん|様|氏(?!名)|先生)/u,
 ];
-const englishName = /(?<!\p{Script=Latin})[A-Z]\p{Ll}{1,30}(?:[-'’][A-Z]?\p{Ll}{1,30})?[ +](?:[A-Z]\.? )?[A-Z]\p{Ll}{1,30}(?![a-z])|\b[A-Z]{4,30}[ +][A-Z]{4,30}\b/u;
+const spacedNames = [
+  /(?<!\p{Script=Latin})(?:Mr|Mrs|Ms|Miss|Dr|Prof)(?:\. ?|[ +])(?=\p{Lu})\p{Script=Latin}/u,
+  /(?<!\p{Script=Han})\p{Script=Han}{1,3} \p{Script=Han}{1,3} ?(?:さん|様|宛|[にへ](?:送|渡|連絡|提出|返信|報告)|と(?:会う|打合|相談|面談))/u,
+];
+
+const identifierName = /(?:内部|個人|ユーザー?|アカウント|会員|顧客|社員|学生|学籍|組織|タスク|行動|予定)(?:id|番号)|マイナンバー/iu;
+const credentialName = /(?:apiキー|秘密鍵|秘密値|パスワード|パスコード|暗証番号|トークン|認証コード|認証情報|ペアリングコード)/iu;
+const japaneseLabel = new RegExp("(?:" + identifierName.source + "|" + credentialName.source + ")(?:カード)?(?:の?番号|の値)?", "giu");
+const labelUse = /^[はが][\p{Script=Han}ぁ-んァ-ヶー]*(?:用意|準備|入手|取得|発行|登録|設定|確認|記載|記入|入力|必要|分かる|わかる|ある|ない|渡す|管理|保存)(?![a-z\d:=])/iu;
+const englishLabels = [
+  /(?:user|account|task|action|node|event|group|team|org|tenant|profile|member|client|session|internal|device|request|thread|message)[ _-]?id/iu,
+  /(?:api|private|access|service[ _-]?role|hmac|secret|token)[ _-]?key/iu,
+  /[_-]?(?:token|secret|password|passwd|authorization|signature|passcode|otp)/iu,
+];
+const englishLabel = "(?:" + englishLabels.map(label => label.source).join("|") + ")";
+const assigned = new RegExp(englishLabel + /["']?(?: *[:=#/] *(?=\S)|[はがを](?=[a-z\d]))/u.source, "giu");
+const followedByWord = new RegExp(englishLabel + /["']?(?= +([a-z\d_+./=-]+))/u.source, "giu");
+
+function* labeledValues(text: string, compact: string) {
+  for (const source of text === compact ? [text] : [text, compact]) {
+    for (const match of source.matchAll(assigned)) yield source.slice(match.index + match[0].length);
+  }
+  for (const [label, word = ""] of text.matchAll(followedByWord)) {
+    if (/[_-]/u.test(label) || word.length >= 16 || /[\d_+/=]/u.test(word)) yield word;
+  }
+  for (const match of compact.matchAll(japaneseLabel)) {
+    const rest = compact.slice(match.index + match[0].length);
+    if (/^(?:[:=#]\S|[「『"'【]|を?[-+_]?[a-z\d]|\((?:例[:=]?)?[a-z]*\d)/iu.test(rest)
+      || (/^[はが]\S/u.test(rest) && !labelUse.test(rest))) {
+      yield rest.replace(/^(?:[:=#をはが]|\((?:例[:=]?)?)/u, "");
+    }
+  }
+}
 
 const identifiers = [
   /[a-f\d]{8}-?[a-f\d]{4}-?[a-f\d]{4}-?[a-f\d]{4}-?[a-f\d]{12}/iu,
-  /(?:内部|個人|ユーザー?|アカウント|会員|顧客|社員|学生|学籍|組織|タスク|行動|予定)(?:id|番号)|マイナンバー/iu,
-  /(?:^|[^a-z])(?:uid|uuid|id)["']?[:=#]/iu,
+  /(?:^|[^a-z])(?:uid|uuid|id)["']?[:=#]\S/iu,
 ];
 const credentials = [
-  /(?:apiキー|秘密鍵|秘密値|パスワード|パスコード|暗証番号|トークン|認証コード|認証情報|ペアリングコード)(?:[:=はが]|[a-z\d])/iu,
-  /[?&#](?:key|auth|sig|code)=/iu,
+  /(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[a-zA-Z0-9_-]{34,}/u,
+  /(?:^|[^a-z\d])(?:(?:bearer|basic)[ :=]+|fm[arc]_|sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|sb_secret_|sbp_|whsec_|pk_live_)[a-z\d_+./=-]+/iu,
+  /[?&#](?:key|auth|sig|code)=[^&#\s]/iu,
   /eyJ[\w-]+\.[\w-]+\.[\w-]+|-----BEGIN[A-Z]*PRIVATEKEY-----/u,
 ];
+const personalCondition = [
+  /体調|病|薬|サプリ|診断|治療|症状|通院|受診|健診|検診|診察|健康|血圧|血糖|血中|心拍|脈拍|体温|体重|酸素飽和|疲労|疲れ|発熱|頭痛|月経|生理(?!学)/u,
+  // 就寝・起床の時刻は暮らしの予定として扱い、眠れた長さや質は扱わない。
+  /睡眠(?!時間(?:は|:)?\d{1,2}(?::\d|時(?!間)))|寝不足|寝てない|不眠|眠[いくれか]/u,
+  /風邪|かぜ(?:で|を|気味)|ねつが|ずつう|不調|具合が?悪|熱が?(?:出|あ)|だる[いくか]|しんど|つら[いく]|めまい|吐き気|動悸|息切れ|(?:頭|腹|腰|喉|おなか)が?痛|腹痛/u,
+  /インフルエンザ|コロナ|花粉症|アレルギー|喘息|処方|内科|外科|皮膚科|眼科|歯科|耳鼻科|耳鼻咽喉科|婦人科|小児科|泌尿器科|下痢|嘔吐|手術|入院|妊娠|つわり|咳が/u,
+  /cough|nausea|migraine|asthma|surgery|prescription|burnout|adhd|menstruat|heavyperiod/u,
+  /気分(?!転換)|(?<!(?:売上げ?|売り上げ|業績|成績|利益|需要|株価)[がは]?)落ち込|憂[う鬱]|うつ(?:病|っぽ|状態|気味)|鬱|不安(?!定)|イライラ|いらいら|ストレス(?!試験|テスト)|メンタル|心療|精神科/u,
+  /コンディション|調子|余裕(?:の目安|[はが]?(?:低|少|高))|回復度|体力/u,
+  /hrv|bpm|spo2|mmhg|medicat|illness|headache|fatigue|unwell|fever|exhausted|depress|anxiety|insomnia|diagnos|bloodpressure|bloodsugar|heartrate|sleepdebt/u,
+  /緯度|経度|latitude|longitude/u,
+];
+
+export function conditionText(compact: string) {
+  return compact.replace(/(?:pc|パソコン|スマホ|サーバー?|機器|端末|機械|ネットワーク)の調子|[情過白狂]熱|[試農火]薬|薬[品学理]|病理学|健康科学/giu, " ");
+}
+
+export function mentionsPersonalCondition(value: string, extra?: (text: string, compact: string) => boolean) {
+  return inspect(value, (text, compact) => {
+    const words = conditionText(compact.toLowerCase().replace(/[_.・-]/gu, ""));
+    return personalCondition.some(pattern => pattern.test(words)) || !!extra?.(text, compact);
+  });
+}
+
 const measurements = [
   /(?:心拍数?|脈拍|血圧|血糖値?|体温|体重|体脂肪率?|身長|歩数|呼吸数|血中酸素(?:濃度)?|酸素飽和度|睡眠スコア|回復度)(?:の?(?:測定値|実測値|値))?[:=はが(]?[-+]?\d/u,
   /(?:\bhr|hrv|spo2|bmi|heart[_-]?rate|blood[_-]?(?:pressure|sugar)|sleep[_-]?score|pulse|weight)["']?[:=はが(]?[-+]?\d/iu,
@@ -23,17 +80,10 @@ const measurements = [
   /\d(?:bpm|拍\/分|mmhg|mg\/dl|mmol\/l)|\d{2}(?:\.\d+)?°[cf]/iu,
   /(?<![\d/])\d{3}\/\d{2}(?![\d/])/u,
 ];
-const labels = [
-  /(?:user|account|task|action|node|event|group|team|org|tenant|profile|member|client|session|internal|device|request|thread|message)[ _-]?id["']?[ :=#/]/iu,
-  /(?:api|private|access|service[ _-]?role|hmac|secret|token)[ _-]?key["']?[ :=]/iu,
-  /(?:token|secret|password|passwd|authorization|signature|passcode|otp)["']?[ :=]/iu,
-  /(?:^|[^a-z\d])(?:(?:bearer|basic)[ :=]+|fm[arc]_|sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|sb_secret_)[a-z\d_+./=-]+/iu,
-];
 const spacedPatterns = [
-  englishName,
   /\bhr["']? *(?:[:=はが(] *)?[-+]?\d/iu,
-  /(?<!\p{Script=Han})\p{Script=Han}{1,3} \p{Script=Han}{1,3} ?(?:さん|様|宛|[にへ](?:送|渡|連絡|提出|返信|報告)|と(?:会う|打合|相談|面談))/u,
-  /(?:住所|自宅|住まい|パスワード|暗証番号|認証コード|トークン|秘密鍵) \S/u,
+  /(?:住所|自宅|住まい) \S/u,
+  /(?:パスワード|暗証番号|認証コード|トークン|秘密鍵) (?![のをはがにでと])\S/u,
   /\d{1,3}\.\d+°?(?: *[ns] *| )[-+]?\d{1,3}\.\d+/iu,
 ];
 const coordinates = [
@@ -53,7 +103,7 @@ function luhn(digits: string) {
 
 function containsPhoneOrCard(text: string) {
   if (/(?<!\d)\d{10,11}(?!\d)/u.test(text)) return true;
-  const separated = text.replace(/[\s().・/ー-]+/gu, " ");
+  const separated = text.replace(/[\s().・/ー_,、:〜~•の-]+/gu, " ");
   for (const [run] of separated.matchAll(/\+?\d+(?: \d+)*/gu)) {
     const groups = run.split(" ");
     for (let start = 0; start < groups.length; start++) {
@@ -73,24 +123,26 @@ function containsAddress(text: string, compact: string) {
   if (/(?:住所|住まい|居住地|居所|住居|address)["']?[:=はが]|に住んで(?:い)?る/iu.test(compact)) return true;
   if (/(?:自宅|家)(?:[:=]|[はが]\p{Script=Han}{1,10}[都道府県市区町村])/u.test(compact)) return true;
   const address = text.replace(/(?<=\d) *[-ー] *(?=\d)/gu, "-");
-  if (/〒|(?<!\d)\d{3}[\s-]?\d{4}(?!\d)/u.test(address)) return true;
+  if (/〒|(?<!\d)\d{3}[\s-]\d{4}(?!\d)/u.test(address)) return true;
   if (/丁目|番地|号室|(?:東京都|北海道|大阪府|京都府|\p{Script=Han}{2,3}県).+?[市区町村]/u.test(compact)) return true;
-  if (/[一二三四五六七八九十〇\d]+番[一二三四五六七八九十〇\d]+号|[市区郡町村]\p{Script=Han}*\d+[-ー]\d+/u.test(compact)) return true;
+  if (/[一二三四五六七八九十〇\d]+番[一二三四五六七八九十〇\d]+号/u.test(compact)) return true;
+  if (/[東西南北][一二三四五六七八九十〇\d]+条[東西南北][一二三四五六七八九十〇\d]+/u.test(compact)) return true;
+  if (/[市区]\p{Script=Han}{1,10}通\p{Script=Han}{1,10}(?:[上下][るル]|[東西]入)/u.test(compact)) return true;
   if (/\b\d+ (?:[\w.-]+ ){1,5}(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr)\b/iu.test(text)) return true;
   const withoutDates = address.replace(/(?<![\d-])\d{4}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])(?![\d-])/gu, "");
-  return /\d+-\d+-\d+/u.test(withoutDates);
+  if (/[市区郡町村][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー・]{0,16}\d+[-_の]\d+/u.test(withoutDates.replace(/ /gu, ""))) return true;
+  return /住所|住まい|自宅|郵便番号|居住地|東京都|北海道|大阪府|京都府|[\p{L}][県市区郡町村]/u.test(compact)
+    && /(?<!\d)\d{3}_?\d{4}(?!\d)|\d+[-_の]\d+[-_の]\d+/u.test(withoutDates);
 }
 
-const compactPatterns = [...names, ...identifiers, ...credentials, ...measurements, ...coordinates, ...labels];
-const wordPatterns = [...spacedPatterns, ...labels];
+const compactPatterns = [...identifiers, ...credentials, ...measurements, ...coordinates];
 const encodedByte = /%[\da-f]{2}/iu;
 const invisible = /[\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}]/gu;
 
-function matchesPersonalData(text: string): boolean {
-  const compact = text.replace(/ /gu, "");
-  return /\S@\S/u.test(compact) || compactPatterns.some(pattern => pattern.test(compact))
-    || wordPatterns.some(pattern => pattern.test(text))
-    || containsPhoneOrCard(text) || containsAddress(text, compact);
+function hasPrivateValue(text: string, compact: string): boolean {
+  return !labeledValues(text, compact).next().done || /\S@\S/u.test(compact)
+    || compactPatterns.some(pattern => pattern.test(compact)) || spacedPatterns.some(pattern => pattern.test(text))
+    || credentials.some(pattern => pattern.test(text)) || containsPhoneOrCard(text) || containsAddress(text, compact);
 }
 
 function inspectionForms(value: string) {
@@ -100,14 +152,102 @@ function inspectionForms(value: string) {
   return text === spaced ? [text] : [text, spaced];
 }
 
-export function containsPersonalData(value: string): boolean {
-  return inspectionForms(value).some(text => {
-    if (matchesPersonalData(text)) return true;
-    if (!encodedByte.test(text)) return false;
+function* inspectionTexts(value: string) {
+  for (const text of inspectionForms(value)) {
+    yield text;
+    if (!encodedByte.test(text)) continue;
     try {
-      return inspectionForms(decodeURIComponent(text)).some(decoded => encodedByte.test(decoded) || matchesPersonalData(decoded));
+      for (const decoded of inspectionForms(decodeURIComponent(text))) yield encodedByte.test(decoded) ? null : decoded;
     } catch {
-      return true;
+      yield null;
     }
-  });
+  }
+}
+
+function inspect(value: string, test: (text: string, compact: string) => boolean): boolean {
+  for (const text of inspectionTexts(value)) {
+    if (text === null || test(text, text.replace(/ /gu, ""))) return true;
+  }
+  return false;
+}
+
+export function containsPersonalData(value: string): boolean {
+  return inspect(value, (text, compact) => hasPrivateValue(text, compact)
+    || names.some(pattern => pattern.test(compact)) || spacedNames.some(pattern => pattern.test(text)));
+}
+
+export function containsPrivateValue(value: string): boolean {
+  return inspect(value, hasPrivateValue);
+}
+
+const mask = "＊＊＊";
+const identifiersToMask = [
+  /(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"「」『』【】、。！？]+/iu,
+  /[a-z0-9._%+'-]+\s*@\s*[a-z0-9_-]+(?:\s*\.\s*[a-z0-9_-]+)*/iu,
+  /(?<!\d)(?:\+[1-9]|\(?0)(?:[\s.()・/ー_-]*\d){7,}/u,
+  /(?<!\d)\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/u,
+  /(?:〒\s*)?(?<!\d)\d{3}\s*[ー-]?\s*\d{4}(?!\d)/u,
+  /\d{4}(?:[ -]\d{4}){2,}|\d{7,}/u,
+];
+const contact = new RegExp(identifiersToMask.map(pattern => pattern.source).join("|"), "giu");
+
+export function maskPersonalData(value: string) {
+  const text = value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
+  const normalized = text.replace(/[！-～]/gu, char => char.normalize("NFKC")).replace(/[‐‑‒–—―−]/gu, "-");
+  let result = "";
+  let start = 0;
+  for (const match of normalized.matchAll(contact)) {
+    result += text.slice(start, match.index) + mask;
+    start = match.index + match[0].length;
+  }
+  return { text: result + text.slice(start), masked: start > 0 };
+}
+
+export function isMaskedText(original: string, text: string): boolean {
+  if (original === text) return true;
+  const parts = text.split(mask);
+  const first = parts.shift();
+  const last = parts.pop();
+  if (first === undefined || last === undefined || !original.startsWith(first) || !original.endsWith(last)) return false;
+  let offset = first.length;
+  for (const part of parts) {
+    const code = original.codePointAt(offset);
+    if (code === undefined) return false;
+    const index = original.indexOf(part, offset + (code > 0xffff ? 2 : 1));
+    if (index < 0) return false;
+    offset = index + part.length;
+  }
+  return offset < original.length - last.length;
+}
+
+function regexLiteral(value: string) {
+  return value.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&");
+}
+
+export function privateValueCheckFor(...inputs: string[]) {
+  const known = new Set<string>();
+  for (const input of inputs) {
+    for (const text of inspectionTexts(input)) {
+      if (!text) continue;
+      for (const rest of labeledValues(text, text.replace(/ /gu, ""))) {
+        const word = /^["'「『【]?([a-z\d_+./=-]+)/iu.exec(rest)?.[1];
+        if (word && /[a-z\d]/iu.test(word)) known.add(word);
+      }
+    }
+  }
+  if (!known.size) return containsPrivateValue;
+  const copied = new RegExp("(?<![A-Za-z0-9])(?:" + Array.from(known, regexLiteral).join("|") + ")(?![A-Za-z0-9])", "u");
+  return (value: string) => inspect(value, (text, compact) => hasPrivateValue(text, compact) || copied.test(text));
+}
+
+export function maskDisplayName(input: string, displayName: string) {
+  const name = displayName.normalize("NFKC").replace(invisible, "").replace(/\s+/gu, "");
+  if (!name) return input;
+  const normalized = input.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+  const literal = Array.from(name, regexLiteral).join("\\s*");
+  const masked = normalized.replace(new RegExp(literal, "giu"), "[伏字]");
+  if (masked === normalized) return input;
+  if (encodedByte.test(input) || containsPrivateValue(input)) return;
+  if (!/[\p{L}]/u.test(masked.replaceAll("[伏字]", ""))) return;
+  return masked.replace(/(?:氏名|本名|お?名前|担当者?)\s*[:=はが]\s*\[伏字\]/gu, "[伏字]");
 }

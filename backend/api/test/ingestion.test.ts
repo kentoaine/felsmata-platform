@@ -21,6 +21,7 @@ const sorted = {
 };
 const taskInput = z.object({ id: z.uuid(), title: z.string(), due_at: z.string().nullable(), evidence: z.string().nullable() });
 const itemInput = z.object({
+  observed_at: z.string(), confidence: z.number(), replacement: z.unknown().optional(),
   id: z.uuid(), kind: z.string(), statement: z.string(), basis: z.string(), evidence: z.string().nullable(), structured: z.unknown(),
 });
 const ingestion = z.strictObject({
@@ -28,7 +29,7 @@ const ingestion = z.strictObject({
 });
 
 /** 保存の関数は、処理済みの印があれば何も増やさない。 */
-function server(answer: object = sorted, consent: object = consented) {
+function server(answer: object = sorted, consent: object = consented, memories: object[] = []) {
   const captures = new Set<string>();
   const tasks: ReturnType<typeof taskRow>[] = [];
   const items: (z.infer<typeof itemInput> & object)[] = [];
@@ -45,6 +46,7 @@ function server(answer: object = sorted, consent: object = consented) {
     const name = url.pathname.replace("/rest/v1/", "");
     const wanted = (row: { id: string }) => url.searchParams.get("id")?.includes(row.id);
     if (name === "fm_profiles") return Promise.resolve(Response.json([consent]));
+    if (name === "fm_memories") return Promise.resolve(Response.json(memories));
     if (name === "fm_captures") {
       const id = url.searchParams.get("capture_id")?.slice(3) ?? "";
       return Promise.resolve(Response.json(captures.has(id) ? [{ capture_id: id }] : []));
@@ -205,4 +207,44 @@ it("長すぎる文章・空の文章・知らない入口は受け取らず、�
   }
   expect((await app.request("/v1/ingestions", { method: "POST" }, env)).status).toBe(401);
   expect(model).not.toHaveBeenCalled();
+});
+
+
+const prior = { id: crypto.randomUUID(), kind: "long", context_kind: "way", context: null, body: "先に図を描く",
+  observed_at: "2026-11-01T13:00:00Z", confirmed_at: now, created_at: now, expires_at: null };
+
+it("共有元の会話の日を基準に照合し、送った連番を本人の変更前の記憶にだけ戻す", async () => {
+  const observedAt = "2026-12-18T00:30:00+09:00";
+  const statement = "今は先に見出しだけ作る";
+  const { send, model, saves } = server({ tasks: [], events: [], context: [
+    { ...flat, kind: "work_style", statement, evidence: statement, contradictions: [0] },
+    { ...flat, kind: "work_style", statement: "図を書く", evidence: "図を書く", duplicates: [0] },
+    { ...flat, kind: "project", statement: "架空の変更", evidence: statement, refinements: [2] },
+  ] }, consented, [prior]);
+  const result = await send({ text: statement + "。図を書く", source: "share", observedAt });
+  expect(result.status).toBe(200);
+  const body = z.string().parse(model.mock.calls[0]?.[0].body);
+  expect(body).not.toContain(prior.id);
+  expect(body).toContain("観測した日 2026-12-18");
+  expect(body).toContain("今日 2026-12-23");
+  expect(body).not.toContain('"default"');
+  expect(saves[0]?.p_items).toMatchObject([{ statement, observed_at: observedAt, confidence: 0,
+    replacement: { id: prior.id, before: prior.body, relation: "contradicts" } }]);
+  expect(await result.json()).toMatchObject({ context: [{ status: "pending", proposedStatement: statement,
+    statement: "前は「先に図を描く」と聞きました。今は「今は先に見出しだけ作る」ですか？" }] });
+});
+
+it("正規化すると確認済みと同じ文章だけなら取り出しを呼ばない", async () => {
+  const { send, model, saves } = server(sorted, consented, [prior]);
+  expect((await send({ text: "先に 図を描く。" })).status).toBe(200);
+  expect((await send({ text: "先に図を描く。先に 図を描く！" })).status).toBe(200);
+  expect(model).not.toHaveBeenCalled();
+  expect(saves[0]?.p_items).toEqual([]);
+});
+
+it("取り出しが失敗しても短い文を確認でき、健康の話と相対日のままの文は残さない", async () => {
+  const { send, model, saves } = server();
+  model.mockImplementationOnce(() => Response.json({}, { status: 503 }));
+  expect((await send({ text: "先に図を描く。寝不足。明日は会合" })).status).toBe(200);
+  expect(saves[0]?.p_items).toMatchObject([{ kind: "work_style", statement: prior.body, confidence: 0 }]);
 });

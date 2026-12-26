@@ -132,6 +132,7 @@ function fakePostgrest(
       if (method === "PATCH") items.forEach((item) => Object.assign(item, body));
       return Promise.resolve(Response.json(items));
     }
+    if (table === "rpc/fm_save_ingestion") return Promise.resolve(Response.json(true));
     if (table === applyRpc) {
       return Promise.resolve(Response.json(applyItems(storedItems, body, () => {
         if (row && row.ended_at === null) row.ended_at = new Date(Date.now()).toISOString();
@@ -145,6 +146,7 @@ function fakePostgrest(
       ai_consent_version: consent, ai_consent_at: consent ? "2026-12-14T00:00:00Z" : null,
     }]));
     if (table === "fm_memories" && searchParams.get("kind") === "eq.long") {
+      if (searchParams.has("confirmed_at")) return Promise.resolve(Response.json(long));
       const preferences = searchParams.has("context_kind");
       return Promise.resolve(Response.json(long.filter(row =>
         ("context_kind" in row && ["place", "time", "way"].includes(String(row.context_kind))) === preferences)));
@@ -523,6 +525,18 @@ describe("通話の終了処理", () => {
     ] });
   });
 
+  it("英単語が並ぶ題名も通話後の抽出に渡し、進捗を既存タスクに結び付けられるようにする", async () => {
+    const task = openTask("Google Docs でレポートを書く");
+    task.goal = "Google Drive で共有する";
+    const asked = stubUpstreams();
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const response = await finish(db, { transcript: "本人: 下書きが進んだ。" });
+    expect(response.status).toBe(200);
+    expect(asked[0]?.system).toContain(JSON.stringify({
+      id: task.id, title: task.title, dueAt: null, goal: task.goal, remainingActions: 1, nextAction: task.title,
+    }));
+  });
+
   it.each(["morning", "manual", "nudge", "checkin", "evening"])("%s の個数の合意に余裕の値・理由を混ぜない", async kind => {
     const sensitive = "余裕の目安は低め、回復の傾向を見て今日は1個にした";
     const task = openTask("見出しを決める");
@@ -787,7 +801,7 @@ describe("通話の終了処理", () => {
     expect(asked).toHaveLength(1);
     const confirmedLine = asked[0]?.system.split("\n").find((line) => line.includes("確認した項目"));
     expect(confirmedLine).toContain(`task:${task.title}`);
-    expect(confirmedLine).toContain(`memory:${memory.title}`);
+    expect(asked[0]?.system).not.toContain(memory.title);
     expect(asked[0]?.system).toMatch(/通話中に拾ったメモ（[^）]*）: なし/);
     const writes = sent.filter((call) => call.method !== "GET");
     expect(writes).toMatchObject([
@@ -1393,7 +1407,7 @@ describe("通話後の長期記憶の整理", () => {
       if (failure === "http") return Promise.resolve(Response.json({ error: { code: "private" } }, { status: 503 }));
       return Promise.resolve(Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] }));
     });
-    const input = { transcript: "架空の教材の変更\n体調を話す", noted: [{ group: "memory", title: plain.title }] };
+    const input = { transcript: "教材を新版に変えた。火曜の講義は終了した\n体調を話す", noted: [{ group: "memory", title: plain.title }] };
     const openai = vi.fn(() => Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({
       summary: "", items: [plain, { ...plain, title: "病気の情報" }, { ...plain, title: "停止", callRule: { kind: "stopMorning" } }],
     }) } }] })));
@@ -1407,12 +1421,17 @@ describe("通話後の長期記憶の整理", () => {
   }
 
   it("承認済みの長期記憶だけを渡し、整理案と通常の抽出を二重に足さず、選んだIDだけを反映する", async () => {
-    const { claude, items, db, sent } = await run([added, { action: "update", id: old.id, body: "教材は新版", contextKind: "fact", context: null },
-      { action: "remove", id: gone.id }, { ...added, body: "薬を飲む" }, { action: "remove", id: crypto.randomUUID() }]);
+    const { claude, items, db, sent } = await run([added, { action: "update", contradictions: [0], body: "教材は新版", contextKind: "fact", context: null },
+      { action: "remove", index: 1 }, { ...added, body: "薬を飲む" }, { action: "remove", index: 10 }]);
     const payload = claude.mock.calls[0]?.[0].body;
     assert(typeof payload === "string");
     const message = z.object({ messages: z.tuple([z.object({ content: z.string() })]) }).parse(JSON.parse(payload)).messages[0];
-    expect(JSON.parse(message.content)).toEqual({ transcript: "架空の教材の変更", memories: [old, gone].map(({ id, body }) => ({ id, body })) });
+    expect(JSON.parse(message.content)).toEqual({ transcript: "教材を新版に変えた。火曜の講義は終了した", memories: [old, gone].map(({ body, created_at }, index) =>
+      ({ index, body, kind: "fact", observedAt: created_at })) });
+    expect(payload).not.toContain(old.id);
+    expect(items[1]?.detail.memoryInfo).toMatchObject({
+      replacement: { id: old.id, before: old.body, relation: "contradicts" }, question: "前は「教材は前の版」と聞きました。今は「教材は新版」ですか？",
+    });
     expect(items.map((i) => i.detail.memoryChange)).toEqual([
       { action: "add", contextKind: "way", context: null },
       { action: "update", id: old.id, before: old.body, contextKind: "fact", context: null },
@@ -1424,9 +1443,110 @@ describe("通話後の長期記憶の整理", () => {
     expect(applyCalls(sent)).toMatchObject([{ p_item_ids: acceptedIds, p_memories: [] }]);
   });
 
+  const time = { weekdays: [2, 4], startMinute: 540, endMinute: 660, stance: "suits", load: "heavy" };
+  const item = (title: string, contextKind: string, context: object | null) =>
+    ({ ...plain, title, memory: { attributes: { contextKind, context }, duplicates: [], contradictions: [], refinements: [] } });
+  const output = (items: object[]) => Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items }) } }] });
+
+  it("本人が既知のことを繰り返しただけなら、どちらのモデルにも送らない", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION, long: [old, gone] });
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const response = await postCall(db, "finish", { transcript: "キャラクター: 前提は？\n本人: 教材は 前の版。火曜は講義。" }, "test");
+    expect(await response.json()).toMatchObject({ items: [] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("聞き手の「変えた」「終了した」を本人が記憶を訂正した根拠にしない", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION, long: [old, gone] });
+    const changes = [{ action: "remove", index: 1 }];
+    const title = "教材は新版";
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] })
+      : output([{ ...plain, title, memory: {
+        attributes: { contextKind: "fact", context: null }, duplicates: [], contradictions: [0], refinements: [],
+      } }])));
+    const transcript = "キャラクター: 教材を新版に変えた？ 火曜の講義は終了した？\n本人: 教材の見出しまで読んだ";
+    const response = await postCall(db, "finish", { transcript }, "test");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ items: [] });
+  });
+
+  it("一方の整理案にない時間・場所の好みも通話後の確認項目に残す", async () => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    const place = { place: "home", name: null, load: "any", stance: "avoid" };
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes: [added] } }] })
+      : output([item("月水の朝は重い作業が進む", "time", time), item("家は集中しにくい", "place", place), plain])));
+    const response = await postCall(db, "finish", { transcript: "本人: 月水の朝は重い作業が進む。家は集中しにくい。下書きは手書き" }, "test");
+    const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
+    expect(items.map(row => row.detail.memoryInfo)).toEqual([
+      { contextKind: "time", context: time, basis: "said", confidence: 0 },
+      { contextKind: "place", context: { place: "home", load: "any", stance: "avoid" }, basis: "said", confidence: 0 },
+      { contextKind: "way", context: null, basis: "said", confidence: 0 },
+    ]);
+    expect(sent.some(entry => entry.table === "fm_memories" && entry.method !== "GET")).toBe(false);
+    expect((await postCall(db, "apply", { acceptedIds: items.map(row => row.id) }, "test")).status).toBe(200);
+    expect(applyCalls(sent)[0]?.p_memories.map(row => row.kind)).toEqual(["long", "long"]);
+  });
+
+  it("同じ発言を一方が事実としたときも、別に取れた時間帯を失わず確認は1件にする", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    const title = "月水の朝は重い作業が進む";
+    const changes = [{ action: "add", body: title, contextKind: "fact", context: null }];
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] })
+      : output([item(title, "time", time)])));
+    const response = await postCall(db, "finish", { transcript: "本人: " + title }, "test");
+    expect(await response.json()).toMatchObject({ items: [{ title, detail: {
+      memoryChange: { action: "add", contextKind: "time", context: time }, memoryInfo: { contextKind: "time", context: time },
+    } }] });
+  });
+
+  it("抽出できないときも、本人が明言した場所の好みだけを確認できる", async () => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    stubUpstreams({ model: new Response(null, { status: 503 }) });
+    const transcript = "キャラクター: 家は集中しやすい？\n本人: 図書館では集中しやすい。体調が悪い。";
+    const response = await finish(db, { transcript });
+    expect(await response.json()).toMatchObject({ degraded: true, transcript: "", items: [
+      { title: "図書館では集中しやすい", detail: { lasting: true, memoryInfo: {
+        contextKind: "place", context: { name: "図書館", stance: "suits" }, confidence: 0,
+      } } },
+    ] });
+    expect(JSON.stringify(sent)).not.toMatch(/キャラクター|体調が悪い/u);
+  });
+
+  it("旧版で受けられない変更と繰り返しの生活枠は構造を保って同じ確認待ちに送る", async () => {
+    const prior = { ...memory("月水の朝は重い作業を避ける"), context_kind: "time", context: { ...time, stance: "avoid" } };
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION, long: [prior] });
+    const weekly = { weekdays: [3], startMinute: 660, endMinute: 720, blocksCalls: false };
+    const asked = stubUpstreams({ model: output([item("月水の朝は重い作業が進む", "time", time), item("火曜の授業", "routine", weekly)]) });
+    const result = await finish(db, { transcript: "本人: 月水の朝は重い作業が進む。火曜11時から12時は授業" });
+    expect(await result.json()).toMatchObject({ items: [] });
+    expect(asked[0]?.system).toContain("観測した日 2026-12-08");
+    expect(asked[0]?.system).not.toContain(prior.id);
+    expect(JSON.stringify(asked[0]?.schema)).not.toContain('"default"');
+    expect(sent.find(request => request.table === "rpc/fm_save_ingestion")?.body).toMatchObject({
+      p_source: "call", p_tasks: [], p_items: [
+        { kind: "preference", replacement: { id: prior.id, before: prior.body, relation: "contradicts" },
+          observed_at: "2026-12-08T00:19:15Z", structured: { contextKind: "time", context: time } },
+        { kind: "routine", structured: weekly },
+      ],
+    });
+  });
+
+  it("通常の抽出が失敗しても、別に取り出せた長期の記憶は本人が確認できる", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes: [added] } }] })
+      : Response.json({}, { status: 503 })));
+    const response = await postCall(db, "finish", { transcript: "本人: 下書きは手書き" }, "test");
+    expect(await response.json()).toMatchObject({ degraded: true, items: [{ detail: { memoryInfo: { contextKind: "way" } } }] });
+  });
+
   it("同じ本文・同じ対象の反復と、体調に関する提案は除く", async () => {
-    const { items } = await run([added, { ...added, body: "下書きは 手書き" }, { action: "remove", id: old.id },
-      { action: "update", id: old.id, body: "新しい本文", contextKind: "fact", context: null }, { ...added, body: "体 調が変わった" }]);
+    const { items } = await run([added, { ...added, body: "下書きは 手書き" }, { action: "remove", index: 0 },
+      { action: "update", contradictions: [0], body: "新しい本文", contextKind: "fact", context: null }, { ...added, body: "体 調が変わった" }]);
     expect(items.map((i) => i.title)).toEqual([added.body, old.body]);
   });
 
@@ -1470,8 +1590,9 @@ describe("通話後の長期記憶の整理", () => {
 
   it.each(["timeout", "http", "invalid"])("25秒の期限切れ・失敗・6件以上でも抽出は返す %s", async (failure) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const deadline = AbortSignal.timeout.bind(AbortSignal);
     const timeout = vi.spyOn(AbortSignal, "timeout");
-    if (failure === "timeout") timeout.mockReturnValueOnce(new AbortController().signal).mockReturnValueOnce(controller.signal);
+    if (failure === "timeout") timeout.mockImplementation(ms => ms === 25_000 ? controller.signal : deadline(ms));
     const { claude, items } = await run(Array.from({ length: 6 }, () => added), AI_CONSENT_VERSION, "test", true, failure);
     expect(timeout).toHaveBeenCalledWith(25_000);
     if (failure === "timeout") expect(claude.mock.calls[0]?.[0].signal).toBe(controller.signal);

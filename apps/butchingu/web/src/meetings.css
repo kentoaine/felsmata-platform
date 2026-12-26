@@ -1,5 +1,23 @@
+.meeting-days { display: flex; flex-wrap: wrap; gap: 20px 16px; }
+.meeting-days > section { flex: 1 1 320px; min-width: 0; display: grid; grid-template-rows: auto 1fr; }
+.meeting-days > section:has(.meeting-card:nth-child(2)) { flex-basis: 100%; }
 .meeting-day { display: flex; align-items: baseline; gap: 10px; margin-block: 4px 12px; }
-.meeting-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.decline-suggestions { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.meetings-page > .decline-suggestions {
+  padding: 16px 20px 8px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface);
+}
+.decline-suggestions header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding-bottom: 8px; }
+.decline-suggestions a {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px;
+  min-height: 48px; padding-block: 8px; border-top: 1px solid var(--line); text-decoration: none;
+}
+.decline-suggestions a:hover { background: var(--surface-2); }
+.decline-suggestions a > span:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; }
+.decline-suggestions time { font-size: var(--caption); color: var(--text-2); }
+.decline-suggestions a small { width: 100%; }
+.decline-suggestions a > span:last-child { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--action); }
+.decline-suggestions svg { flex: none; }
+.meeting-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
 .meeting-card {
   display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 20px; overflow-wrap: anywhere;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
@@ -84,12 +102,6 @@ a.meeting-link:hover { text-decoration: underline; }
 .muripo-writing textarea::placeholder { color: var(--text-2); }
 .muripo-source { font-size: var(--caption); padding: 2px 10px; border-radius: var(--radius-small); background: var(--neutral-soft); }
 .muripo-source.sarashina { background: var(--lavender-soft); }
-@media (max-width: 1100px) {
-  .meeting-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 680px) {
-  .meeting-grid { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 520px) {
   .meeting-editor, .calendar-import, .muripo-editor, .muripo-meeting { padding: 16px; }
   .muripo-controls fieldset { gap: 6px; }

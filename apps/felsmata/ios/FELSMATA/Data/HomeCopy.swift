@@ -4,18 +4,17 @@ import Foundation
 enum HomeCopy {
     static let start = "始める"
     static let startEarly = "今から始める"
-    static let notNow = "今は無理"
-    static let lighter = "軽くする"
+    static let notNow = "今はしない"
+    static let lighter = "軽く"
     static let endRest = "休みを終える"
     static let addTask = "追加する"
     static let seeTasks = "タスクを見る"
     static let retry = "もう一度"
     static let prepared = "資料あり"
     static let more = "続きあり"
-    static let later = "このあと"
+    static let later = "今日のこのあと"
     static let answerByCall = "話して答える"
     static let questionCall = "1つだけ確かめる"
-    static let openCall = "頭の中を話す"
     static let questionBody = "\(questionCall)・30秒"
 
     static func line(for card: NowCard, deadlineAtRisk: Bool = false) -> String {

@@ -7,6 +7,7 @@ import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
 import { indexAfterSave } from "../memory-background";
+import { captureNotes } from "../memory-notes";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
 import { schedulerFor } from "../scheduler";
 
@@ -110,6 +111,9 @@ async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatc
   const profile = await syncCallSettings(c, updated, at, patch.ringForCalls ?? firstCompletion);
   if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(at);
   if (patch.aiConsent?.enabled) indexAfterSave(c);
+  if (patch.lifeContext !== undefined || patch.aiConsent?.enabled || firstCompletion) {
+    await captureNotes(db, c.env, { source: "manual", profile });
+  }
   if (patch.categories && patch.categories.length > 0) {
     await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
   }
@@ -125,6 +129,7 @@ export const profile = new Hono<AppEnv>()
       loadProfile(db, c.var.user.userId),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
     ]);
+    await captureNotes(db, c.env, { source: "manual", profile: me });
     return c.json({ profile: await syncCallSettings(c, me, checkedAt), categories });
   })
   .put("/me", zValidator("json", profilePatch), async (c) => {

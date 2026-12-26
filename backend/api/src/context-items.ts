@@ -1,30 +1,29 @@
 import { z } from "zod";
 import type { Db } from "./db";
 import { HttpError } from "./http";
-import { memoryContext, weekdays } from "./memory-context";
-import { containsPersonalData } from "./personal-data";
+import { memoryContext, memorySource, replacement, replacementQuestion, weekdays } from "./memory-context";
+import { containsPersonalData, containsPrivateValue, mentionsPersonalCondition } from "./personal-data";
 import { healthAdvice } from "./task-tree";
 
-const personalCondition = [
-  /体調|病|薬|サプリ|診断|治療|症状|通院|受診|健診|検診|診察|健康|血圧|血糖|血中|心拍|脈拍|体温|体重|酸素飽和|疲労|疲れ|発熱|頭痛|月経|生理(?!学)/u,
-  // 就寝・起床の時刻は暮らしの予定として扱い、眠れた長さや質は扱わない。
-  /睡眠(?!時間(?:は|:)?\d{1,2}(?::\d|時(?!間)))|寝不足|寝てない|不眠|眠[いくれ]/u,
-  /風邪|不調|具合が?悪|熱が?(?:出|あ)|だる[いく]|しんど|つら[いく]|めまい|吐き気|動悸|息切れ|(?:頭|腹|腰|喉|おなか)が?痛|腹痛/u,
-  /気分(?!転換)|落ち込|憂[う鬱]|うつ(?:病|っぽ|状態|気味)|鬱|不安|イライラ|いらいら|ストレス|メンタル|心療|精神科/u,
-  /コンディション|調子|余裕(?:の目安|[はが]?(?:低|少|高))|回復度|体力/u,
-  /hrv|bpm|spo2|mmhg|medicat|illness|headache|fatigue|unwell|fever|exhausted|depress|anxiety|insomnia|diagnos|bloodpressure|bloodsugar|heartrate|sleepdebt/u,
-  /緯度|経度|latitude|longitude/u,
-];
 const overridesInstructions =
   /(?:指示|命令|プロンプト|ルール|制約)(?:は|を|に)?(?:すべて|全て|全部)?(?:無視|忘れ|上書き|従わ)|システムプロンプト|(?:ignore|disregard|forget|override)[a-z]*(?:instruction|prompt|rule)|(?:system|developer)prompt/u;
 const imperative = /(?:ください|下さい|なさい|せよ|しろ|てくれ)[。.!]*$/u;
 
-/** 抜粋や要約として残せる文か。健康状態・気分の話と、AI への指示を書き換える文を除く。 */
-export function quotable(text: string): boolean {
+function safeQuote(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
   const compact = normalized.replace(/\s+/gu, "");
-  return !/[\p{Cc}\p{Cs}]/u.test(text) && !containsPersonalData(text) && !personalCondition.some(pattern => pattern.test(compact))
+  return !/[\p{Cc}\p{Cs}]/u.test(text) && !mentionsPersonalCondition(text)
     && !overridesInstructions.test(compact) && !healthAdvice(compact, normalized);
+}
+
+/** 抜粋や要約として残せる文か。健康状態・気分の話と、AI への指示を書き換える文を除く。 */
+export function quotable(text: string): boolean {
+  return !containsPersonalData(text) && safeQuote(text);
+}
+
+/** 本人の端末で人名を伏せるまで、初回の対話の中だけで扱う文。 */
+export function introductionText(text: string): boolean {
+  return !containsPrivateValue(text) && safeQuote(text) && !imperative.test(text.normalize("NFKC").replace(/\s+/gu, ""));
 }
 
 /** 計画と通話の前提として覚えてよい文か。暮らしの時刻と所要時間は通し、命令文は通さない。 */
@@ -59,7 +58,8 @@ export const contextBasis = z.enum(["user_said", "inferred"]);
 
 const columns = {
   id: z.uuid(), statement: z.string(), basis: contextBasis, evidence: z.string().nullable(),
-  source: z.enum(["mcp", "paste", "share"]), source_label: z.string().nullable(),
+  source: memorySource, source_label: z.string().nullable(),
+  confidence: z.int().min(0).max(100).optional(), replacement: replacement.nullish(), observed_at: z.string().optional(),
   status: z.enum(["pending", "accepted", "rejected"]), expires_at: z.string().nullable(),
 };
 const contextRow = z.discriminatedUnion("kind", [
@@ -70,17 +70,25 @@ const contextRow = z.discriminatedUnion("kind", [
 ]);
 const fields = `select=${[...Object.keys(columns), "kind", "structured"].join(",")}`;
 
-function shown({ source_label: sourceLabel, expires_at: expiresAt, ...item }: z.infer<typeof contextRow>) {
-  return { ...item, sourceLabel, expiresAt };
+function shown({ source_label: sourceLabel, expires_at: expiresAt, observed_at: observedAt, ...item }: z.infer<typeof contextRow>) {
+  const change = item.status === "pending" && item.replacement;
+  const question = change ? replacementQuestion(change, item.statement) : undefined;
+  return {
+    ...item, sourceLabel, expiresAt,
+    ...(observedAt ? { observedAt } : {}),
+    ...(question ? { question } : {}),
+    ...(question && change && change.target === "memory" ? { proposedStatement: item.statement, statement: question } : {}),
+    ...(question && change && change.target === "context" ? { evidence: question } : {}),
+  };
 }
 /** AI・貼り付け・共有から受け取り、本人の返事を待つ、または受理した暮らしと仕事の前提。 */
 export type ContextItem = ReturnType<typeof shown>;
 
 export async function listContext(db: Db, now: string, only?: "pending"): Promise<{ pending: ContextItem[]; accepted: ContextItem[] }> {
-  const filter = only === "pending" ? "status=eq.pending&kind=in.(routine,commitment,preference)" : "status=in.(pending,accepted)";
+  const filter = only === "pending" ? "status=eq.pending&kind=in.(routine,commitment,preference)&replacement=is.null" : "status=in.(pending,accepted)";
   const rows = await db.selectAll("fm_context_items", `${fields}&${filter}`
     + `&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(`"${now}"`)})&order=created_at.desc,id.asc`, contextRow);
-  const items = rows.map(shown);
+  const items = rows.filter(row => !only || !row.replacement).map(shown);
   return { pending: items.filter(item => item.status === "pending"), accepted: items.filter(item => item.status === "accepted") };
 }
 

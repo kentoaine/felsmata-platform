@@ -33,6 +33,7 @@ struct TaskNodeEditor: View {
     @Environment(\.dismiss) private var dismiss
     let taskID: UUID
     @State var draft: TaskNodeDraft
+    var splitFrom: String?
     let saved: (UUID?) -> Void
     @State private var saving = false
     @State private var message: String?
@@ -44,6 +45,10 @@ struct TaskNodeEditor: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let splitFrom {
+                        Text("「\(splitFrom)」から分けて追加する一歩")
+                            .font(.subheadline).foregroundStyle(Theme.text2)
+                    }
                     TextField("題名", text: $draft.title, axis: .vertical)
                         .lineLimit(1...6)
                         .focused($focused)

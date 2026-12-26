@@ -7,6 +7,8 @@ struct DayDecision: Codable, Equatable {
     var bands: [Span] = []
     var restKnown = true
     var outlooks: [Outlook] = []
+    var alternatives: [Alternative] = []
+    var milestones: [Milestone] = []
     var limitMinutes: Int?
     var usedMinutes: Int?
     var question: Question?
@@ -82,6 +84,14 @@ struct DayDecision: Codable, Equatable {
         var dueDate: Date { Date(timeIntervalSince1970: dueAt / 1000) }
     }
 
+    struct Milestone: Codable, Equatable {
+        let taskId: UUID
+        let goalId: UUID
+        let plannedDay: String?
+        let latestDay: String
+        let slackDays: Int
+    }
+
     struct Question: Codable, Equatable {
         struct Option: Codable, Equatable, Identifiable {
             var id: String
@@ -114,6 +124,8 @@ extension DayDecision {
         bands = try fields.decodeReadable(forKey: .bands)
         restKnown = try fields.decodeIfPresent(Bool.self, forKey: .restKnown) ?? true
         outlooks = try fields.decodeReadable(forKey: .outlooks)
+        alternatives = (try? fields.decodeReadable(forKey: .alternatives)) ?? []
+        milestones = try fields.decodeReadable(forKey: .milestones)
         limitMinutes = try fields.decodeIfPresent(Double.self, forKey: .limitMinutes).map { Int($0) }
         usedMinutes = try fields.decodeIfPresent(Double.self, forKey: .usedMinutes).map { Int($0) }
         question = (try? fields.decodeIfPresent(Question.self, forKey: .question)).flatMap { $0.options.isEmpty ? nil : $0 }
@@ -217,8 +229,10 @@ private struct Readable<Element: Decodable>: Decodable {
     init(from decoder: Decoder) throws { value = try? Element(from: decoder) }
 }
 
-private extension KeyedDecodingContainer {
-    func decodeReadable<Element: Decodable>(forKey key: Key) throws -> [Element] {
-        try decodeIfPresent([Readable<Element>].self, forKey: key)?.compactMap(\.value) ?? []
+extension KeyedDecodingContainer {
+    func decodeReadable<Element: Decodable>(forKey key: Key, required: Bool = false) throws -> [Element] {
+        let rows = required ? try decode([Readable<Element>].self, forKey: key)
+                            : try decodeIfPresent([Readable<Element>].self, forKey: key) ?? []
+        return rows.compactMap(\.value)
     }
 }

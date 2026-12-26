@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { hasAIConsent } from "./ai-consent";
+import { hasAIConsent, MCP_PROPOSAL_EMBEDDING_VERSIONS } from "./ai-consent";
 import { sha256Hex } from "./hash";
 import { withinDeadline } from "./http";
 import { externalField, materialUrl, taskContent } from "./mcp-content";
-import type { ToolContext } from "./mcp-tools";
+import type { McpContext } from "./agent-tools";
 import { profileRow, taskOrigin } from "./models";
 import { cacheRow, embedMissingQueries, hashQueries } from "./query-embeddings";
 import { EMBEDDING_MODEL } from "./sarashina";
@@ -24,7 +24,7 @@ const candidate = z.strictObject({
 export const proposalInput = z.strictObject({
   candidates: candidate.array().min(1).max(10),
 });
-const batch = proposalInput.extend({ candidates: z.unknown().array().min(1).max(10) });
+export const proposalBatch = proposalInput.extend({ candidates: z.unknown().array().min(1).max(10) });
 const outcome = z.discriminatedUnion("status", [
   z.object({ status: z.literal("created"), id: z.uuid() }),
   z.object({ status: z.literal("duplicate"), id: z.uuid() }),
@@ -47,7 +47,7 @@ const contextRow = profileRow.pick({ ai_consent_version: true, ai_consent_at: tr
   titles: z.string().array(), cached: cacheRow.array(),
 });
 
-async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolContext, inputs: string[]) {
+async function proposalQueries({ db, tokenHash, env, reserveQueries }: McpContext, inputs: string[]) {
   if (!env.SARASHINA_API_KEY?.trim()) return;
   const titles = new Set(inputs.map(titleKey).filter(taskContent));
   if (!titles.size) return;
@@ -61,13 +61,13 @@ async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolConte
       if (taskContent(title)) titles.add(title);
     }
     const queries = await hashQueries([...titles]);
-    const values = await embedMissingQueries(env, queries, context.cached, signal, reserveQueries);
+    const authorized = MCP_PROPOSAL_EMBEDDING_VERSIONS.includes(context.ai_consent_version ?? "");
+    const values = authorized ? await embedMissingQueries(env, queries, context.cached, signal, reserveQueries) : [];
     return { model: EMBEDDING_MODEL, hashes: queries.map(q => q.hash), values };
   });
 }
 
-export async function proposeTasks(context: ToolContext, args: Record<string, unknown>) {
-  const { candidates } = batch.parse(args);
+export async function proposeTasks(context: McpContext, { candidates }: z.infer<typeof proposalBatch>) {
   const cleaned = await Promise.all(candidates.map(cleanCandidate));
   const titles = cleaned.flatMap(item => item ? [item.title] : []);
   if (!titles.length) return { results: cleaned.map(() => ({ status: "invalid" })) };
@@ -75,6 +75,5 @@ export async function proposeTasks(context: ToolContext, args: Record<string, un
   const results = await context.db.rpc("fm_mcp_propose_tasks", {
     p_token_hash: context.tokenHash, p_candidates: cleaned, p_queries: queries ?? null,
   }, outcome.array().length(candidates.length));
-  for (const result of results) if (result.status === "created") context.onCreated(result.id);
   return { results };
 }

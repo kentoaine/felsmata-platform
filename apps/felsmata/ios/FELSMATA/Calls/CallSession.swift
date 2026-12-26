@@ -13,17 +13,17 @@ final class CallSession: Identifiable {
         case connecting, talking, wrappingUp, review, failed
     }
 
-    struct StartFailure {
-        let reason: CallFailure
-        let stage: CallStartStage
-        let elapsedMilliseconds: Int64
-    }
+    private enum TranscriptSource { case live, saved }
 
     /// 抽出はモデルの応答待ちで 10 秒を超える。通常の 30 秒では長い通話が切れる。
     static let finishTimeout: TimeInterval = 90
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
     let id = UUID()
     let kind: CallKind
+    let invitation: CallInvitation?
+    let lastFocusAtAnswer: Date?
+    private(set) var shortCall: ShortCall?
+    private(set) var eveningSummary: String?
     private(set) var phase: Phase = .connecting
     private(set) var startFailure: StartFailure?
     var seconds = 0
@@ -33,7 +33,7 @@ final class CallSession: Identifiable {
     private(set) var micOn = true
     private(set) var speakerOn = false
     var items: [ReviewItem] = []
-    var requiresPhoneReview: Bool { items.contains { !$0.canApply || $0.pause != nil } }
+    var requiresPhoneReview: Bool { items.contains { !$0.canApply || $0.pause != nil || $0.needsConfirmation } }
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
     private(set) var degradedNote: String?
@@ -46,44 +46,49 @@ final class CallSession: Identifiable {
     private(set) var noted: [NotedItem] = []
     private(set) var callID: UUID?
 
-    @ObservationIgnored private let store: Store
+    @ObservationIgnored let store: Store
+    @ObservationIgnored private var callBrainToken: String?
+    var hasPendingCallBrain: Bool { callBrainToken != nil }
+    @ObservationIgnored var shortTimeout: Task<Void, Never>?
     @ObservationIgnored private var callKitID: UUID?
     @ObservationIgnored private var conversation: Conversation?
     @ObservationIgnored private var disconnectedDuringStart = false
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
-    @ObservationIgnored private var unfinished: TranscriptRecord?
+    @ObservationIgnored private var unfinished: (record: TranscriptRecord, source: TranscriptSource)?
     @ObservationIgnored var answeredTools = Set<String>()
     @ObservationIgnored var slotTools = CallSlotTools()
 
-    init(kind: CallKind, store: Store, callKitID: UUID? = nil) {
+    init(kind: CallKind, store: Store, callKitID: UUID? = nil, invitation: CallInvitation? = nil) {
         self.kind = kind
+        self.invitation = invitation
+        lastFocusAtAnswer = store.focusTracker.lastStart
+        shortCall = invitation?.shortCall
         self.store = store
         self.callKitID = callKitID
     }
 
     /// まとめは済んだが、まだ確かめていない項目を出し直す。
-    init(reviewing pending: PendingReview, store: Store) {
-        kind = CallKind(rawValue: pending.call.kind) ?? .manual
-        self.store = store
+    convenience init(reviewing pending: PendingReview, store: Store) {
+        self.init(kind: CallKind(rawValue: pending.call.kind) ?? .manual, store: store)
         phase = .review
         callID = pending.call.id
         items = store.reviewItems(pending.items, for: pending.call)
     }
 
     /// まとめが済んでいない通話を、端末に残した記録からやり直す。
-    init(resuming record: TranscriptRecord, store: Store) {
-        kind = .manual
-        self.store = store
+    convenience init(resuming record: TranscriptRecord, store: Store) {
+        self.init(kind: .manual, store: store)
         phase = .wrappingUp
         callID = UUID(uuidString: record.callId)
         noted = record.noted ?? []
-        unfinished = record
+        unfinished = (record, .saved)
     }
 
     func owns(callKitID id: UUID) -> Bool { callKitID == id }
 
-    func start(requestMicrophone: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
+    func start(requestMicrophone: () async -> Bool) async {
         let started = ContinuousClock.now
+        scheduleShortEnd(started: started)
         var stage = CallStartStage.microphone
         do {
             guard await requestMicrophone() else { throw CallFailure.micDenied }
@@ -99,15 +104,17 @@ final class CallSession: Identifiable {
             }
             stage = .api
             await store.ensureLookahead(now: .now)
-            let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", store.callStartInput(kind: kind))
             guard phase == .connecting else { return }
-            callID = response.callId
-            slotTools = CallSlotTools(context: response.slotContext)
+            let input = store.callStartInput(kind: kind, invitation: invitation)
+            let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", input)
+            guard phase == .connecting else { return }
+            prepareCall(response)
+            scheduleShortEnd(started: started)
             stage = .voice
             ElevenLabs.configure(.init(logLevel: .error, debugMode: false))
             LiveKitSDK.disableLogging()
             let conversation = try await ElevenLabs.startConversation(auth: .conversationToken(response.conversationToken),
-                                                                      config: configuration(variables: response.variables, started: started))
+                                                                      config: configuration(response: response, started: started))
             guard phase == .connecting else {
                 await conversation.endConversation()
                 return
@@ -118,16 +125,30 @@ final class CallSession: Identifiable {
                 return
             }
             self.conversation = conversation
-            observe(conversation)
-            if let callKitID { CallKitService.shared.reportConnected(callKitID) }
+            subscriptions = observe(conversation) { [weak self] in self?.aiTalking = $0 }
+            if invitation == nil, let callKitID { CallKitService.shared.reportConnected(callKitID) }
             phase = .talking
+            scheduleShortEnd(started: started, connected: .now)
         } catch {
             guard phase == .connecting else { return }
             failStart(CallFailure.classify(error, at: stage), at: stage, since: started)
         }
     }
 
+    func prepareCall(_ response: CallStartResponse) {
+        callID = response.callId
+        slotTools = CallSlotTools(context: response.slotContext)
+        callBrainToken = response.callBrainToken
+        if let subject = response.shortCallKind { shortCall = ShortCall(rawValue: subject) ?? .unknown }
+        if kind == .evening {
+            eveningSummary = response.voiceVariables["verified_plan_summary"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
     private func failStart(_ reason: CallFailure, at stage: CallStartStage, since started: ContinuousClock.Instant) {
+        shortTimeout?.cancel()
+        shortTimeout = nil
+        callBrainToken = nil
         let milliseconds = Int64(started.duration(to: .now) / .milliseconds(1))
         startFailure = StartFailure(reason: reason, stage: stage, elapsedMilliseconds: milliseconds)
         phase = .failed
@@ -138,18 +159,7 @@ final class CallSession: Identifiable {
         if let callKitID { CallKitService.shared.end(callKitID) }
     }
 
-    private func configuration(variables: [String: String], started: ContinuousClock.Instant) -> ConversationConfig {
-        ConversationConfig(
-            conversationOverrides: .init(textOnly: false),
-            dynamicVariables: variables,
-            onDisconnect: { [weak self] _ in Task { @MainActor in await self?.voiceDisconnected(since: started) } },
-            startupConfiguration: .init(agentReadyTimeout: 15),
-            audioConfiguration: .init(recordingAlwaysPrepared: false),
-            onAgentResponse: { [weak self] text, _ in Task { @MainActor in self?.append(text, fromAI: true) } },
-            onUserTranscript: { [weak self] text, _ in Task { @MainActor in self?.append(text, fromAI: false) } })
-    }
-
-    private func voiceDisconnected(since started: ContinuousClock.Instant) async {
+    func voiceDisconnected(since started: ContinuousClock.Instant) async {
         if phase == .connecting {
             disconnectedDuringStart = true
         } else if phase == .talking, conversation?.conversationMetadata == nil, lines.isEmpty {
@@ -161,40 +171,18 @@ final class CallSession: Identifiable {
         }
     }
 
-    private func observe(_ conversation: Conversation) {
-        conversation.$agentState
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in self?.aiTalking = state == .speaking }
-            .store(in: &subscriptions)
-        conversation.$pendingToolCalls
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak conversation] calls in
-                guard let self, let conversation else { return }
-                for call in calls {
-                    self.receiveTool(id: call.toolCallId, name: call.toolName, parameters: call.parametersData,
-                                     expectsResponse: call.expectsResponse) { reply in
-                        try await conversation.sendToolResult(for: call.toolCallId, result: reply.text, isError: reply.isError)
-                    } complete: {
-                        conversation.markToolCallCompleted(call.toolCallId)
-                    }
-                }
-            }
-            .store(in: &subscriptions)
-    }
-
-    /// backend の calls.ts（MAX_NOTED_ITEMS・題名・transcript の max）と同じ。
-    static let notedLimit = 30
-    static let notedTitleLimit = 200
-    static let notedTimeLimit = 40
-    static let transcriptLimit = 40_000
-
     func keepNote(_ item: NotedItem, group: ReviewGroup) -> Bool {
-        let existing = noted.firstIndex { $0.group == item.group && $0.title == item.title }
+        if let candidate = item.candidateId, noted.contains(where: { $0.candidateId == candidate }) { return true }
+        let existing = noted.firstIndex { $0.group == item.group && $0.title == item.title && $0.candidateId == nil }
         guard existing != nil || noted.count < Self.notedLimit else { return false }
         if group == .plan, let start = item.startAt {
             slotTools.reserve(start: start, rest: item.title == "休息")
         }
         if let existing {
+            if item.candidateId != nil {
+                noted[existing] = item
+                return true
+            }
             if let due = item.dueAt { noted[existing].dueAt = due }
             if noted[existing].startAt == nil { noted[existing].startAt = item.startAt }
             return true
@@ -204,7 +192,7 @@ final class CallSession: Identifiable {
         return true
     }
 
-    private func append(_ text: String, fromAI: Bool) {
+    func append(_ text: String, fromAI: Bool) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, phase == .talking || phase == .connecting else { return }
         withAnimation(.easeOut(duration: 0.28)) { lines.append(CallLine(fromAI: fromAI, text: trimmed)) }
@@ -218,42 +206,55 @@ final class CallSession: Identifiable {
 
     func toggleSpeaker() {
         speakerOn.toggle()
+        guard conversation != nil else { return }
         try? AVAudioSession.sharedInstance().overrideOutputAudioPort(speakerOn ? .speaker : .none)
     }
 
     func hangUp() async {
         guard phase == .talking || phase == .connecting else { return }
         let wasTalking = phase == .talking
+        shortTimeout?.cancel()
+        shortTimeout = nil
         phase = .wrappingUp
+        let wasPrompt = wasTalking && shortCall == .action && store.activeCall === self
+        if shortCall != nil { store.closeCall(self) }
+        defer { if wasPrompt { returnFromShortCall() } }
         subscriptions.removeAll()
         let conversationID = conversation?.conversationMetadata?.conversationId
+        if let callKitID { CallKitService.shared.end(callKitID) }
+        if wasTalking, let callID, !lines.isEmpty || !noted.isEmpty {
+            let transcript = lines.map { "\($0.fromAI ? "キャラクター" : "本人"): \($0.text)" }.joined(separator: "\n")
+            let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
+            do { try store.database.save(record, callBrainToken: callBrainToken) }
+            catch { Self.logger.error("transcript_save_failed") }
+            unfinished = (record, .live)
+        }
         await conversation?.endConversation()
         conversation = nil
-        CallKitService.shared.end(callKitID)
-        guard wasTalking, let callID, !lines.isEmpty || !noted.isEmpty else {
+        guard unfinished != nil else {
+            callBrainToken = nil
             phase = lines.isEmpty ? .failed : .review
             return
         }
-        let transcript = lines.map { "\($0.fromAI ? "キャラクター" : "本人"): \($0.text)" }.joined(separator: "\n")
-        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
-        do {
-            try store.database.save(record)
-        } catch {
-            Self.logger.error("transcript_save_failed")
-        }
-        unfinished = record
         await finish()
     }
 
     /// 通話の記録を送り、拾ったものを受け取る。失敗しても記録は端末に残り、同じ内容でやり直せる。
     func finish() async {
-        guard let callID, let unfinished else { return }
+        guard let callID, let (record, source) = unfinished,
+              store.summarizingCallIDs.insert(record.callId).inserted else { return }
+        defer { store.summarizingCallIDs.remove(record.callId) }
         phase = .wrappingUp
+        var latest: PendingReview?
         do {
-            let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
-                                        transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit))
+            let marker = try source == .saved ? store.database.callBrainToken(for: record.callId) : callBrainToken
+            let input = CallFinishInput(conversationId: record.conversationId, noted: noted,
+                                        transcript: record.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: marker)
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
+            guard store.summarizingCallIDs.contains(record.callId) else { callBrainToken = nil; return }
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
+            store.checkAgreements(callID: callID, at: record.at, notes: noted, reviewed: items)
+            if finished.call.id == callID { latest = store.keepCallResult(finished, reviewed: items, at: record.at) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil
@@ -264,7 +265,7 @@ final class CallSession: Identifiable {
             finishFailure = note
             Self.logger.error("finish_failed note=\(note, privacy: .public)")
         }
-        await store.refreshCalls()
+        await store.refreshCalls(including: latest)
         phase = .review
     }
 
@@ -275,6 +276,7 @@ final class CallSession: Identifiable {
         } catch {
             Self.logger.error("transcript_remove_failed")
         }
+        callBrainToken = nil
         unfinished = nil
     }
 
@@ -284,23 +286,17 @@ final class CallSession: Identifiable {
         items[index].pause = nil
     }
 
-    /// 項目がサーバーで変わっていたら読み直す。文字起こしが端末に残っていればまとめ直し、無ければ確かめていない項目を取り直す。
     private func reloadItems() async {
-        guard unfinished == nil, let callID else { return await finish() }
-        let pending = try? await store.api.pendingCalls()
-        if let latest = pending?.calls.first(where: { $0.call.id == callID }) {
-            items = store.reviewItems(latest.items, for: latest.call) + items.filter { $0.localBlock != nil }
-        }
+        guard let callID else { return }
+        if unfinished != nil && !items.contains(where: { $0.group == .memory }) { return await finish() }
+        do { items = try await store.refreshedReview(callID: callID, keeping: items) }
+        catch { applyFailure = "確認を読み込めませんでした" }
     }
 
     /// やり直さずに、端末に残した記録を消す。
     func discard() async {
-        guard let callID else { return }
-        do {
-            try store.database.removeTranscript(callId: callID)
-        } catch {
-            Self.logger.error("transcript_remove_failed")
-        }
+        guard let callID, !store.summarizingCallIDs.contains(callID.uuidString) else { return }
+        forgetTranscript(callID)
         await store.refreshCalls()
     }
 
@@ -310,11 +306,14 @@ final class CallSession: Identifiable {
               !isApplying, !selectionLocked, !hasApplied else { return }
         isApplying = true
         defer { isApplying = false }
-        let sent = try? await store.api.applyCall(callID, accepting: [])
-        if sent == nil { Self.logger.error("skip_failed") } else {
+        applyFailure = nil
+        do {
+            _ = try await store.api.applyCall(callID, accepting: [])
             hasApplied = true
+            store.removeLocalReview(callID)
             forgetTranscript(callID)
-        }
+        } catch APIClient.Failure.server(409, _) { return await reloadItems() }
+        catch { applyFailure = "返事を確認できませんでした" }
         await store.refreshCalls()
     }
 
@@ -334,18 +333,18 @@ final class CallSession: Identifiable {
                     return false
                 }
                 acceptedReview = (selection, response)
-            } catch {
-                if (error as? APIClient.Failure) == .server(status: 409, code: "conflict"),
-                   items.contains(where: { $0.on && $0.isProgress }) {
+            } catch APIClient.Failure.server(409, let code) {
+                if code == "conflict", items.contains(where: { $0.on && $0.isProgress }),
+                   !items.contains(where: { $0.on && $0.memoryChange != nil }) {
                     for index in items.indices where items[index].isProgress { items[index].on = false }
                     applyFailure = "作業の状態が変わったため、進み具合の選択を外しました。ほかの項目を確認してください。"
                 } else {
-                    applyFailure = APIClient.Failure.note(for: error)
-                    if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") {
-                        await reloadItems()
-                        for index in items.indices where items[index].isProgress { items[index].pause?.selected = false }
-                    }
+                    await reloadItems()
+                    for index in items.indices where items[index].isProgress { items[index].pause?.selected = false }
                 }
+                return false
+            } catch {
+                applyFailure = APIClient.Failure.note(for: error)
                 return false
             }
         }
@@ -363,6 +362,7 @@ final class CallSession: Identifiable {
             applyFailure = "時間の設定を保存できませんでした。もう一度お試しください"
             return false
         }
+        store.removeLocalReview(callID)
         forgetTranscript(callID)
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
@@ -384,10 +384,11 @@ final class CallSession: Identifiable {
     }
 
     #if DEBUG
-    convenience init(sampleLines: [CallLine], notes: [NotedItem], store: Store, talking: Bool = false, failure: String? = nil) {
-        self.init(kind: .manual, store: store)
+    convenience init(sampleLines: [CallLine], notes: [NotedItem], store: Store, talking: Bool = false,
+                     failure: String? = nil, kind: CallKind = .manual, invitation: CallInvitation? = nil) {
+        self.init(kind: invitation?.kind ?? kind, store: store, invitation: invitation)
         callID = UUID()
-        seconds = 185
+        seconds = shortCall == nil ? 185 : 0
         caught = [.task, .plan, .task, .memory]
         noted = notes
         lines = sampleLines

@@ -41,10 +41,10 @@ final class ContextIntake {
     var share = Draft()
     fileprivate(set) var shared: [SharedInbox.Entry] = []
     fileprivate(set) var pending: [ContextItem] = []
+    var introductions: [UUID: AgentIntroduction] = [:]
     fileprivate(set) var replying: UUID?
     fileprivate(set) var failedReply: UUID?
-    /// 文章から何かを受け取った回数。タスク画面はこれを見て、届いた物が見える位置に戻る。
-    fileprivate(set) var receipts = 0
+    var firstReview: [UUID]?
     @ObservationIgnored fileprivate var revision = 0
 
     subscript(source: Source) -> Draft {
@@ -88,10 +88,9 @@ extension Store {
             return
         }
         intake[source] = ContextIntake.Draft()
-        intake.receipts += 1
         if intake.presented == source {
             intake.presented = nil
-            tab = .tasks
+            if !needsOnboarding { openConfirmations() }
         }
         await refreshPlan()
     }
@@ -105,7 +104,7 @@ extension Store {
     /// 受け取った件数。送れなかったときは文章を残して nil。
     private func ingest(_ source: ContextIntake.Source, now: Date) async -> Int? {
         let draft = intake[source]
-        guard profile?.allowsAdditionalAI == true, draft.canSend else { return nil }
+        guard let owner = profile?.userId, profile?.allowsAdditionalAI == true, draft.canSend else { return nil }
         guard !draft.containsPersonalData else {
             intake[source].phase = .personalData
             return nil
@@ -114,9 +113,18 @@ extension Store {
         do {
             let input = IngestionInput(text: draft.body, source: source.rawValue, now: now)
             let response: IngestionResponse = try await api.send("POST", "/v1/ingestions", input, timeout: 60)
+            guard !schedulingStopped, profile?.userId == owner, profile?.allowsAdditionalAI == true else {
+                intake[source].phase = .failed
+                return nil
+            }
             let items = response.context.compactMap(ContextItem.init)
             mergeTasks(response.tasks)
             intake.add(items)
+            if source == .paste, needsOnboarding, !response.tasks.isEmpty || !items.isEmpty {
+                let tasks = response.tasks.filter { $0.status == "inbox" }.map(\.id)
+                let context = items.filter { !$0.needsTime }.map(\.id)
+                intake.firstReview = Array((tasks + context).prefix(5))
+            }
             return response.tasks.count + items.count
         } catch APIClient.Failure.server(422, "personal_data") {
             intake[source].phase = .personalData
@@ -142,6 +150,8 @@ extension Store {
     /// 端末の記録を消すときとログアウトのときに、渡しかけの文章も残さない。
     func eraseIntake() throws {
         IntroductionReceipts(owner: database.owner)?.clear()
+        intake.introductions.removeAll()
+        intake.firstReview = nil
         intake.paste = ContextIntake.Draft()
         intake.share = ContextIntake.Draft()
         intake.shared = []
@@ -162,39 +172,81 @@ extension Store {
 
 extension Store {
     /// 確認待ちを読み直す。端末に置き終えてサーバーへの返事だけ届いていない物は、聞き直さずに返事を送り直す。
-    func refreshContext() async {
+    func refreshContext(introduced: [AgentIntroduction.Item] = [], afterConflict stale: ContextItem? = nil) async {
         let revision = intake.revision
-        guard let response: ContextResponse = try? await api.get("/v1/context"), revision == intake.revision else { return }
-        let items = response.pending.compactMap(ContextItem.init)
-        let placed = Set(lifeBlocks.map(\.id))
-        intake.pending = items.filter { !placed.contains($0.id) }
-        for item in items where placed.contains(item.id) {
+        let owner = profile?.userId
+        guard let response: ContextResponse = try? await api.get("/v1/context"), revision == intake.revision,
+              !schedulingStopped, owner == profile?.userId else { return }
+        if let stale, let accepted = response.accepted?.first(where: { $0.id == stale.id && $0.status == "accepted" }) {
             do {
-                try await sendReply(to: item, accept: true, time: nil)
+                _ = try applyReplacement(stale, saved: accepted, time: nil)
+            } catch {
+                Self.logger.error("context_replacement_failed")
+            }
+        }
+        let items = response.pending.compactMap { row -> ContextItem? in
+            guard let linked = introduced.first(where: { $0.pendingContextId == row.id }) else { return ContextItem(row) }
+            var candidate = row
+            candidate.replacement = row.replacement ?? linked.replacement
+            candidate.question = row.question ?? linked.question
+            return ContextItem(candidate)
+        }
+        let placed = Set(lifeBlocks.map(\.id))
+        let visible = items.filter { !placed.contains($0.id) || $0.replacement != nil || $0.id == stale?.id }
+        let linked = Set(introduced.compactMap(\.pendingContextId))
+        intake.pending = visible.filter { linked.contains($0.id) } + visible.filter { !linked.contains($0.id) }
+        for item in items where placed.contains(item.id) && item.replacement == nil && item.id != stale?.id && item.id != intake.replying {
+            do {
+                _ = try await sendReply(to: item, accept: true, time: nil)
+            } catch APIClient.Failure.server(409, _) {
+                if stale == nil { await refreshContext(afterConflict: item) }
+                return
             } catch {
                 Self.logger.error("context_reply_pending")
             }
         }
     }
 
-    /// 端末の時間帯を先に直し、それからサーバーに返す。どちらかで止まっても候補は残り、同じ操作でやり直せる。
-    /// `time` は、時刻の届いていない予定に本人が入れた時間帯。
     func reply(to item: ContextItem, accept: Bool, time: LifeBlock? = nil) async {
-        guard intake.replying == nil else { return }
+        guard intake.replying == nil, intake.pending.contains(item), !schedulingStopped else { return }
         intake.replying = item.id
         intake.failedReply = nil
-        let replanning: Task<Void, Never>?
+        let owner = profile?.userId
+        defer { intake.replying = nil }
+        var replanning: Task<Void, Never>?
         do {
-            replanning = try place(item, accept: accept, time: time)
-            try await sendReply(to: item, accept: accept, time: time)
+            if item.replacement == nil { replanning = try place(item, accept: accept, time: time) }
+            let saved = try await sendReply(to: item, accept: accept, time: time)
+            guard !schedulingStopped, profile?.userId == owner else { return }
+            if let saved { replanning = try applyReplacement(item, saved: saved, time: time) }
+        } catch APIClient.Failure.server(409, _) {
+            guard !schedulingStopped, profile?.userId == owner else { return }
+            await refreshContext(afterConflict: item)
+            await refreshPlan()
+            return
         } catch {
-            intake.replying = nil
             intake.failedReply = item.id
             return
         }
         intake.remove(item.id)
-        intake.replying = nil
         if let replanning { await replanning.value } else if accept { await refreshPlan() }
+    }
+
+    private func applyReplacement(_ item: ContextItem, saved: ContextItemDTO, time: LifeBlock?) throws -> Task<Void, Never>? {
+        guard let change = item.replacement else { return nil }
+        guard saved.id == item.id, saved.status == "accepted", saved.replacement == change else {
+            throw APIClient.Failure.server(status: 409, code: "context_changed")
+        }
+        switch change.target {
+        case .memory:
+            try memory.remember(changes: [.init(before: change.before, beforeID: change.id)])
+            return nil
+        case .context:
+            guard let block = saved.block(for: item.kind, name: item.statement) ?? time ?? item.block, block.id == item.id else {
+                throw LifeSettingsError.invalidSchedule
+            }
+            return try saveLifeBlock(block, replacing: change.id)
+        }
     }
 
     /// 候補と時間帯は同じ ID なので、何度行っても1つにしかならない。
@@ -233,9 +285,12 @@ extension Store {
 
     func placedBlock(for item: ContextItem) -> LifeBlock? { lifeBlocks.first { $0.id == item.id } }
 
-    private func sendReply(to item: ContextItem, accept: Bool, time: LifeBlock?) async throws {
+    private func sendReply(to item: ContextItem, accept: Bool, time: LifeBlock?) async throws -> ContextItemDTO? {
         let answered = accept && item.needsTime ? time ?? placedBlock(for: item) : nil
-        try await api.send("POST", "/v1/context/\(item.id.uuidString)/reply",
-                           ContextReplyInput(accept: accept, structured: answered.map(ContextItemDTO.Structured.init)))
+        let path = "/v1/context/\(item.id.uuidString)/reply"
+        let input = ContextReplyInput(accept: accept, structured: answered.map(ContextItemDTO.Structured.init))
+        if accept && item.replacement != nil { return try await api.send("POST", path, input) }
+        try await api.send("POST", path, input)
+        return nil
     }
 }

@@ -9,6 +9,7 @@ struct FocusSessionLog: Codable, Equatable {
     /// 分けられる行動を、続けて取り組む上限。
     static let partMinutes = 50
     static let breakSeconds: TimeInterval = 5 * 60
+    static let quietWhileWaiting = focusSeconds + breakSeconds
     static let maximumSession: TimeInterval = 4 * 3600
     static let deliveryWindow: TimeInterval = 24 * 3600
 
@@ -93,6 +94,16 @@ struct FocusSessionLog: Codable, Equatable {
             }
         }
 
+        var avoidCallsUntil: Date? {
+            switch phase {
+            case .working, .resting: return deadline
+            case .paused: return pausedAt.map { min(limit, $0.addingTimeInterval(quietWhileWaiting)) }
+            case .focusEnded: return focusUntil.addingTimeInterval(quietWhileWaiting)
+            case .breakEnded: return restUntil?.addingTimeInterval(quietWhileWaiting)
+            case .completed: return nil
+            }
+        }
+
         func remaining(at now: Date) -> Int {
             let value: TimeInterval
             switch phase {
@@ -123,7 +134,7 @@ struct FocusSessionLog: Codable, Equatable {
 
     private(set) var session: Session?
     private(set) var pending: [Entry] = []
-    private var lastStart: Date?
+    private(set) var lastStart: Date?
 
     var canStart: Bool { session == nil || (session?.phase == .completed && session?.needsActionSave == false) }
 

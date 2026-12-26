@@ -3,11 +3,16 @@ import { Send } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ApiRequestError } from "./api";
 import { channelLabel, connectionStates, connectorProblem, connectors, labels, providers,
-  type Connection, type MessageTarget, type Provider, type SendResult } from "./connectors";
+  type Connection, type MeetingMessage, type MessageTarget, type Provider, type SendResult } from "./connectors";
 import type { MuripoDestinationProps } from "./MuripoEditor";
 
 type List = { rows: Connection[]; limits: Record<Provider, number>; selected?: Provider };
-type Attempt = { sendId: string; revision: number; text: string; result: SendResult };
+type Attempt = MeetingMessage & { revision: number; result: SendResult };
+const attendanceNotice = {
+  decline: "送信すると出欠は「欠席」になります。",
+  reschedule: "送信すると元の時間は「欠席」になります。",
+  async: "送信すると出欠は「非同期」になります。",
+};
 
 function available(row: Connection): row is MessageTarget {
   return row.status === "active" && !!row.channel_name?.trim();
@@ -32,7 +37,7 @@ function useWaitSeconds(until = 0) {
   return seconds;
 }
 
-export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDestinationProps) {
+export function MuripoDestination({ meeting, userId, kind, text, disabled, actions, onSent }: MuripoDestinationProps) {
   const { groupId } = meeting;
   const [listing, setList] = useState<List | "forbidden" | "failed">();
   const list = typeof listing === "object" ? listing : undefined;
@@ -46,7 +51,7 @@ export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDe
   const previous = selected && attempts[selected.provider];
   const sameTarget = previous && target && previous.revision === target.revision;
   const result = sameTarget || previous?.result.status === "changed" ? previous?.result : undefined;
-  const same = sameTarget && previous.text === text;
+  const same = sameTarget && previous.text === text && previous.kind === kind;
   const repeat = same && result?.status === "sent";
   const seconds = useWaitSeconds(previous?.result.status === "waiting" ? previous.result.until : 0);
   const limit = target && list ? list.limits[target.provider] : 0;
@@ -75,11 +80,13 @@ export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDe
     setBusy(true);
     setConfirmed(undefined);
     try {
-      const reply = await connectors.send(groupId, target, text, sendId);
+      const message = { sendId, meetingId: meeting.id, kind, text };
+      const reply = await connectors.send(groupId, target, message, userId);
       if (reply.status === "changed") {
         setList(data => typeof data === "object" ? { ...data, rows: data.rows.map(row => row.provider === provider ? reply.current : row) } : data);
       }
-      setAttempts(sent => ({ ...sent, [provider]: { sendId, revision, text, result: reply } }));
+      setAttempts(sent => ({ ...sent, [provider]: { ...message, revision, result: reply } }));
+      if (reply.status === "sent") onSent();
     } finally {
       sending.current = false;
       setBusy(false);
@@ -128,7 +135,7 @@ export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDe
       <Link to={`/t/${encodeURIComponent(groupId)}/connectors`} target="_blank" rel="noreferrer">コネクタを開く</Link>{retry}
     </div>}
     {target && (length > limit ? <p role="alert">{labels[target.provider]} の本文は {limit} 文字までです。{length - limit} 文字減らしてください。</p>
-      : <small>文面と送り先を確認してください。Bot が文頭にあなたの表示名を付けます。</small>)}
+      : <small>{attendanceNotice[kind]}表示名と会議名・日時も送ります。</small>)}
     {feedback}
     {actions(target && <button className="primary" disabled={blocked} onClick={() => void send()}>
       <Send aria-hidden="true" />{channel} に送る</button>)}

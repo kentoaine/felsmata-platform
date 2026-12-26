@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 
 /// 端末から読むもの。テストとプレビューでは固定の値に差し替える。
@@ -11,6 +12,8 @@ struct DeviceSources {
     var now: () -> Date = { .now }
     var cycleStarts: (_ now: Date) async -> [String] = { _ in [] }
     var sharedInbox: SharedInbox?
+    var requestCalendar: () async -> Bool = { false }
+    var requestMicrophone: () async -> Bool = { false }
 
     static let live = DeviceSources(
         healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
@@ -22,5 +25,7 @@ struct DeviceSources {
         locationAvailable: { PlaceReader.shared.hasPermission },
         calendarAvailable: { CalendarReader.isAuthorized },
         cycleStarts: { now in (try? await CycleReader().cycleStarts(now: now)) ?? [] },
-        sharedInbox: .standard)
+        sharedInbox: .standard,
+        requestCalendar: { await CalendarReader().requestAccess() },
+        requestMicrophone: { await AVAudioApplication.requestRecordPermission() })
 }

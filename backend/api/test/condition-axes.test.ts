@@ -67,28 +67,33 @@ describe("通話に渡す余裕の目安のメモ", () => {
     {
       label: "睡眠が短めの日",
       day: { level: "steady", score: 60, axes: { sleep: "low", recovery: "mid", schedule: "high" } },
-      note: "今日の余裕の目安はいつもどおり。目安を下げているのは、睡眠がふだんより短めなこと。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      note: "今日の余裕の目安はいつもどおり。余裕の目安や理由も話さず、体調やその原因は断定しない。",
+    },
+    {
+      label: "睡眠と回復が低い日",
+      day: { level: "low", score: 26, axes: { sleep: "low", recovery: "low", schedule: "mid" } },
+      note: "今日の余裕の目安は低め。余裕の目安や理由も話さず、体調やその原因は断定しない。",
     },
     {
       label: "回復と予定が下げている日",
       day: { level: "low", score: 30, axes: { sleep: "mid", recovery: "low", schedule: "low" } },
-      note: "今日の余裕の目安は低め。目安を下げているのは、心拍の記録からみた回復の傾向がふだんより低めなことと、予定がほぼ埋まっていること。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      note: "今日の余裕の目安は低め。余裕の目安や理由も話さず、体調やその原因は断定しない。",
     },
     {
       label: "睡眠が長めの日",
       day: { level: "good", score: 82, axes: { sleep: "high", recovery: "mid", schedule: "mid" } },
-      note: "今日の余裕の目安は高め。目安を上げているのは、睡眠がふだんより長めなこと。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      note: "今日の余裕の目安は高め。余裕の目安や理由も話さず、体調やその原因は断定しない。",
     },
     {
       label: "どの軸も真ん中の日",
       day: { level: "steady", score: 62, axes: { sleep: "mid", recovery: null, schedule: "mid" } },
-      note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      note: "今日の余裕の目安はいつもどおり。余裕の目安や理由も話さず、体調やその原因は断定しない。",
     },
   ] satisfies { label: string; day: Pick<DayPlanInput, "level" | "score" | "axes">; note: string }[])("$label", async ({ day, note }) => {
     const result = await noteFor({ ...base, ...day });
     expect(result.note).toBe(note);
     expect(result.note).not.toMatch(/[0-9０-９]/u);
-    expect(result.note).not.toContain("ストレス");
+    expect(result.note).not.toMatch(/睡眠|心拍|回復|予定が|ストレス/u);
   });
 });
 

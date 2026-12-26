@@ -3,9 +3,9 @@ import SwiftUI
 struct HomeView: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var popped = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var cheering = false
+    @State private var scrollPosition = ScrollPosition()
     @State private var showsWholeDay = false
     @State private var showsIntroduction = false
 
@@ -17,94 +17,56 @@ struct HomeView: View {
     }
 
     var body: some View {
-        // 待つ・休むの残りは時計だけで進むので、1分ごとに読み直す。
+        let canRead = scenePhase == .active && !showsIntroduction && !store.showsSettings
+            && store.tab == .home && store.activeCall == nil && !store.showsConfirmations
         TimelineView(.everyMinute) { _ in
             let card = store.nowCard
-            let question = store.question
-            // 通知から開いた質問は、探さずに答えられるよう一番上に置く。
-            let opened = question.map { $0.id == store.openedQuestion } ?? false
             ScrollView {
-                VStack(spacing: 0) {
-                    header
-                    character(for: card)
-                    VStack(spacing: 12) {
-                        if opened, let question { QuestionCard(question: question) }
-                        NowCardView(card: card)
-                        if case .clear(false) = card, store.tasks.isEmpty, store.inbox.isEmpty {
-                            Button { showsIntroduction = true } label: {
-                                Label("いつものAIから始める", systemImage: "laptopcomputer")
-                                    .font(.subheadline.weight(.semibold))
-                                    .frame(minHeight: 44)
-                            }
-                            .accessibilityIdentifier("home-agent-introduction")
-                        }
-                        TaskHorizonView()
-                        if !opened, let question { QuestionCard(question: question) }
-                        if question == nil, let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
-                           store.maySuggest(prompt.start, at: store.sources.now()),
-                           prompt.start.taskID != card.piece?.taskId || prompt.start.nodeID != card.piece?.actionId {
-                            PlaceSuggestionCard(prompt: prompt)
-                        }
+                VStack(spacing: 12) {
+                    ScreenHeader(title: cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil),
+                                 date: today, character: cheering ? "full_cheer" : card.character)
+                    CallPromptNotice(canRead: canRead && !store.showsFocus && !store.showsCapacity && !store.showsAIIntroduction)
+                    CallSyncFailure()
+                    if let prompt = store.startPrompt { StartPromptCard(prompt: prompt) }
+                    #if DEBUG
+                    if let reminder = store.sampleReminder {
+                        SampleStartNotice(reminder: reminder)
+                    } else {
+                        todayAction(card)
                     }
+                    #else
+                    todayAction(card)
+                    #endif
                     laterToday(after: card)
-                        .padding(.top, 24)
+                    UpcomingView()
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)
             }
+            .scrollPosition($scrollPosition)
+            .padding(.bottom, 8)
+            .onChange(of: canRead ? store.startPrompt?.target : nil, initial: true) { _, target in
+                if target != nil { scrollPosition.scrollTo(edge: .top) }
+            }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: card)
             .task(id: card.changesAt) { await waitForChange(at: card.changesAt) }
-            .id(store.openedQuestion)
         }
         .scrollIndicators(.hidden)
         .screenBackground()
-        .refreshable { await store.load() }
+        .refreshable {
+            await store.load()
+            if canRead { await AgentIntroductionSession(store: store).refreshPending() }
+        }
+        .task(id: canRead) {
+            if canRead { await AgentIntroductionSession(store: store).refreshPending() }
+        }
         .sheet(isPresented: $showsIntroduction) { AgentIntroductionSheet() }
         .onChange(of: store.cheerCount) { cheer() }
     }
 
-    private var header: some View {
-        HStack {
-            Text(today)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.text2)
-                .monospacedDigit()
-            Spacer(minLength: 0)
-            SettingsButton()
-        }
-    }
-
-    private func character(for card: NowCard) -> some View {
-        let line = cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil)
-        return VStack(spacing: 0) {
-            BubbleText(text: line)
-                .id(line)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
-            Button { store.tab = .call } label: {
-                Image(cheering ? "full_cheer" : card.character)
-                    .resizable()
-                    .scaledToFit()
-                    .containerRelativeFrame(.vertical) { length, _ in
-                        typeSize.isAccessibilitySize ? 136 : min(204, max(144, length * 0.28))
-                    }
-                    .scaleEffect(popped ? 1.05 : 1)
-                    .offset(y: popped ? -8 : 0)
-                    .background(Theme.glow.frame(width: 340, height: 340).allowsHitTesting(false))
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "waveform")
-                            .font(.headline)
-                            .foregroundStyle(Theme.action)
-                            .frame(width: 44, height: 44)
-                            .background(Theme.surface, in: Circle())
-                    }
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("通話画面を開く")
-            .accessibilityHint("次の画面で通話を始められます")
-            .accessibilityIdentifier("home-open-call")
-        }
-        .padding(.vertical, 8)
+    @ViewBuilder private func todayAction(_ card: NowCard) -> some View {
+        CapacityStrip()
+        TodayDecision(card: card, showsIntroduction: $showsIntroduction)
     }
 
     @ViewBuilder private func laterToday(after card: NowCard) -> some View {
@@ -142,20 +104,55 @@ struct HomeView: View {
 
     private func cheer() {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { cheering = true }
-        pop()
         Task {
             do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { cheering = false }
         }
     }
+}
 
-    private func pop() {
-        guard !reduceMotion else { return }
-        withAnimation(.spring(duration: 0.32)) {
-            popped = true
-        } completion: {
-            withAnimation(.easeOut(duration: 0.2)) { popped = false }
+struct TodayDecision: View {
+    @Environment(Store.self) private var store
+    let card: NowCard
+    @Binding var showsIntroduction: Bool
+
+    var body: some View {
+        let count = store.confirmations.count
+        if case .clear(false) = card, count > 0 {
+            PrimaryButton("確認　\(count)件", symbol: "tray.full", action: store.openConfirmations)
+                .accessibilityLabel("確認、\(count)件")
+                .accessibilityIdentifier("today-confirmations")
+        } else if case .clear(false) = card, store.tasks.isEmpty {
+            PrimaryButton("いつものAIから始める", symbol: "laptopcomputer") { showsIntroduction = true }
+                .accessibilityIdentifier("home-agent-introduction")
+            Button("自分で追加する", systemImage: "plus") { store.tab = .tasks }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        } else {
+            NowCardView(card: card)
+            if count > 0 {
+                confirmationLink(count)
+            }
         }
+    }
+
+    private func confirmationLink(_ count: Int) -> some View {
+        Button(action: store.openConfirmations) {
+            HStack(spacing: 10) {
+                Label("確認", systemImage: "tray.full")
+                Spacer(minLength: 4)
+                Text("\(count)件").monospacedDigit().foregroundStyle(Theme.action)
+                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.text3)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .card()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("確認、\(count)件")
+        .accessibilityIdentifier("today-confirmations")
     }
 }
 
@@ -210,7 +207,7 @@ private struct SpeechBubble: Shape {
     }
 }
 
-private struct TimelineRow: View {
+struct TimelineRow: View {
     @Environment(Store.self) private var store
     @ScaledMetric(relativeTo: .subheadline) private var symbolWidth = 20
     let slot: Slot

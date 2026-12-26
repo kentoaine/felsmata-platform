@@ -201,7 +201,8 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
           <button role="menuitem" tabIndex={-1} onClick={() => void onSignOut()}>ログアウト</button>
         </Menu>
       </aside>
-      {settings ? <SettingsPage team={team} teams={teams} email={email} hash={settingsSections.has(location.hash) ? location.hash : ""} title={settingsTitle} onSignOut={onSignOut} />
+      {settings ? <SettingsPage team={team} teams={teams} userId={userId} email={email}
+        hash={settingsSections.has(location.hash) ? location.hash : ""} title={settingsTitle} onSignOut={onSignOut} />
         : creating ? <CreateTeamPage onCreated={team => {
           setCreated({ from: location.key, path: teamPath(team, "tasks") });
           setAttempt(value => value + 1);

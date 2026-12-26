@@ -1,8 +1,10 @@
 import type { CallScheduler } from "./scheduler";
+import type { CallBrain } from "./call-brain";
 
 export interface Env {
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;
+  SLACK_SIGNING_SECRET?: string;
   SLACK_TOKEN_KEY?: string;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
@@ -32,12 +34,21 @@ export interface Env {
   MURIPO_SARASHINA_ENABLED?: string;
   ELEVENLABS_API_KEY: string;
   ELEVENLABS_AGENT_ID: string;
+  ELEVENLABS_SUMMARY_AGENT_ID?: string;
+  ELEVENLABS_CALL_BRAIN_AGENT_ID?: string;
+  ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID?: string;
+  CALL_BRAIN_SECRET?: string;
+  CALL_BRAIN_PROVIDER?: string;
+  CALL_BRAIN_MODEL?: string;
+  CALL_BRAIN_FALLBACK_MODEL?: string;
   OURA_CLIENT_ID: string;
   OURA_CLIENT_SECRET: string;
   NOTION_CLIENT_ID?: string;
   NOTION_CLIENT_SECRET?: string;
   CALL_SCHEDULER: DurableObjectNamespace<CallScheduler>;
+  CALL_BRAIN?: DurableObjectNamespace<CallBrain>;
   OAUTH_LIMITER: RateLimit;
   OAUTH_CODE_HMAC_KEY: string;
   GROUP_LIMITER: RateLimit;
+  INTRODUCTION_SPEECH_LIMITER?: RateLimit;
 }

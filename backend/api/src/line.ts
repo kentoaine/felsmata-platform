@@ -64,7 +64,7 @@ export function lineConnector(env: Env): ChatConnector {
       const phrase = `BT-${block()}-${block()}-${block()}`;
       return { phrase, hash: await phraseHash(secret, phrase), friendUrl };
     },
-    format: (name, text) => limitedMessage(name, text, 5000),
+    format: (name, text, footer = "") => limitedMessage(name, text + footer, 5000),
     async post(row, channel, text, sendId) {
       if (channel !== row.workspace_id) throw new HttpError(409, "line_reconnect_required");
       await lineRequest(token, "message/push", { to: groupId.or(roomId).parse(channel), messages: [{ type: "text", text }] }, sendId);

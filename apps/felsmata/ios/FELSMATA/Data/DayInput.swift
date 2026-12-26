@@ -1,6 +1,17 @@
 import Foundation
 
 struct DayInput: Encodable {
+    enum Route {
+        case today, call, question
+
+        var acceptsCapacity: Bool {
+            switch self {
+            case .today, .call: true
+            case .question: false
+            }
+        }
+    }
+
     struct Event: Encodable {
         let start: Date
         let end: Date
@@ -44,6 +55,7 @@ struct DayInput: Encodable {
     var tiredAt: Date?
     var lighterUntil: Date?
     var declined: [DayReplies.Declined]?
+    var capacity: CapacitySignals?
 
     init(now: Date, events: [BusyInterval], offerRest: Bool = false, routine: LifeRoutine = LifeRoutine(),
          planningPlaces: PlanningPlaces? = nil) {

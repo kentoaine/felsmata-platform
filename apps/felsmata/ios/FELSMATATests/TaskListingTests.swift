@@ -225,7 +225,7 @@ struct TaskListingTests {
     @Test func categoryAndStateFilterRowsWhileChipCountsCoverTheWholeCategory() {
         let work = categories[0]
         let home = categories[1]
-        let active = task("実行中", category: work, actions: [true, false])
+        let active = task("実施中", category: work, actions: [true, false])
         let doneToday = task("今日の完了", category: work, status: "done", due: now, completedAt: now)
         let doneUndated = task("期限なしの完了", category: work, status: "done")
         let tasks = [task(category: work), active, doneUndated, doneToday,
@@ -333,7 +333,7 @@ struct TaskListingTests {
         let result = listing(tasks, category: work.name, state: .inProgress)
         let labels = TaskState.allCases.map { $0.accessibilityLabel(countDescription: result.countDescription(for: $0)) }
 
-        #expect(labels == ["未着手、2件", "実行中、1件", "完了、0件"])
+        #expect(labels == ["未着手、2件", "実施中、1件", "完了、0件"])
     }
 
     @Test func completedPageLimitCountsServerStatusBeforeCategoryFiltering() {

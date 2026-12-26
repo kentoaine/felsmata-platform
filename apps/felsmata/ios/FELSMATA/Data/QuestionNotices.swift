@@ -207,13 +207,9 @@ extension Store {
         startCall()
     }
 
-    /// 通知から、ホームの質問のカードを開く。
     func openQuestion(from request: UNNotificationRequest) {
         guard let id = questionNotices.question(in: request) else { return }
         questionNotices.respond(to: id, now: sources.now())
-        showsSettings = false
-        showsCapacity = false
-        tab = .home
-        openedQuestion = id
+        openConfirmations()
     }
 }

@@ -3,11 +3,13 @@
 .condition-page small { color: var(--text-2); font-size: var(--caption); }
 .condition-heading p { color: var(--text-2); }
 .condition-page [role=alert] button {
-  margin-inline-start: 12px; min-height: 36px; padding: 4px 14px;
+  margin-inline-start: 12px; min-height: 44px; padding: 4px 14px;
   color: var(--text-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-button);
 }
 .condition-spread { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .condition-card { display: grid; gap: 16px; min-width: 0; padding: 20px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-card); }
+.condition-sync { gap: 8px; }
+.condition-sync a { display: inline-flex; align-items: center; width: fit-content; min-height: 44px; color: var(--action); text-decoration: underline; }
 
 .condition-page [data-tone=good] { --tone: var(--action); --tone-soft: var(--action-soft); }
 .condition-page [data-tone=steady] { --tone: var(--blue); --tone-soft: var(--blue-soft); }
@@ -42,3 +44,20 @@
 .condition-axis small { display: block; margin-top: 4px; font-size: var(--meta); }
 .condition-overall { color: var(--text-2); font-size: var(--caption); }
 .condition-page small.condition-note { font-size: var(--meta); }
+.weekly-load ul { margin: 0; padding: 0; list-style: none; }
+.weekly-load li { display: grid; grid-template-columns: minmax(0, 1fr) 8em 8em 18em; gap: 8px; align-items: center; padding-block: 12px; border-top: 1px solid var(--line); }
+.weekly-load li:last-child { padding-bottom: 0; }
+.weekly-load strong { font-weight: 500; overflow-wrap: anywhere; }
+.weekly-load strong span { display: inline-block; }
+.weekly-load .condition-chip { width: fit-content; color: var(--text); }
+.weekly-load [data-load=light] { background: var(--action-soft); }
+.weekly-load [data-load=normal] { background: var(--blue-soft); }
+.weekly-load [data-load=heavy] { background: var(--lavender-soft); }
+@media (max-width: 880px) {
+  .weekly-load li { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .weekly-load li small { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .condition-summary ul { grid-template-columns: minmax(0, 1fr); }
+  .condition-summary li strong { margin-inline-start: auto; }
+}

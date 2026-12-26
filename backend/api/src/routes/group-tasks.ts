@@ -1,12 +1,14 @@
+import { localDate } from "@felsmata/rhythm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
-import { loadGroupConditions } from "../group-conditions";
-import { checkListLimit, groupFilter, groupParam, noStore, one, validate } from "../group-http";
+import { groupFilter, groupParam, noStore, one, validate } from "../group-http";
+import { assignee, openTask, weeklyLoadWithTasks } from "../group-load";
+import { notifyTaskRequest } from "../group-task-notices";
 import { HttpError, withinDeadline } from "../http";
 import { indexAfterSave } from "../memory-background";
-import { suggestDistribution } from "../task-distribution";
+import { reviewActions, selectionReasons, suggestDistribution } from "../task-distribution";
 
 const uuid = z.uuid();
 const itemParam = groupParam.extend({ id: uuid });
@@ -28,17 +30,25 @@ const taskRow = z.object({
   id: uuid, group_id: uuid, title: z.string(), scope: scopes, type_id: uuid, status: statuses,
   start_at: date, due_at: date, created_by: uuid, created_at: timestamp, completed_at: timestamp.nullable(),
 });
-const assignee = z.strictObject({ user_id: uuid });
 const assignment = assignee.extend({ if_unassigned: z.boolean().optional() });
 const requestTask = assignee.extend({ id: uuid.toLowerCase() });
 const requestReply = z.strictObject({ status: z.enum(["accepted", "declined", "withdrawn"]) });
 const noQuery = validate("query", z.strictObject({}));
-const openTask = z.strictObject({ id: uuid, due_at: date, assignments: z.array(assignee) });
+const distributionQuery = z.strictObject({ details: z.literal("1").optional() });
+const people = z.array(uuid);
+const taskPeople = z.array(z.strictObject({ task_id: uuid, user_ids: people }));
+const distributionHistory = z.strictObject({
+  accepted: z.array(z.strictObject({ user_id: uuid, count: z.int().positive() })), experienced: taskPeople,
+});
 const distribution = z.strictObject({
   suggestions: z.array(z.discriminatedUnion("reason", [
-    z.strictObject({ task_id: uuid, user_id: uuid, reason: z.literal("fewest_tasks") }),
-    z.strictObject({ task_id: uuid, user_id: z.null(), reason: z.literal("no_candidate") }),
+    z.strictObject({
+      task_id: uuid, user_id: uuid, reason: z.literal("fewest_tasks"), reasons: z.array(z.enum(selectionReasons)).nonempty(),
+      experienced_user_ids: people.optional(),
+    }),
+    z.strictObject({ task_id: uuid, user_id: z.null(), reason: z.literal("no_candidate"), experienced_user_ids: people.optional() }),
   ])),
+  shortfall: z.strictObject({ count: z.int().positive(), actions: z.array(z.enum(reviewActions)).nonempty() }).optional(),
 });
 const shareTask = z.strictObject({ fm_task_id: uuid });
 const taskLink = shareTask.extend({ direction: z.enum(["to_group", "to_felsmata"]) });
@@ -108,30 +118,33 @@ export const groupTasks = new Hono<AppEnv>()
       ...task, linked_fm_task_id: link?.fm_task_id ?? null, linked_direction: link?.direction ?? null,
     })) });
   })
-  .get("/:groupId/tasks/distribution", noStore, validate("param", groupParam), async (c) => {
+  .get("/:groupId/tasks/distribution", noStore, validate("param", groupParam), validate("query", distributionQuery), async (c) => {
     const { groupId } = c.req.valid("param");
-    // 共有関数は担当の追加と同じ fm_group_role(group_id, true) を確かめ、在籍中の全員を返す。
-    const members = await loadGroupConditions(c.var.db, groupId);
-    checkListLimit(members);
-    const query = "select=id,due_at,assignments:fm_group_task_assignments(user_id)"
-      + `&${groupFilter(groupId)}&scope=eq.team&status=in.(todo,doing)&order=id.asc`;
-    const tasks = await c.var.db.selectAll("fm_group_tasks", query, openTask);
-    const [requests, options] = await Promise.all([
-      pendingRequests(c.var.db, groupId, tasks),
-      c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, z.array(z.strictObject({ task_id: uuid, user_ids: z.array(uuid) }))),
+    const zone = c.env.TIME_ZONE;
+    const load = await weeklyLoadWithTasks(c.var.db, groupId, localDate(Date.now(), zone), zone);
+    const [requests, options, { accepted, experienced }] = await Promise.all([
+      pendingRequests(c.var.db, groupId, load.tasks),
+      c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, taskPeople),
+      c.var.db.rpc("fm_group_distribution_history", { p_group_id: groupId }, distributionHistory),
     ]);
     if (requests === null) throw new HttpError(503, "requests_unavailable");
-    const suggestions = suggestDistribution(tasks, members.map(member => ({
-      user_id: member.user_id, level: member.state === "shared" ? member.level : null,
-    })), requests ?? [], new Map(options.map(option => [option.task_id, new Set(option.user_ids)])));
-    return c.json(distribution.parse({ suggestions }));
+    const available = new Map(options.map(option => [option.task_id, new Set(option.user_ids)]));
+    const result = distribution.parse(suggestDistribution(load, requests ?? [], available, {
+      accepted: new Map(accepted.map(({ user_id, count }) => [user_id, count])),
+      experienced: new Map(experienced.map(({ task_id, user_ids }) => [task_id, user_ids])),
+    }));
+    if (c.req.valid("query").details) return c.json(result);
+    return c.json({ suggestions: result.suggestions.map(({ task_id, user_id, reason }) => ({ task_id, user_id, reason })) });
   })
   .post("/:groupId/tasks/:id/requests", noStore, noQuery, validate("param", itemParam), validate("json", requestTask), async c => {
+    const { success } = await c.env.GROUP_LIMITER.limit({ key: `task-request:${c.var.user.userId}` });
+    if (!success) throw new HttpError(429, "rate_limited");
     const { groupId, id } = c.req.valid("param");
     const { user_id, id: requestId } = c.req.valid("json");
     await c.var.db.rpc("fm_group_request_task", {
       p_group_id: groupId, p_task_id: id, p_user_id: user_id, p_request_id: requestId,
     }, z.literal(requestId));
+    notifyTaskRequest(c, groupId, requestId);
     return c.json({ id: requestId, status: "pending" }, 201);
   })
   .patch("/:groupId/tasks/:id/requests/:requestId", noStore, noQuery, validate("param", itemParam.extend({ requestId: uuid })),

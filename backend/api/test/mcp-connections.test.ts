@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { app } from "../src/index";
+import { newSecret } from "../src/oauth";
+import { hash } from "./fake-mcp-db";
 import { env, fakeDb, request } from "./group-request";
 
 const origin = "https://api.felsmata.test";
@@ -74,4 +76,94 @@ it("指定した接続だけを取り消す", async () => {
   expect(db.mock.calls[0]?.[0].searchParams.get("id")).toBe("eq." + id);
   expect(db.mock.calls[0]?.[1].method).toBe("PATCH");
   expect(db.mock.calls[0]?.[1].body).toMatch(/^\{"revoked_at":"[^"]+"\}$/);
+});
+
+it.each(["claude_code", "codex", "grok_build", "muse", "other"])("署名済みの本人にだけ鍵付き URL を返し、DB にはハッシュだけを渡す %s", async client => {
+  const issued = { connectionId: crypto.randomUUID(), expiresAt: "2026-12-27T00:15:00+09:00" };
+  const db = fakeDb(issued);
+  const response = await request("POST", origin + "/v1/mcp/links", { client });
+  expect(response.status).toBe(201);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  const result: { url: string } = await response.json();
+  const url = new URL(result.url);
+  const key = url.searchParams.get("k") ?? "";
+  expect(/^fma_[a-zA-Z0-9_-]{43}$/u.test(key)).toBe(true);
+  expect(result).toEqual({ ...issued, url: origin + "/mcp?k=" + key });
+  expect(db.mock.calls[0]?.[0].pathname).toBe("/rest/v1/rpc/fm_mcp_issue_link");
+  expect(db.mock.calls[0]?.[1].body).toBe(JSON.stringify({ p_client: client, p_token_hash: hash(key) }));
+});
+
+it("鍵付き URL の発行では認証、不正な入力、発行枠の超過を区別する", async () => {
+  const route = "/v1/mcp/links";
+  const db = fakeDb({ error: "limit" });
+  expect((await app.request(route, { method: "POST" }, env)).status).toBe(401);
+  for (const input of [{}, { client: "unknown" }, { client: "codex", scope: "schedule" }]) {
+    expect((await request("POST", route, input)).status).toBe(400);
+  }
+  expect(db).not.toHaveBeenCalled();
+  const limited = await request("POST", route, { client: "codex" });
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toEqual({ error: "rate_limited" });
+});
+
+it("鍵で MCP を呼べて、Bearer が同時にある場合は Bearer を検証する", async () => {
+  const key = newSecret("fma_");
+  const other = newSecret("fma_");
+  const db = vi.fn((url: string, init: RequestInit) => {
+    expect(new URL(url).pathname).toBe("/rest/v1/rpc/fm_mcp_auth");
+    return Promise.resolve(Response.json(init.body === JSON.stringify({ p_token_hash: hash(key) })));
+  });
+  vi.stubGlobal("fetch", db);
+  const call = (query: string, token?: string) => app.request(origin + "/mcp?" + query, {
+    method: "POST", headers: token ? { Authorization: "Bearer " + token } : {},
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+  }, env);
+
+  const initialized = await call("k=" + key);
+  expect(initialized.status).toBe(200);
+  expect(await initialized.json()).toMatchObject({ result: { serverInfo: { name: "felsmata" } } });
+  expect((await call("k=" + other, key)).status).toBe(200);
+  expect((await call("k=" + key, other)).status).toBe(401);
+  for (const query of ["k=", "k=invalid", "k=" + other, "k=" + key + "&k=" + key]) {
+    const response = await call(query);
+    expect(response.status).toBe(404);
+    expect(response.headers.has("www-authenticate")).toBe(false);
+    expect((await response.text()).includes(key)).toBe(false);
+  }
+  expect(db).toHaveBeenCalledTimes(4);
+});
+
+it("鍵を付けた探索には OAuth の案内を返さない", async () => {
+  for (const name of ["oauth-protected-resource", "oauth-protected-resource/mcp", "oauth-authorization-server"]) {
+    const url = origin + "/.well-known/" + name;
+    expect((await app.request(url, {}, env)).status).toBe(200);
+    expect((await app.request(url + "?k=invalid", {}, env)).status).toBe(404);
+  }
+});
+
+it("鍵付き URL で 2025-06-18 の初期化と 2026-07-28 の探索が同じ道具を案内する", async () => {
+  const key = newSecret("fma_");
+  const url = origin + "/mcp?k=" + key;
+  const db = vi.fn((u: string, init: RequestInit) => {
+    expect(new URL(u).pathname).toBe("/rest/v1/rpc/fm_mcp_auth");
+    return Promise.resolve(Response.json(init.body === JSON.stringify({ p_token_hash: hash(key) })));
+  });
+  vi.stubGlobal("fetch", db);
+  const legacy = await app.request(url, {
+    method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }),
+  }, env);
+  const first: { result: { protocolVersion: string; instructions: string } } = await legacy.json();
+  expect(first.result.protocolVersion).toBe("2025-06-18");
+  expect(first.result.instructions).toContain("answer_introduction");
+  const version = "2026-07-28";
+  const modern = await app.request(url, {
+    method: "POST", headers: { "MCP-Protocol-Version": version, "Mcp-Method": "server/discover" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "server/discover", params: {
+      _meta: { "io.modelcontextprotocol/protocolVersion": version },
+    } }),
+  }, env);
+  const second: { result: { supportedVersions: string[]; instructions: string; resultType: string } } = await modern.json();
+  expect(second.result).toMatchObject({ resultType: "complete", instructions: first.result.instructions });
+  expect(second.result.supportedVersions).toContain(version);
+  expect(db).toHaveBeenCalledTimes(2);
 });

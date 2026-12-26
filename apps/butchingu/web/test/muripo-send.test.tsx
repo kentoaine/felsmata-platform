@@ -38,7 +38,9 @@ const writeText = vi.fn<(text: string) => Promise<void>>();
 function message(index: number) {
   const body = posts()[index]?.[1]?.body;
   assert(typeof body === "string");
-  return z.strictObject({ sendId: z.uuid(), revision: z.int(), text: z.string() }).parse(JSON.parse(body));
+  return z.strictObject({
+    sendId: z.uuid(), revision: z.int(), text: z.string(), meetingId: z.literal("one"), kind: z.enum(["decline", "async", "reschedule"]),
+  }).parse(JSON.parse(body));
 }
 
 function list(rows: Partial<Record<Provider, object>>) {
@@ -46,7 +48,7 @@ function list(rows: Partial<Record<Provider, object>>) {
     connectors: providers.map(provider => rows[provider] ?? { provider, connected: false, status: "disconnected" }) }));
 }
 const page = (readOnly = false) => <MemoryRouter>
-  <MuripoPage groupId="g" meetingId="one" Destination={MuripoDestination} readOnly={readOnly} />
+  <MuripoPage groupId="g" meetingId="one" userId="me" Destination={MuripoDestination} readOnly={readOnly} />
 </MemoryRouter>;
 async function open(rows: Partial<Record<Provider, object>> = { slack }) {
   list(rows);
@@ -61,13 +63,17 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-19T09:00:00+09:00"));
   vi.spyOn(meetingRepository, "get").mockResolvedValue(meeting);
+  vi.spyOn(meetingRepository, "load").mockResolvedValue({
+    meetings: [{ ...meeting, attendance: new Map([["me", "declined"]]) }],
+    members: [{ id: "me", role: "member", name: "メンバーA" }], hasMore: false,
+  });
   vi.stubGlobal("navigator", { clipboard: { writeText } });
 });
 afterEach(() => {
   cleanup(); request.mockReset(); writeText.mockReset(); vi.restoreAllMocks(); vi.useRealTimers();
 });
 
-it("手入力の連絡とタスクの提案は別に扱い、出欠や担当を変更せず同じチームで分担を確認する", async () => {
+it("手入力の連絡で会議と用件を送り、出欠を読み直してから同じチームの分担を確認できる", async () => {
   list({ slack });
   render(<MemoryRouter initialEntries={["/t/g/meetings/one/muripo"]}>
     <TeamShell userId="me" listTeams={() => Promise.resolve([{ id: "g", name: "例", join_approval: "none" }])}
@@ -83,8 +89,10 @@ it("手入力の連絡とタスクの提案は別に扱い、出欠や担当を�
   request.mockResolvedValueOnce(sent());
   click("#連絡 に送る");
   await screen.findByText("連絡済み");
-  expect(message(0).text).toBe(text);
-  expect(screen.getByText(/出欠・日程やタスクの担当は変わりません/)).toBeTruthy();
+  expect(message(0)).toMatchObject({ text, meetingId: "one", kind: "decline" });
+  expect(posts()[0]?.[2]).toBe("me");
+  await screen.findByText("現在の出欠は欠席です。");
+  expect(screen.getByText(/日程やタスクの担当は変わりません/)).toBeTruthy();
   const link = screen.getByRole("link", { name: "チームの分担を確認" });
   expect(link.getAttribute("href")).toBe("/t/g/tasks");
   request.mockResolvedValueOnce(Response.json({ tasks: [{
@@ -99,9 +107,64 @@ it("手入力の連絡とタスクの提案は別に扱い、出欠や担当を�
   expect(request.mock.calls.map(([path, init]) => [path, init?.method ?? "GET"])).toEqual([
     [base + "?include=message_limits", "GET"], [base + "/slack/messages", "POST"],
     ["/v1/groups/g/tasks", "GET"], ["/v1/groups/g/task-types", "GET"], ["/v1/groups/g/members", "GET"],
-    ["/v1/groups/g/tasks/distribution", "GET"],
+    ["/v1/groups/g/tasks/distribution?details=1", "GET"],
   ]);
   expect(document.body.textContent).not.toMatch(/サンプル会議|欠席|連絡済み/);
+});
+
+it("会議の参加者から外れたときは文面を残し、送り先と送信操作を隠す", async () => {
+  await open();
+  vi.spyOn(meetingRepository, "get").mockResolvedValue({ ...meeting, participantIds: ["peer"] });
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await screen.findByText(/参加者だけが送信できます/);
+  expect(screen.queryByRole("group", { name: "送り先" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /に送る/ })).toBeNull();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "文面" }).value).toBe(text);
+  expect(posts()).toHaveLength(0);
+});
+
+it("参加者以外の直接リンクでは送り先を取得しない", async () => {
+  vi.spyOn(meetingRepository, "get").mockResolvedValue({ ...meeting, participantIds: [] });
+  render(page());
+  await screen.findByText(/参加者だけが送信できます/);
+  expect(request).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /に送る/ })).toBeNull();
+});
+
+it("同じ本文でも用件を変えたら別の ID で送り、送信中に変わった実際の出欠を表示する", async () => {
+  const load = vi.spyOn(meetingRepository, "load");
+  await open();
+  request.mockRejectedValueOnce(new TypeError());
+  click("#連絡 に送る");
+  await screen.findByText(/送信結果が不明/);
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.click(radio(/日程の変更/));
+  expect(screen.getByText(/元の時間は「欠席」/)).toBeTruthy();
+  load.mockResolvedValueOnce({
+    meetings: [{ ...meeting, attendance: new Map([["me", "attending"]]) }],
+    members: [{ id: "me", role: "member", name: "メンバーA" }], hasMore: false,
+  });
+  request.mockResolvedValueOnce(sent());
+  click("#連絡 に送る");
+  await screen.findByText("現在の出欠は出席です。");
+  expect(message(1)).toMatchObject({ text, meetingId: "one", kind: "reschedule" });
+  expect(message(1).sendId).not.toBe(message(0).sendId);
+  expect(request.mock.calls.some(([path]) => path.endsWith("/attendance"))).toBe(false);
+});
+
+it("送信後の出欠の読み直しに失敗しても連絡済みと文面を保ち、再試行で再送しない", async () => {
+  await open();
+  vi.spyOn(meetingRepository, "load").mockRejectedValueOnce(new Error());
+  request.mockResolvedValueOnce(sent());
+  click("#連絡 に送る");
+  await screen.findByText("会議を更新できませんでした。");
+  expect(screen.getByText("連絡済み")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /に送る/ })).toBeNull();
+  vi.spyOn(meetingRepository, "get").mockResolvedValue({ ...meeting, attendance: new Map([["me", "declined"]]) });
+  click("再試行");
+  await screen.findByText("現在の出欠は欠席です。");
+  expect(button("#連絡 に送る").disabled).toBe(true);
+  expect(posts()).toHaveLength(1);
 });
 
 it("会議から開き、生成や送り先の選択だけでは送らず、本人が直した文面を1か所にだけ送る", async () => {

@@ -249,6 +249,19 @@ describe("CallScheduler", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("着信の規則がまだ届いていない端末でも、静かな日に合意した時刻の連絡は電話にせず通知で送る", async () => {
+    const push = apns(200);
+    const { object } = await schedulerWithQuestion({ ...await env("NORULES"), TIME_ZONE: "Asia/Tokyo" });
+    await object.setDevice(token, "production");
+    await object.setDevice("cd".repeat(32), "production", "push");
+    await object.setRingForCalls(true, start);
+    await object.quietFromCall(crypto.randomUUID(), start);
+    await object.setAgreed([start]);
+    vi.setSystemTime(start + NUDGE_AFTER_MS);
+    await object.alarm();
+    expect(push.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"))).toEqual(["alert"]);
+  });
+
   it("時刻が来たら送り、結果を直近の記録として返す", async () => {
     apns(200);
     const { object, alarmAt } = await schedulerWithQuestion(await env("KEYSENT000"));

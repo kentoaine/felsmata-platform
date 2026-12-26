@@ -164,7 +164,7 @@ it("チームの切替と全チーム非公開で確認内容を破棄し、停�
     saveShare: vi.fn(), loadMyCondition: vi.fn(),
     muripo: { consents: vi.fn(), setConsent: vi.fn() },
   };
-  const page = (team: Team) => <MemoryRouter><SettingsPage team={team} teams={[first,next]} hash="#share"
+  const page = (team: Team) => <MemoryRouter><SettingsPage team={team} teams={[first,next]} userId="me" hash="#share"
     title="共有設定" onSignOut={vi.fn()} api={api} /></MemoryRouter>;
   reply(off);
   const view = render(page(first));

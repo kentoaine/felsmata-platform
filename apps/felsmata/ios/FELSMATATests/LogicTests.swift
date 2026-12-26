@@ -14,6 +14,43 @@ private func at(_ hour: Int, _ minute: Int = 0, day: Int = 7) -> Date {
     tokyo.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)) ?? .distantPast
 }
 
+struct GregorianDayTests {
+    @Test(arguments: [Calendar.Identifier.japanese, .buddhist, .gregorian])
+    func recordKeysAndPlanComparisonsUseGregorianYears(identifier: Calendar.Identifier) throws {
+        var calendar = Calendar(identifier: identifier)
+        calendar.timeZone = tokyo.timeZone
+        let midnight = at(0)
+        #expect(Timestamp.day(midnight, calendar: calendar) == "2026-12-07")
+        #expect(Timestamp.date(day: "2026-12-07", calendar: calendar) == midnight)
+        #expect(Timestamp.planDay(at(3, 59), calendar: calendar) == "2026-12-06")
+        #expect(Timestamp.planDay(at(4), calendar: calendar) == "2026-12-07")
+        #expect(Timeline.shouldReplaceTimeline(with: [], planDate: "2026-12-07", now: midnight, calendar: calendar))
+        let nights = SleepNights.summarize([
+            SleepSegment(stage: .core, start: at(23, day: 6), end: at(7), sourceID: "a")
+        ], now: at(8), calendar: calendar)
+        #expect(nights.first?.day == "2026-12-07")
+        var stored = ["2026-12-07": DailyMetrics(day: "2026-12-07", sleepMinutes: 480)]
+        HRVSample.record([HRVSample(end: at(7), value: 50, sourceID: "a")], in: &stored, now: at(8), calendar: calendar)
+        #expect(stored.count == 1)
+        #expect(stored["2026-12-07"]?.sleepMinutes == 480)
+        #expect(stored["2026-12-07"]?.hrv == 50)
+        calendar.timeZone = .gmt
+        #expect(Timestamp.day(midnight, calendar: calendar) == "2026-12-06")
+        #expect(Timestamp.planDay(at(4)) == "2026-12-07")
+    }
+
+    @Test func gregorianDevicesKeepExistingLocalRecordKeys() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        for date in [at(0), at(4), at(23, 59), try #require(Timestamp.parse("2024-02-29T09:00:00Z"))] {
+            let parts = calendar.dateComponents([.year, .month, .day], from: date)
+            let stored = String(format: "%04d-%02d-%02d", try #require(parts.year), try #require(parts.month), try #require(parts.day))
+            #expect(Timestamp.day(date) == stored)
+            #expect(Timestamp.date(day: stored) == calendar.startOfDay(for: date))
+        }
+    }
+}
+
 struct ActivationRefreshTests {
     @Test func sameDayRefreshRequiresMoreThanFiveMinutes() {
         let lastRefresh = at(12)

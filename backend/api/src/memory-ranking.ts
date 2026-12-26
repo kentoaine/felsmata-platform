@@ -1,26 +1,34 @@
 import { z } from "zod";
 import { askStructured } from "./openai";
-import { canSendToSarashina } from "./sarashina";
+import { canSendToSarashina, embeddingInput } from "./sarashina";
 
 const consent = { ai_consent_version: z.string(), ai_consent_at: z.string().nullable() };
 const claim = { ticket: z.uuid(), ...consent };
+const embeddingClaim = { ...claim, display_name: z.string() };
 export const embeddingJob = z.discriminatedUnion("kind", [
-  z.object({ ...claim, kind: z.literal("memory"), body: z.string() }),
-  z.object({ ...claim, kind: z.literal("task"), title: z.string(), goal: z.string().nullable() }),
+  z.object({ ...embeddingClaim, kind: z.literal("memory"), body: z.string(),
+    context_kind: z.enum(["way", "fact", "place", "time"]).nullable(), confirmed_at: z.iso.datetime({ offset: true }).nullable(),
+    superseded_by: z.uuid().nullable(), superseded_at: z.string().nullable(),
+  }),
+  z.object({ ...embeddingClaim, kind: z.literal("task"), task_status: z.string(), title: z.string(), goal: z.string().nullable() }),
 ]);
 const candidate = z.object({ body: z.string(), context_kind: z.enum(["place", "time", "way", "fact"]) });
+const semanticCandidate = candidate.extend({ context_kind: z.enum(["way", "fact"]) });
 export const rankingJob = z.union([
   z.object({ unchanged: z.literal(true) }),
-  z.object({ ...claim, title: z.string(), goal: z.string(), candidates: z.array(candidate).min(1).max(12) }),
+  z.object({ ...claim, task_status: z.string(), title: z.string(), goal: z.string(), candidates: z.array(semanticCandidate).min(1).max(12) }),
 ]);
 
 type Task = { title: string; goal: string | null };
 type Candidate = z.infer<typeof candidate>;
 type Model = Parameters<typeof askStructured>[0];
 
-export function taskEmbeddingText({ title, goal }: Task) {
-  if (goal === null || !canSendToSarashina(title) || (goal.trim() && !canSendToSarashina(goal))) return;
-  const text = [title.trim(), goal.trim()].filter(Boolean).join("\n");
+export function taskEmbeddingText({ title, goal, display_name = "" }: Task & { display_name?: string }) {
+  if (goal === null) return;
+  const subject = embeddingInput(title.trim(), display_name);
+  const purpose = goal.trim() ? embeddingInput(goal.trim(), display_name) : "";
+  if (!subject || purpose === undefined) return;
+  const text = [subject, purpose].filter(Boolean).join("\n");
   if (canSendToSarashina(text)) return text;
 }
 

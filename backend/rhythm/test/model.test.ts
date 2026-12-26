@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   PlanningModelError, parseAvailabilityRule, parseCapacity, parseCheckIn, parseObserved, parsePlanProposal,
   parsePlanningCapacity, parseProposalImpact, parseProposalOperation, parseReasonCode, parseTask, parseWorkBlock,
-  type Capacity, type PlanTaskStatus, type WorkBlockState,
+  type CheckInCapacity, type PlanTaskStatus, type WorkBlockState,
 } from "../src/index.js";
 
 type Row = Record<string, unknown>;
@@ -168,7 +168,7 @@ describe("work blocks and availability", () => {
 });
 
 describe("self-report and observation boundaries", () => {
-  it.each<Capacity>(["high", "medium", "low", "unknown"])("preserves self report %s", capacity => {
+  it.each<CheckInCapacity>(["high", "medium", "low", "unknown"])("preserves self report %s", capacity => {
     expect(parseCapacity(capacity)).toBe(capacity);
     expect(parseCheckIn(checkIn({ capacity })).capacity).toBe(capacity);
   });

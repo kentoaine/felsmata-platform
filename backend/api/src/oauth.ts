@@ -8,9 +8,9 @@ import { authorizePage, connectedPage, PAIRING_INPUT_LIMIT, problemPage } from "
 import { logOauthRequest, type OauthRequestEntry } from "./upstream-log";
 
 export const MCP_PATH = "/mcp";
+export const linkClient = z.enum(["claude_code", "codex", "grok_build", "muse", "other"]);
 export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 const SCOPE = "schedule";
-/** 暮らしの候補と下準備の書き込み。クライアントが求め、本人が同意した接続にだけ付ける。 */
 const CONTEXT_SCOPE = "context";
 export const FULL_SCOPE = `${SCOPE} ${CONTEXT_SCOPE}`;
 const GRANTED_SCOPES = new Set([SCOPE, FULL_SCOPE]);
@@ -139,7 +139,7 @@ async function documentClient(clientId: string): Promise<Client | null> {
   const literalHost = /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[") || url.hostname === "localhost";
   if (url.protocol !== "https:" || url.pathname === "/" || url.hash !== "" || url.username !== "" || literalHost) return null;
   const response = await fetch(url, {
-    redirect: "error", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000),
+    redirect: "manual", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000),
   }).catch(() => null);
   if (!response?.ok) return null;
   const text = await response.text();
@@ -293,7 +293,7 @@ async function getAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutcom
   const client = await resolveClient(db, query.client_id);
   const redirectUri = query.redirect_uri ?? "";
   const redirect = formRedirect(redirectUri);
-  const scopes = (query.scope ?? SCOPE).split(" ").filter(Boolean);
+  const scopes = (query.scope ?? FULL_SCOPE).split(" ").filter(Boolean);
   const facts = {
     client_kind: clientKind(query.client_id ?? ""), resource_param: query.resource !== undefined,
     offline_access: scopes.includes("offline_access"),
@@ -429,6 +429,10 @@ async function token(c: Context<AppEnv>, db: Db): Promise<OauthOutcome> {
 }
 
 export const oauth = new Hono<AppEnv>()
+  .use("/.well-known/*", async (c, next) => {
+    if (c.req.query("k") !== undefined) return c.notFound();
+    await next();
+  })
   .options("/.well-known/*", (c) => c.body(null, 204, CORS))
   .options("/oauth/*", (c) => c.body(null, 204, CORS))
   .get(RESOURCE_METADATA_PATH, (c) => c.json(protectedResourceMetadata(new URL(c.req.url).origin), 200, CORS))

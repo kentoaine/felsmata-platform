@@ -6,6 +6,7 @@ import { MuripoConsentSettings } from "./MuripoConsent";
 import { muripoApi, type MuripoApi } from "./muripo";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
 import { NoticeCard } from "./NoticeCard";
+import { SlackLinkSettings } from "./SlackLinkSettings";
 import { currentPolicyVersion, policyTexts } from "./sharePolicy";
 import {
   getShare as defaultGetShare, hideAllShares as defaultHideAllShares, listShares as defaultListShares,
@@ -184,9 +185,9 @@ function Account({ email, onSignOut, load }: { email?: string; onSignOut: () => 
 }
 
 interface Props {
-  team?: Team; teams: readonly Team[]; email?: string; hash: string; title: string; onSignOut: () => Promise<void>; api?: SettingsApi;
+  team?: Team; teams: readonly Team[]; userId: string; email?: string; hash: string; title: string; onSignOut: () => Promise<void>; api?: SettingsApi;
 }
-export function SettingsPage({ team, teams, email, hash, title, onSignOut, api = settingsApi }: Props) {
+export function SettingsPage({ team, teams, userId, email, hash, title, onSignOut, api = settingsApi }: Props) {
   const [shares, setShares] = useState<TeamShare[] | null>();
   const [revision, setRevision] = useState(0);
   const [hiddenAll, setHiddenAll] = useState(0);
@@ -200,6 +201,7 @@ export function SettingsPage({ team, teams, email, hash, title, onSignOut, api =
   }, [api, teamId, revision]);
   return <main className="content task-page">
     <header className="task-spread"><h1><Settings aria-hidden="true" />{title}</h1></header>
+    {!hash && team && <SlackLinkSettings key={`${team.id}:${userId}:${team.status}`} team={team} userId={userId} />}
     {only("#share") && (team ? <>
       <ShareCard key={`${team.id}:${hiddenAll}`} team={team} api={api} onChanged={() => setRevision(value => value + 1)} />
       {team.status !== "stopped" && <NoticeCard key={`notice:${team.id}:${revision}`} groupId={team.id} />}

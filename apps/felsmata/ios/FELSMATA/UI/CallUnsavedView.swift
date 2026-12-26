@@ -57,7 +57,7 @@ struct CallUnsavedView: View {
                     .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
             }
             .accessibilityLabel("通話のまとめをやり直す")
-            Button("あとで") { store.activeCall = nil }
+            Button("あとで") { store.closeCall(session) }
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text3)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -66,7 +66,7 @@ struct CallUnsavedView: View {
             Button("破棄", role: .destructive) {
                 Task {
                     await session.discard()
-                    store.activeCall = nil
+                    store.closeCall(session)
                 }
             }
         }

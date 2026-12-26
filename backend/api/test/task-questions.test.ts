@@ -129,7 +129,7 @@ describe("質問に答える", () => {
     const { system, input: modelInput } = state.modelInput();
     expect(sent.parse(modelInput).answers).toEqual([{ question: count.text, answer }]);
     expect(modelInput).toMatchObject({ fixed: [{ title: "紙に流れを書く" }] });
-    expect(system).toContain("answers は本人がこのタスクについて答えた内容です。必ずその答えに合わせて分けます。");
+    expect(system).toMatch(/answers は本人がこのタスクについて答えた内容です。.*最初に着手する行動.*順序.*答えに合わせます/u);
     expect(system).toContain("questions は空の配列にします。");
     expect(state.model).toHaveBeenCalledOnce();
   });
@@ -218,7 +218,9 @@ describe("本人の過去の答え", () => {
     await state.post("/tasks", { title: "ゼミ発表のスライド", kind: "slides" });
     const input = z.object({ context: z.object({ answers: z.unknown() }) }).parse(state.modelInput().input);
     expect(input.context.answers).toEqual([answers[0], answers[3]]);
-    expect(state.modelInput().system).toContain("今回も当てはまりそうな問いを questions で聞き直しません");
+    const { system } = state.modelInput();
+    expect(system).toMatch(/context\.answers .*今回も当てはまる答え.*聞き直さず.*way .*最初に着手する行動.*順序に反映します/u);
+    expect(system).toContain("始め方の指定がなければ、レポートは課題の条件・提出方法から始めます");
     const query = state.queries.find(q => q.startsWith("fm_task_questions?") && q.includes("fm_tasks.kind"));
     expect(query).toContain("answer=not.is.null");
     expect(query).toContain("fm_tasks.kind=eq.slides");
