@@ -2,13 +2,13 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { connectorFetch } from "../connector";
-import { slackService } from "../connector-service";
+import { connectorFetch } from "../connectors/connector";
+import { slackService } from "../connectors/connector-service";
 import type { Env } from "../env";
-import { groupParam, noStore, teamWebUrl, validate } from "../group-http";
+import { groupParam, noStore, teamWebUrl, validate } from "../groups/group-http";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
-import { slackButton, slackChannelId, slackUserId, verifiedSlackBody, type SlackAction } from "../slack";
+import { slackButton, slackChannelId, slackUserId, verifiedSlackBody, type SlackAction } from "../connectors/slack";
 
 export const slackLinkPath = "/:groupId/slack/link";
 const emptyBody = bodyLimit({ maxSize: 0, onError: c => c.json({ error: "invalid_input" }, 400) });

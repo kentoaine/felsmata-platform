@@ -3,12 +3,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
-import { groupFilter, groupParam, noStore, one, validate } from "../group-http";
-import { assignee, openTask, weeklyLoadWithTasks } from "../group-load";
-import { notifyTaskRequest } from "../group-task-notices";
+import { groupFilter, groupParam, noStore, one, validate } from "../groups/group-http";
+import { assignee, openTask, weeklyLoadWithTasks } from "../groups/group-load";
+import { notifyTaskRequest } from "../groups/group-task-notices";
 import { HttpError, withinDeadline } from "../http";
-import { indexAfterSave } from "../memory-background";
-import { reviewActions, selectionReasons, suggestDistribution } from "../task-distribution";
+import { indexAfterSave } from "../memory/memory-background";
+import { reviewActions, selectionReasons, suggestDistribution } from "../groups/task-distribution";
 
 const uuid = z.uuid();
 const itemParam = groupParam.extend({ id: uuid });

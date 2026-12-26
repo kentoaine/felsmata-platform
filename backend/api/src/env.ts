@@ -1,5 +1,5 @@
-import type { CallScheduler } from "./scheduler";
-import type { CallBrain } from "./call-brain";
+import type { CallScheduler } from "./calls/scheduling/scheduler";
+import type { CallBrain } from "./calls/brain/call-brain";
 
 export interface Env {
   SLACK_CLIENT_ID?: string;

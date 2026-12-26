@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { loadGroupConditions } from "../group-conditions";
-import { checkListLimit, groupParam, noStore, validate } from "../group-http";
+import { loadGroupConditions } from "../groups/group-conditions";
+import { checkListLimit, groupParam, noStore, validate } from "../groups/group-http";
 import { HttpError } from "../http";
 
 const uuid = z.uuid();

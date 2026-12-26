@@ -3,11 +3,11 @@ import { bodyLimit } from "hono/body-limit";
 import { timingSafeEqual } from "hono/utils/buffer";
 import { z } from "zod";
 import type { Env } from "../env";
-import { brainFor, callBrainToken, sharedSecret } from "../call-brain";
-import type { TurnInput } from "../call-brain-answer";
-import type { GeneratedTurn, TurnRequest } from "../call-brain-history";
-import type { ChatLine, SystemTool } from "../call-brain-provider";
-import { answerTurn } from "../call-brain-turn";
+import { brainFor, callBrainToken, sharedSecret } from "../calls/brain/call-brain";
+import type { TurnInput } from "../calls/brain/call-brain-answer";
+import type { GeneratedTurn, TurnRequest } from "../calls/brain/call-brain-history";
+import type { ChatLine, SystemTool } from "../calls/brain/call-brain-provider";
+import { answerTurn } from "../calls/brain/call-brain-turn";
 import { withinDeadline } from "../http";
 
 const completion = z.object({

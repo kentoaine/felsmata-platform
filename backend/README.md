@@ -41,20 +41,21 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 | `20261225000100` → `20261225000200` | ブッチングの本人による出欠と未割当タスクの依頼・返答 |
 | `20261225000300` → `20261225000301` → `20261225000400` | 行動の途中進捗、予定の残り分数、一歩に絞った下準備 |
 | `20261225000500` → `20261225000600` → `20261225000700` | 下準備の依頼と取消、通話後の進捗承認、期限のない行動の実績 |
+| `20261225025544` → `20261225031410` | 接続ごとの初回確認と、新規プロフィールの自動着信をオフにする設定 |
 | `20261226152218` → `20261226153035` → `20261226155026` | 鍵付きの接続、質問表の対話、下準備の再開先。DB を先に更新し、Worker を更新します |
 
 旧形式の初回確認を使う端末がある間は、両方に対応する Worker と DB を維持します。新しい端末への切り替え後に旧形式の受付を終了し、移行 `20261226155702` で旧形式の未反映の回答、専用の表と関数を削除します。すでに反映したタスクと記憶は削除しません。
 
-本番利用前に、タスクの題名・ゴールや予定名、MCP の候補と既存の題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加、貼り付け・共有した文章の整理が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
+本番利用前に、承認済みの記憶、タスクの題名とゴール、MCP の候補と既存タスクの題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加、貼り付け・共有した文章の整理が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
 
 ## FELSMATA の記憶検索
 
-本人の `Db` で [relatedTaskMemories](api/src/memory-search.ts) に未完了・Inbox のタスク ID を優先順で渡します。`await relatedTaskMemories(db, [task.id], { limit: 5 })` は、AI 同意を確認した上で承認済みの長期記憶を返します。最大8タスクから各1位、各2位の順に重複を除き、全体で最大16件です。保存済みの結び付けがなければ同じ RPC で類似順に選び、比較できなければ新着順を使います。500ms の期限切れや取得失敗では空配列を返します。
+本人の `Db` で [relatedTaskMemories](api/src/memory/memory-search.ts) に未完了・Inbox のタスク ID を優先順で渡します。`await relatedTaskMemories(db, [task.id], { limit: 5 })` は、AI 同意を確認した上で承認済みの長期記憶を返します。最大8タスクから各1位、各2位の順に重複を除き、全体で最大16件です。保存済みの結び付けがなければ同じ RPC で類似順に選び、比較できなければ新着順を使います。500ms の期限切れや取得失敗では空配列を返します。
 
-通話では許可された予定名のハッシュも最大8件渡し、検索に失敗したときは取得済みの直近の記憶を使います。初めての予定名は裏で埋め込み、次回以降に利用できます。分解では対象の記憶を進め方と事実に絞ります。
+カレンダーから読み取った予定名は iPhone 内でのみ使います。通話時の [検索元](api/src/calls/call-context.ts) はタスクで、旧端末から予定名を受け取っても検索や埋め込みには渡しません。検索に失敗したときは取得済みの直近の記憶を使います。分解では対象の記憶を進め方と事実に絞ります。
 
 1. DB は本文を複製せず、未計算の長期記憶（場所・時間・進め方・事実）と未完了・Inbox のタスクを登録します。保存後の `waitUntil` と15分ごとの cron が、記憶は本文、タスクは題名とゴールを1件ずつ埋め込みます。送信対象外の文は除外し、通信失敗や中断は2分後から再取得できます。本人の同意取り消しや原文変更後は処理中だった結果を採用しません。
-2. 記憶・タスク・予定名・MCP の提案で、全利用者を通じて直近60秒に合計60件までの送信枠を共有します。予定名と提案はキャッシュにない分だけ最大8件ずつ DB で予約します。予約できた件数だけを送信し、枠がなければ新たな埋め込みを呼びません。移行時の不足分も同じ枠で順次埋まります。
+2. 記憶・タスク・MCP の提案で、全利用者を通じて直近60秒に合計60件までの送信枠を共有します。提案の照合ではキャッシュにない分だけ最大8件ずつ DB で予約します。予約できた件数だけを送信し、枠がなければ新たな埋め込みを呼びません。移行時の不足分も同じ枠で順次埋まります。
 3. 本人・モデルで絞ってコサイン距離の小さい12件を選びます。1人あたり数百件を想定し、全件を正確に比較します。採点には構造化した点数を返せる既存の `askStructured` を使い、候補が変わったタスクにつき1回のリクエストにまとめます。0点を除いた上位5件を `fm_task_memory_links` に保存します。`fm_task_embeddings` の `user_id,task_id,model,embedding,updated_at,ranked_at` は本人として列を指定して読めます。
 
 本人の認証付きで `GET /v1/memories/search-status` を呼びます。入力は不要です。`memoryCount` と `embeddedMemoryCount` は長期記憶の総数と埋め込み済み件数、`taskCount` と `embeddedTaskCount` は未完了・Inbox の同じ件数です。`lastEmbeddedAt` は最後の埋め込み、`lastCalculatedAt` は最後の採点の日時です。`tasks` は `taskId`、`linkCount`、`lastCalculatedAt` の配列です。未計算の日時は `null` です。送信対象外の文も総数に含めるので、埋め込み済み件数と差が残ることがあります。採点済みで全件0点の場合は結び付けが0件でも採点日時が残ります。
@@ -76,7 +77,7 @@ Sarashina に40件を順番に送り、`$work/vectors.jsonl` に保存します�
 node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts scores < "$work/vectors.jsonl" > "$work/scores.jsonl"
 ```
 
-次に OpenAI に10件を送り、`$work/ratings.jsonl` に保存します。次のコマンドで各タスクの上位5件の番号、Recall@5、nDCG@5 と全体平均を確認します。正解は[各組](api/test/memory-evaluation.ts)の先頭2件で、利得は順に3と1です。3件目は題材だけが似た例です。
+次に OpenAI に10件を送り、`$work/ratings.jsonl` に保存します。次のコマンドで各タスクの上位5件の番号、Recall@5、nDCG@5 と全体平均を確認します。正解は[各組](api/test/memory/memory-evaluation.ts)の先頭2件で、利得は順に3と1です。3件目は題材だけが似た例です。
 
 ```sh
 cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts report
@@ -114,7 +115,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 - 分解では、モデルが行動ごとに見積もります。範囲外の値は端に寄せ、使えない分数は捨てます。大きさが欠けても分解は失敗しません。
 - 種類の工程に対応する行動は、合計が工程表の分数から3割を超えて外れたら、比を保って工程表に合わせ、`table` にします。終えた行動も含めた全部の行動へ配り、残す行動の値は変えません。量が未入力なら、題名と完了の基準に書かれた量、種類の既定の量の順に使います。
 - `actionWorks(task, ratios)` は、終えていない行動を木の順番で返します。欠けた分数は工程表、既定の25分の順に、欠けた負荷は工程表、タスクの `load` の順に補います。
-- `loadEffortRatios(db)` は、種類ごとに「実績 ÷ 見積もり」の倍率（0.5〜2.0）を返します。1件ごとの比を範囲に収め、見積もりどおりの3件を足して平均します。1分未満、未完了、放置で閉じた記録、種類の無いタスクは使いません。倍率は `actionWorks` で1回だけ掛け、本人が指定した分数には掛けません。
+- `loadEffortRatios(db)` は、種類ごとに直近6件までの「実績 ÷ 見積もり」を0.5〜2.0に収め、見積もりどおりの3件を足して平均します。1分未満、未完了、放置で閉じた記録、種類の無いタスクは使いません。`actionWorks` は既定値以外の見積もりについて、大きい方が小さい方の1.5倍以内に収まる実績が3件以上あれば、その組で倍率を求めます。補正は1回だけで、本人指定と実績由来の分数は維持します。
 
 `POST /v1/focus-sessions` の `plannedMinutes` は1〜180の整数です。省略時は25分です。分割できない行動にも開始と終了で同じ予定分数と開始時刻を送ります。当日の集中時間と上の倍率には、開始から終了までの秒数から `pausedSeconds` を引いた実働を使います。
 
@@ -123,6 +124,8 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 未適用のマイグレーションを順に適用し、API、各クライアントの順で反映します。計画用の読み取りは `progress_percent`、出欠の読み取りは `attendance`、分担候補の選出は `fm_group_request_options` を使います。DBが古いままのAPI更新では一覧の読み取りが失敗します。
 
 - `future.through` は最長42日先です。今後の予定を読めた日までを使い、範囲外の締切は `horizonComplete: false` として扱います。翌日以降の配分は予測で、カレンダーに書き込みません。MCP に返す `get_schedule` の範囲は今日を含め最大14日です。
+- `future.calendarChecked` が明示的に真のときだけ、通話で[今日すべて休む場合の試算](api/src/calls/call-rest-forecast.ts)を使えます。対象は明日の時刻が分かる締切のうち、近い順に最大3件です。今日の空きをゼロにして再計算し、明日に仮置きできた分数と、通常の見通しと同じ余裕を含む不足分数を分けます。試算で実際の予定を変更しません。
+- `omitCondition` はそのリクエストで保存済みの日次判定を参照しない指定です。日次記録の削除は行いません。`easeForNow` と日次の回復の段階は同じ判定にまとめ、両方が該当しても二重に負荷を下げません。
 - `PATCH /v1/nodes/:id` で未完了の行動に `{ "progressPercent": 50 }` のように単独で送ります。値は 0、25、50、75 です。見積もり全体から毎回計算し直すので、同じ値を再送しても残りは減りません。時間経過で完了は付けません。
 - 通話終了時に `supportsActionProgress=true` を指定すると、対象と進捗が一意な発言を `detail.actionProgress` で確認に出します。承認時に行動の題名と更新前の進捗を照合します。取消や言い直しで対象が曖昧になった場合は更新しません。
 - 同じ進捗の直後に本人が「今日はここまで」と明言した場合、`actionProgress.pauseOn` に通話開始時の計画日を返します。午前4時が境目です。開始指定がこれからの作業と計画日内に締切を迎える作業は除きます。休止は端末で別に選び、進捗の承認だけでは予定を動かしません。
@@ -131,7 +134,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 - 接続したAIが `list_tasks(requested_only: true)` で未着の依頼とその親を読み出します。先の依頼も対象で、時刻指定やAIの自動起動はありません。保存直前に `list_tasks(action_id: …)` で対象を確認し、依頼した一歩への `attach_preparation` に `action_id` と `expected_updated_at` を含めます。取り消しや変更を検知したら上書きしません。
 - 締切の相談で下準備を依頼しても、届くまでは元の所要量を維持します。対象の一歩に成果物が付いた後だけ、軽・中・重について補正後の量の1/4・1/3・1/2を確認量の目安にします。最小は5分です。本人指定、観測済みの見積もり、先頭の開始指定と本人の進捗は優先します。
 
-`POST /v1/plan/today` と `POST /v1/calls` は、[同じ計画](api/src/day-plan.ts)の `decision` を返します。時刻はエポックミリ秒です。`decision.next` が `start` または `wait` のとき、計画の `nextAction` はその一片です。ほかのときは `null` です。
+`POST /v1/plan/today` と `POST /v1/calls` は、[同じ計画](api/src/planning/day-plan.ts)の `decision` を返します。時刻はエポックミリ秒です。`decision.next` が `start` または `wait` のとき、計画の `nextAction` はその一片です。ほかのときは `null` です。
 
 - `rest` は `usual`、`short`、`very_short`、`unknown` のいずれかです。省略時は保存済みの `sleep_band` を使います。`easeToday` は `rest` がないときだけ効きます。
 - `dayStart`、`tiredAt`、`lighterUntil` と `declined` の各項目の `until` は時差付きの日時です。`declined` は `actionId` と `until` の組の配列です。これらの入力と `rest` は保存しません。
@@ -142,7 +145,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 ### 計画を変える質問
 
-[質問の候補](api/src/day-questions.ts)は、締切までの時間不足、確認待ちの時間帯、タスクの未回答の選択肢、夕方の空きから作ります。候補ごとの DB 読み出しはありません。通常の計画と同じ入力に選択肢を当てはめ、`compareAnswers` で変化が2点以上の最上位の1問だけを `decision.question` に入れます。3点以上なら `contact` が真です。質問がなければ項目ごと省きます。
+[質問の候補](api/src/planning/day-questions.ts)は、締切までの時間不足、確認待ちの時間帯、タスクの未回答の選択肢、夕方の空きから作ります。候補ごとの DB 読み出しはありません。通常の計画と同じ入力に選択肢を当てはめ、`compareAnswers` で変化が2点以上の最上位の1問だけを `decision.question` に入れます。3点以上なら `contact` が真です。質問がなければ項目ごと省きます。
 
 | 項目 | 内容 |
 |---|---|
@@ -156,7 +159,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 - 通話は同じ入力で質問を選び直します。`contact` が真のときは `question_text` と、ラベル・結果の組を JSON 文字列にした `question_options` を渡します。それ以外は聞き役に回り、最後に伝える一歩は `decision.next` だけから作ります。
 - 質問の通話は `POST /v1/calls/:id/finish` で本人の言葉を照合します。タスクや文脈の答えは確認項目にし、`POST /v1/calls/:id/apply` で承認されたときに画面と同じ処理で反映します。端末で使う文脈には `contextId` と `structured` を返します。夕方の予定は、読み上げた範囲を照合できた場合だけ、単発の予定に対応した端末へ確認項目として返します。
-- `GET /v1/me` と `PUT /v1/me` の応答は `profile.ring_for_calls`、更新の入力は `ringForCalls` です。新規・既存とも既定は入で、項目を送らない版の更新では設定を保ちます。朝夜の自動調整と時刻の設定は別に保存します。
+- `GET /v1/me` と `PUT /v1/me` の応答は `profile.ring_for_calls`、更新の入力は `ringForCalls` です。初回設定中は自動着信を止めます。新規はオフで、初回完了時に明示的にオンを選んだ場合だけ有効にします。完了済みのプロフィールは項目を省略すると既存の設定を保ちます。朝夜の自動調整と時刻の設定は別に保存します。
 - 朝・夜・予定後・未着手の自動着信には、許可と有効な用件が両方必要です。端末への送信前にも確かめます。本人からの発信と、本人が時刻を指定した試しの着信はこの条件の対象外です。
 
 ## タスクの分解で確かめる選択式の質問

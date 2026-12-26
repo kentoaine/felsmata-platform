@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
-import { askStructured } from "../src/openai";
+import { askStructured } from "../src/ai/openai";
 import { calls } from "../src/routes/calls";
 
 afterEach(() => {

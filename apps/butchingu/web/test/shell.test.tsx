@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { TeamShell } from "../src/TeamShell";
-import type { ListTeams } from "../src/teams";
+import type { ListTeams } from "../src/teams/teams";
 
 const teams = [{ id: "a", name: "チームA", join_approval: "none" as const }, { id: "b", name: "チームB", join_approval: "required" as const }];
 function openShell(path: string, listTeams: ListTeams = () => Promise.resolve(teams)) {

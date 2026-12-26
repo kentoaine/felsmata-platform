@@ -2,9 +2,9 @@ import { localDate } from "@felsmata/rhythm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { declineSuggestions } from "../group-decline";
-import { groupParam, noStore, validate } from "../group-http";
-import { weeklyLoad } from "../group-load";
+import { declineSuggestions } from "../groups/group-decline";
+import { groupParam, noStore, validate } from "../groups/group-http";
+import { weeklyLoad } from "../groups/group-load";
 
 const week = z.strictObject({ week: z.iso.date().optional() });
 

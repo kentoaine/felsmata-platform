@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Db } from "../src/db";
-import { listTaskTrees } from "../src/task-data";
-import { fakeNode, project } from "./fake-task-tree";
+import { listTaskTrees } from "../src/tasks/task-data";
+import { fakeNode, project } from "./tasks/fake-task-tree";
 import { oldTask } from "./old-build-models";
-import { now, setup, slides, taskRow } from "./task-tree-api";
+import { now, setup, slides, taskRow } from "./tasks/task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 

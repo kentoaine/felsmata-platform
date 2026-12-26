@@ -1,0 +1,114 @@
+import SwiftUI
+
+enum AppTab: Hashable {
+    case home, tasks
+}
+
+struct AppRoot: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Auth.self) private var auth
+
+    var body: some View {
+        Group {
+            if let store = model.store {
+                ZStack {
+                    if !store.isLoaded, store.failed {
+                        ConnectionFailedView(note: store.failureNote) {
+                            store.failed = false
+                            Task { await model.refresh(.load) }
+                        }
+                    } else if !store.isLoaded {
+                        HomeSkeleton()
+                    } else if store.needsOnboarding {
+                        OnboardingView()
+                    } else {
+                        RootView().modifier(ForegroundRecovery())
+                    }
+                }
+                .fullScreenCover(isPresented: Binding(get: { store.showsFocus }, set: { showing in
+                    if !showing && store.showsFocus { store.handleFocus(.stop) }
+                })) {
+                    FocusView().interactiveDismissDisabled()
+                }
+                .environment(store)
+                .task(id: store.sharesCallPlan) {
+                    if store.profile != nil { await model.registerDevice() }
+                }
+            } else if auth.state == .signedOut {
+                SignInView()
+            } else {
+                HomeSkeleton()
+            }
+        }
+        .task(id: auth.state) {
+            if case .signedIn(let user) = auth.state, model.storeOwner != user.id { await model.openStore() }
+        }
+    }
+}
+
+private struct ConnectionFailedView: View {
+    let note: String
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image("full_worry")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 180, height: 180)
+                .background(Theme.glow.frame(width: 340, height: 340))
+                .accessibilityHidden(true)
+            BubbleText(text: "つながらない。")
+            RoundButton(symbol: "arrow.clockwise", label: "もう一度", action: retry)
+            Text(note)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.text3)
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .screenBackground()
+    }
+}
+
+struct RootView: View {
+    @Environment(Store.self) private var store
+    @State private var startAfterIntroduction = false
+
+    var body: some View {
+        @Bindable var store = store
+        TabView(selection: $store.tab) {
+            NavigationStack {
+                HomeView()
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(isPresented: $store.showsConfirmations) {
+                        ConfirmationsView()
+                    }
+            }
+            .tabItem { Label("今日", systemImage: "sun.max") }
+            .tag(AppTab.home)
+            TasksView()
+                .tabItem { Label("タスク", systemImage: "checklist") }
+                .tag(AppTab.tasks)
+        }
+        .contextIntake()
+        .sheet(isPresented: $store.showsSettings) {
+            SettingsView()
+        }
+        .sheet(isPresented: $store.showsCapacity) {
+            CapacitySheet()
+        }
+        .sheet(isPresented: $store.showsAIIntroduction, onDismiss: {
+            if startAfterIntroduction {
+                startAfterIntroduction = false
+                store.startCall()
+            }
+        }) {
+            NavigationStack { AIConsentSettings { startAfterIntroduction = true } }
+        }
+        .background {
+            Color.clear.fullScreenCover(item: $store.activeCall) { session in
+                CallSessionView(session: session)
+            }
+        }
+    }
+}

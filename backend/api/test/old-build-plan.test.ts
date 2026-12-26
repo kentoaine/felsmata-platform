@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
-import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
-import { fakeNode } from "./fake-task-tree";
+import { buildDayPlan, type DayPlanInput } from "../src/planning/day-plan";
+import { fakeNode } from "./tasks/fake-task-tree";
 import { oldDayPlan } from "./old-build-models";
-import { instant, studentDay } from "./student-day";
-import { taskRow } from "./task-tree-api";
+import { instant, studentDay } from "./planning/student-day";
+import { taskRow } from "./tasks/task-tree-api";
 
 function input(): DayPlanInput {
   const task = taskRow({ due_at: instant("16:00") });

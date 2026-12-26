@@ -3,12 +3,12 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
-import { sendConditionNotices } from "./condition-notices";
+import { sendConditionNotices } from "./groups/condition-notices";
 import type { Env } from "./env";
-import { butchinguWebOrigin, noStore } from "./group-http";
+import { butchinguWebOrigin, noStore } from "./groups/group-http";
 import { HttpError } from "./http";
-import { catchUpMemoryIndex } from "./memory-background";
-import { oauth } from "./oauth";
+import { catchUpMemoryIndex } from "./memory/memory-background";
+import { oauth } from "./mcp/oauth";
 import { calls } from "./routes/calls";
 import { callBrain } from "./routes/call-brain";
 import { context } from "./routes/context";
@@ -35,11 +35,11 @@ import { reactions } from "./routes/reactions";
 import { profile } from "./routes/profile";
 import { schedule } from "./routes/schedule";
 import { tasks } from "./routes/tasks";
-import { expireActionReactions } from "./connector-service";
-import { sweepConversations } from "./voice-cleanup";
+import { expireActionReactions } from "./connectors/connector-service";
+import { sweepConversations } from "./calls/voice-cleanup";
 
-export { CallScheduler } from "./scheduler";
-export { CallBrain } from "./call-brain";
+export { CallScheduler } from "./calls/scheduling/scheduler";
+export { CallBrain } from "./calls/brain/call-brain";
 
 const groupApi = new Hono<AppEnv>()
   .route("/", groupLoad)

@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { provider } from "../connector";
+import { provider } from "../connectors/connector";
 import type { Db } from "../db";
-import { groupParam, noStore, validate } from "../group-http";
+import { groupParam, noStore, validate } from "../groups/group-http";
 import { HttpError } from "../http";
-import { conditionNoticeText, noticeRevision, noticeTargets } from "../notice";
+import { conditionNoticeText, noticeRevision, noticeTargets } from "../groups/notice";
 
 const destination = z.strictObject({
   provider, revision: z.number().int().positive(), workspace_name: z.string().min(1), channel_name: z.string().min(1),

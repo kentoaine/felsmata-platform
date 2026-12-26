@@ -1,12 +1,14 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { syncAgreedStarts } from "../agreed-starts";
+import { syncAgreedStarts } from "../planning/agreed-starts";
 import type { AppEnv } from "../auth";
 import { profileRow } from "../models";
-import { nextStep } from "../ring-decision";
-import { callRulesInput, schedulerFor } from "../scheduler";
-import { allowsAutomaticCalls, hasAIConsent } from "./profile";
+import { nextStep } from "../calls/scheduling/ring-decision";
+import { callRulesInput } from "../calls/scheduling/schedule-input";
+import { schedulerFor } from "../calls/scheduling/scheduler";
+import { hasAIConsent } from "../ai/ai-consent";
+import { allowsAutomaticCalls } from "../profile-data";
 
 const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
 const device = zValidator("json", z.object({ token }));

@@ -3,8 +3,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
-import { groupFilter, groupParam, noStore, one, validate } from "../group-http";
-import { attendance } from "../group-load";
+import { groupFilter, groupParam, noStore, one, validate } from "../groups/group-http";
+import { attendance } from "../groups/group-load";
 import { HttpError } from "../http";
 
 const uuid = z.uuid();

@@ -2,8 +2,8 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { listContext, replyContext } from "../context-items";
-import { indexAfterSave } from "../memory-background";
+import { listContext, replyContext } from "../memory/context-items";
+import { indexAfterSave } from "../memory/memory-background";
 
 const reply = z.strictObject({ accept: z.boolean(), structured: z.record(z.string(), z.unknown()).optional() });
 

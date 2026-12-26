@@ -2,16 +2,15 @@ import { planDateFor } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { syncAgreedStarts } from "../agreed-starts";
+import { syncAgreedStarts } from "../planning/agreed-starts";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
-import { indexAfterSave } from "../memory-background";
-import { nodeRow, type NodeRow, type TaskWithTree } from "../models";
-import { oneTask } from "../task-data";
-import { siblingKey, TREE_LIMITS } from "../task-tree";
+import { indexAfterSave } from "../memory/memory-background";
+import { normalizedId, nodeRow, type NodeRow, type TaskWithTree } from "../models";
+import { oneTask } from "../tasks/task-data";
+import { siblingKey, TREE_LIMITS } from "../tasks/task-tree";
 
-const id = z.object({ id: z.uuid().toLowerCase() });
 const title = z.string().trim().min(1).max(120);
 const criteria = z.string().trim().min(1).max(400);
 const position = z.int32().nonnegative().optional();
@@ -69,7 +68,7 @@ async function edit(db: Db, task: TaskWithTree, nodeId: string | null, change: o
 }
 
 export const nodes = new Hono<AppEnv>()
-  .post("/tasks/:id/nodes", zValidator("param", id), zValidator("json", newNode), async (c) => {
+  .post("/tasks/:id/nodes", zValidator("param", normalizedId), zValidator("json", newNode), async (c) => {
     const task = await oneTask(c.var.db, c.req.valid("param").id);
     const input = c.req.valid("json");
     checkAddition(task, input);
@@ -79,7 +78,7 @@ export const nodes = new Hono<AppEnv>()
     });
     return c.json(await oneTask(c.var.db, task.id), 201);
   })
-  .patch("/nodes/:id", zValidator("param", id), zValidator("json", patch), async (c) => {
+  .patch("/nodes/:id", zValidator("param", normalizedId), zValidator("json", patch), async (c) => {
     const { task, node } = await findNode(c.var.db, c.req.valid("param").id);
     const input = c.req.valid("json");
     if ("prepRequested" in input) {
@@ -111,7 +110,7 @@ export const nodes = new Hono<AppEnv>()
     if (result.planned_at && result.status !== task.status) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json(result);
   })
-  .delete("/nodes/:id", zValidator("param", id), async (c) => {
+  .delete("/nodes/:id", zValidator("param", normalizedId), async (c) => {
     const { task, node } = await findNode(c.var.db, c.req.valid("param").id);
     if (task.status !== "open") throw new HttpError(409, "task_changed");
     if (task.fm_task_nodes.some(n => n.parent_id === node.id)) throw new HttpError(409, "node_has_children");

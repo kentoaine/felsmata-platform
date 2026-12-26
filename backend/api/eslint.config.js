@@ -29,4 +29,15 @@ export default defineConfig(
       },
     },
   },
+  {
+    files: ["src/!(index).ts", "src/!(routes)/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          regex: "(^|/)routes(/|$)",
+          message: "HTTP ルートは index.ts で組み立てます。共有する処理は機能別のモジュールに置いてください。",
+        }],
+      }],
+    },
+  },
 );

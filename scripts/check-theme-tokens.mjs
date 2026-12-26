@@ -1,23 +1,7 @@
-import { readdirSync, readFileSync, lstatSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { iosSwiftFiles } from "./ios-swift-files.mjs";
 
 // Theme.swift の外で Color(hex:) と無効時の薄さの直書きを検出する。
-const ROOT = process.env.CHECK_ROOT ?? new URL("..", import.meta.url).pathname;
-const SKIP = new Set([".git", "node_modules", "mocks", "DerivedData", ".build"]);
-
-function rel(path) {
-  return relative(ROOT, path).split(sep).join("/");
-}
-
-function walk(dir, out) {
-  for (const name of readdirSync(dir)) {
-    if (SKIP.has(name)) continue;
-    const path = join(dir, name);
-    if (lstatSync(path).isDirectory()) walk(path, out);
-    else if (name.endsWith(".swift")) out.push(path);
-  }
-}
-
 function codeLines(source) {
   const codeTokens = /\/\/[^\n]*|\/\*|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"/g;
   const commentTokens = /\/\*|\*\//g;
@@ -82,12 +66,8 @@ function literalDimmingLines(lines) {
 }
 
 const failures = [];
-const files = [];
-walk(join(ROOT, "apps"), files);
-
-for (const path of files) {
-  const name = rel(path);
-  if (!/\/ios\//.test(name) || name.endsWith("/Theme.swift") || name.includes("/Tests/")) continue;
+for (const { name, path } of iosSwiftFiles({ root: process.env.CHECK_ROOT })) {
+  if (name.endsWith("/Theme.swift") || name.includes("/Tests/")) continue;
   const isTest = name.split("/").some(part => part.endsWith("Tests")) || name.endsWith("Tests.swift");
   const lines = codeLines(readFileSync(path, "utf8"));
   const dimmedLines = isTest ? new Set() : literalDimmingLines(lines);

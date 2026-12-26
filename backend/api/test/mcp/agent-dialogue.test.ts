@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { app } from "../../src/index";
-import { newSecret } from "../../src/oauth";
-import { env } from "../group-request";
-import { hash } from "../fake-mcp-db";
+import { newSecret } from "../../src/mcp/oauth";
+import { env } from "../groups/group-request";
+import { hash } from "./fake-mcp-db";
 
 const id = crypto.randomUUID();
 const expires_at = "2027-01-05T08:30:00+09:00";

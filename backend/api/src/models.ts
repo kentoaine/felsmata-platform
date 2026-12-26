@@ -1,11 +1,13 @@
 import { ACTION_PLACES, AI_ASSISTS, ESTIMATE_SOURCES } from "@felsmata/rhythm";
 import { z } from "zod";
-import { memoryColumns } from "./memory-context";
+import { memoryColumns } from "./memory/memory-context";
 
 export { BREAK_MINUTES, STEP_MINUTES } from "@felsmata/rhythm";
 
 const uuid = z.uuid();
 const timestamp = z.iso.datetime({ offset: true });
+
+export const normalizedId = z.object({ id: uuid.toLowerCase() });
 
 export const profileRow = z.object({
   user_id: uuid,

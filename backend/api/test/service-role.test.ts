@@ -1,25 +1,20 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
 import { expect, it } from "vitest";
+import { filesWith, sources } from "./source-files";
 
-const src = join(import.meta.dirname, "..", "src");
-const sources = readdirSync(src, { recursive: true, encoding: "utf8" })
-  .filter(path => path.endsWith(".ts"))
-  .map(path => ({ path: relative(src, join(src, path)), code: readFileSync(join(src, path), "utf8") }));
-const filesWith = (word: string) => sources.filter(file => file.code.includes(word)).map(file => file.path).sort();
-const service = sources.find(file => file.path === "connector-service.ts")?.code ?? "";
+const servicePath = "connectors/connector-service.ts";
+const service = sources.find(file => file.path === servicePath)?.code ?? "";
 const serviceWindow = /\nfunction serviceDb\([^]*?\n\}\n/u.exec(service)?.[0] ?? "";
 
 it("service role の鍵と窓口をコネクタ、定期通知、記憶のバックグラウンド処理、初回の対話の受付、期限切れの反応の削除に限る", () => {
-  expect(filesWith("SUPABASE_SERVICE_ROLE_KEY")).toEqual(["connector-service.ts", "env.ts"]);
-  expect(filesWith("serviceDb")).toEqual(["connector-service.ts"]);
-  expect(filesWith("connectorService")).toEqual(["connector-service.ts", join("routes", "group-connectors.ts")]);
-  expect(filesWith("slackService")).toEqual(["connector-service.ts", join("routes", "group-slack.ts")]);
-  expect(filesWith("taskNoticeService")).toEqual(["connector-service.ts", "group-task-notices.ts"]);
-  expect(filesWith("noticeService")).toEqual(["condition-notices.ts", "connector-service.ts"]);
-  expect(filesWith("expireActionReactions")).toEqual(["connector-service.ts", "index.ts"]);
-  expect(filesWith("introductionService")).toEqual(["agent-introduction.ts", "connector-service.ts"]);
-  expect(filesWith("memoryService")).toEqual(["connector-service.ts", "memory-background.ts"]);
+  expect(filesWith("SUPABASE_SERVICE_ROLE_KEY")).toEqual([servicePath, "env.ts"]);
+  expect(filesWith("serviceDb")).toEqual([servicePath]);
+  expect(filesWith("connectorService")).toEqual([servicePath, "routes/group-connectors.ts"]);
+  expect(filesWith("slackService")).toEqual([servicePath, "routes/group-slack.ts"]);
+  expect(filesWith("taskNoticeService")).toEqual([servicePath, "groups/group-task-notices.ts"]);
+  expect(filesWith("noticeService")).toEqual([servicePath, "groups/condition-notices.ts"]);
+  expect(filesWith("expireActionReactions")).toEqual([servicePath, "index.ts"]);
+  expect(filesWith("introductionService")).toEqual([servicePath, "mcp/agent-introduction.ts"]);
+  expect(filesWith("memoryService")).toEqual([servicePath, "memory/memory-background.ts"]);
 });
 
 it("窓口は接続5つ、Slack 受信4つ、依頼通知1つ、記憶6つ、初回の対話1つ、定期通知4つ、期限切れの削除1つの RPC だけを呼び、Db を渡さない", () => {

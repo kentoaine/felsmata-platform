@@ -2,16 +2,14 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { planDateFor } from "@felsmata/rhythm";
-import { AI_CONSENT_VERSION } from "../ai-consent";
+import { AI_CONSENT_VERSION } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
-import type { Db } from "../db";
 import { HttpError } from "../http";
-import { indexAfterSave } from "../memory-background";
-import { captureNotes } from "../memory-notes";
+import { indexAfterSave } from "../memory/memory-background";
+import { captureNotes } from "../memory/memory-notes";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
-import { schedulerFor } from "../scheduler";
-
-export { AI_CONSENT_VERSION, hasAIConsent, hasStoredAIConsent } from "../ai-consent";
+import { schedulerFor } from "../calls/scheduling/scheduler";
+import { allowsAutomaticCalls, loadProfile } from "../profile-data";
 
 const source = z.enum(["oura", "apple"]);
 const profilePatch = z.object({
@@ -54,18 +52,6 @@ const conditionInput = z.strictObject({
 
 /** 本人の今日の目安。軸の点数・段階や実測値は含めない。 */
 const todayRow = z.object({ score: z.number().int(), level: z.enum(["low", "steady", "good"]), updated_at: z.string() });
-
-export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
-  const [existing] = await db.select("fm_profiles", "select=*", profileRow);
-  if (existing) return existing;
-  const [created] = await db.upsert("fm_profiles", "user_id", { user_id: userId }, profileRow);
-  if (!created) throw new HttpError(502, "database_error");
-  return created;
-}
-
-export function allowsAutomaticCalls(row: Pick<ProfileRow, "onboarded_at" | "ring_for_calls"> | undefined) {
-  return row?.onboarded_at != null && row.ring_for_calls === true;
-}
 
 async function syncCallSettings(c: Context<AppEnv>, row: ProfileRow, at: number, syncAfterSave = false) {
   const enabled = allowsAutomaticCalls(row);

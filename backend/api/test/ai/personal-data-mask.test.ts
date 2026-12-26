@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { isMaskedText, maskPersonalData } from "../../src/personal-data";
+import { isMaskedText, maskPersonalData } from "../../src/ai/personal-data";
 
 it.each([
   "fixture+sample@example.invalid",

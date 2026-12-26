@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { app } from "../../src/index";
-import * as context from "../../src/decomposition-context";
-import * as ai from "../../src/openai";
-import { taskRow } from "../task-tree-api";
-import { env, fakeDb, request, userId } from "../group-request";
+import * as context from "../../src/tasks/decomposition-context";
+import * as ai from "../../src/ai/openai";
+import { taskRow } from "../tasks/task-tree-api";
+import { env, fakeDb, request, userId } from "../groups/group-request";
 
 const id = crypto.randomUUID();
 const item = crypto.randomUUID();

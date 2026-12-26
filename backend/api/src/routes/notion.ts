@@ -9,8 +9,8 @@ import {
   authorizationUrl, grant, listDatabases, NOTION_CALLBACK_PATH, NotionUnauthorized,
   openRows, openState, revoke, sealState,
   type TokenGrant,
-} from "../notion";
-import { listSources, openAllCandidates, openPageTodos } from "../notion-pages";
+} from "../connectors/notion";
+import { listSources, openAllCandidates, openPageTodos } from "../connectors/notion-pages";
 
 const APP_RETURN = "felsmata://notion";
 const notionIdParam = z.object({ id: z.string().regex(/^[0-9a-f-]{32,36}$/i) });

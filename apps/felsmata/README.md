@@ -18,9 +18,12 @@ open FELSMATA.xcodeproj
 
 ## 計画と取り込みの確認
 
+- 「AIと始める」で候補を1件ずつ選びます。接続しなくても初回設定を終えられます。初回の自動着信は明示的に選ぶまでオフです。候補の承認、通信中断後の再開、別アカウントへの切り替えは `AgentIntroductionTests`、`AgentIntroductionSessionTests` で確認します。[接続先と初回確認の手順](../../backend/README.md#接続した-ai-との初回確認)も参照してください。
 - 題名だけの追加では開始・締切とも未指定です。日付だけの締切、固定した開始の解除、週をまたぐ配分、途中の申告と今日の見送りは `QuickTaskDraftTests`、`TaskSchedulingUITests`、`TaskPlanningTests`、`ActionCheckpointTests`、`DayRepliesTests` で確認します。計画日は日本時間の午前4時に切り替わります。
-- 先の時間帯は最長42日、500区間までです。欠ける日は配分の対象にしません。旧APIでは受け取れた範囲までを表示し、進捗欄のない行動に途中の申告は出しません。
+- タスクを開くと締切までの行動を日別に読めます。先の時間帯は最長42日、500区間までです。欠ける日は配分の対象にしません。旧APIでは受け取れた範囲までを表示し、進捗欄のない行動に途中の申告は出しません。配分と表示は `TaskDayPlanTests.swift` と `TaskDayPlanUITests.swift` で確認します。
+- カレンダーから読んだ予定名は端末に残します。予定を取得できなかった日は、明日の空きを確認済みとして通話に渡しません。計画と通話に渡す項目は `CallStartInputTests` で確認します。
 - 睡眠・HRV・安静時心拍は取得元を端末で記録します。取得元が不明な旧記録を別の取得元の比較に使わないことを `MetricSourceTests` で確認します。
+- 前面表示中は同じ機種、近い時間帯の HRV を比較します。直近のサンプルは端末のメモリに限り、個人の計画の一時的な調整と、共有対象になり得る日次判定を分けます。期限切れと更新の中断は `HRVSampleTests`、`ForegroundRecoveryTests`、`RecoverySyncTests` で確認します。
 - Watchで録音を始める前に、サインインしたiPhoneから録音の所有者を同期します。旧形式の自動送信設定は引き継ぎません。録音開始後の許可、許可の撤回、アカウント切替、日付をまたぐ再送は `WatchCaptureBoundaryTests` と `WatchCaptureRecoveryTests` で確認します。
 - タスク詳細で一歩の「AIに下準備を頼む」を開きます。対応する接続に `schedule` と `context` の両方を許可すると、時刻を決めずに依頼できます。接続先が次に読み出す方式で、依頼による自動起動はありません。未着の間は、接続を解除した後も取り消せます。依頼文のコピーは別操作です。`PreparationRequestTests`、`AgentConnectionsTests`、`AgentSettingsTests` で確認します。
 - 通話で「発表の原稿は半分書いた。今日はここまで」と伝えた場合、進捗とそのタスクの当日休止をiPhoneで別々に確認します。終話時の確認と送信内容は `CallActionProgressTests`、見送った固定時刻の通知は `DeclinedReminderTests` で確認します。
@@ -37,7 +40,7 @@ open FELSMATA.xcodeproj
 
 - 初回の2歩目でカレンダーを許可すると、予定のない時間に作業を置きます。電話は初めはオフで、オンにするとマイクの許可を求めます。朝と夜の電話の時刻は、あとから設定で変えられます。
 - 「今日」に余力、いまの行動、確認待ち、今日と今後の予定を表示します。「タスク」は未着手・実施中・完了で絞り込み、開くと工程と日ごとの見込みを確認できます。両タブのキャラクターから通話を開始できます。
-- 確認待ちは「今日」の「確認」に集まります。チーム依頼の「今日は見送る」は、この端末で翌朝4時まで非表示にします。表示と操作は `ConfirmationQueueTests`、`TaskListingTests`、`UpcomingDayTests`、`TaskPlanningTests` で確認します。
+- 確認待ちは「今日」の「確認」に集まります。チーム依頼の「今日は見送る」は、この端末で翌朝4時まで非表示にします。[確認待ちの順序](ios/FELSMATATests/Inbox/ConfirmationQueueTests.swift)と[今日の画面での操作](ios/FELSMATATests/Today/TodayNavigationTests.swift)を確認します。タスクの絞り込みは `TaskListingTests`、先の予定は `UpcomingDayTests`、タスクの計画は `TaskPlanningTests` で確認します。
 - Debug の起動引数 `-sampleData` で、接続なしに最初の計画、数字つきの代替案、前提の修正、記憶の置き換え、下準備を試せます。`-sampleData -sampleOnboarding` で呼び名からの初回を再生できます。見本のデータは架空で、再起動すると元に戻ります。
 - 短い電話は、「今日」の案内で「ふつう」か「控えめ」を選ぶまで使いません。選ぶまで、着信への応答と端末の識別子は送りません。集中・休憩・一時停止のあいだは開始の通知を出さず、電話を避ける時間をサーバーに伝えます。
 - 行動に要るものがあるときは、行動の詳細と分け直しの確認に表示します。通話で電話を控えるよう頼むと、その日の電話は通知に替わり、「今日」から「今日は電話を再開」で戻せます。

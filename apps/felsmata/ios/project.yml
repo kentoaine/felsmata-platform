@@ -131,6 +131,8 @@ targets:
     platform: iOS
     sources:
       - FELSMATATests
+      - path: ../../../backend/rhythm/fixtures/condition-drivers.json
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app.tests

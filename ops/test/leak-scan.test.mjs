@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { execute } from "../broker/process.mjs";
 import { scanContent, scanTrackedFiles } from "../secrets/leak-scan.mjs";
 
 test("秘密ファイル名はバイナリでも検出し、許可する雛形を限定する", () => {
@@ -30,6 +33,22 @@ test("秘密形式ごとにファイル名とルールのみを報告する", ()
   }
   for (const host of ["localhost", "127.0.0.1", "example.invalid"])
     assert.deepEqual(scanContent("fixture", "postgres://demo:" + dummy + "@" + host + ":5432/db"), []);
+});
+
+test("移動前はインデックス、移動後は作業ファイルの内容を検査する", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "fm-leak-scan-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const git = (...args) => execute("git", args, { cwd });
+  await git("init", "--quiet");
+  await writeFile(join(cwd, "before.ts"), "sk-" + "a".repeat(35));
+  await git("add", "before.ts");
+  await rename(join(cwd, "before.ts"), join(cwd, "after.ts"));
+  await writeFile(join(cwd, "after.ts"), "ghp_" + "a".repeat(35));
+  await git("add", "--intent-to-add", "after.ts");
+  assert.deepEqual(await scanTrackedFiles(cwd), [
+    { file: "after.ts", rule: "github-token" },
+    { file: "before.ts", rule: "openai-token" },
+  ]);
 });
 
 test("実リポジトリの全追跡ファイルを検査する", async () => {

@@ -2,22 +2,20 @@ import { TASK_KINDS, planDateFor } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { syncAgreedStarts } from "../agreed-starts";
+import { syncAgreedStarts } from "../planning/agreed-starts";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
-import { indexAfterSave } from "../memory-background";
+import { indexAfterSave } from "../memory/memory-background";
 import { categoryRow, stepRow, taskBrief, taskRow, type TaskWithTree } from "../models";
-import { listTaskTrees, oneTask } from "../task-data";
-import { decomposeTaskTree, taskSettings } from "../task-decomposition";
-import { validAssumption } from "../task-questions";
-import { markLinkedTeamTasksDoing } from "../team-progress";
+import { listTaskTrees, oneTask } from "../tasks/task-data";
+import { decomposeTaskTree, taskSettings } from "../tasks/task-decomposition";
+import { validAssumption } from "../tasks/task-questions";
+import { markLinkedTeamTasksDoing } from "../groups/team-progress";
 import { taskKinds } from "./task-kinds";
 import { nodes } from "./task-nodes";
 import { questions } from "./task-questions";
-
-export { listTasks } from "../task-data";
 
 const id = z.object({ id: z.uuid() });
 const timestamp = z.iso.datetime({ offset: true });

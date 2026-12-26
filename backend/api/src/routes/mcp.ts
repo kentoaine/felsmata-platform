@@ -3,12 +3,12 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
-import { validate } from "../group-http";
+import { validate } from "../groups/group-http";
 import { sha256Hex } from "../hash";
-import { indexAfterSave, reserveMcpQueries } from "../memory-background";
-import { prompts, SERVER_INSTRUCTIONS, toolList, toolReply } from "../mcp-tools";
-import { runTool } from "../tool-run";
-import { FULL_SCOPE, linkClient, MCP_PATH, newPairingCode, newSecret, resourceMetadataUrl, resourceUrl } from "../oauth";
+import { indexAfterSave, reserveMcpQueries } from "../memory/memory-background";
+import { prompts, SERVER_INSTRUCTIONS, toolList, toolReply } from "../mcp/mcp-tools";
+import { runTool } from "../mcp/tool-run";
+import { FULL_SCOPE, linkClient, MCP_PATH, newPairingCode, newSecret, resourceMetadataUrl, resourceUrl } from "../mcp/oauth";
 
 /** 2026-07-28 からは要求ごとに版を名乗る（modern）。それより前は initialize で決める（legacy）。両方を受ける。 */
 const MODERN_VERSIONS = ["2026-07-28"];

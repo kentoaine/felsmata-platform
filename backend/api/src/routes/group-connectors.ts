@@ -3,14 +3,14 @@ import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { ConnectorRateLimited, memberMessage, provider, randomConnectorCode, type Connector, type Provider } from "../connector";
-import { configure, connectorService, reconnect } from "../connector-service";
+import { ConnectorRateLimited, memberMessage, provider, randomConnectorCode, type Connector, type Provider } from "../connectors/connector";
+import { configure, connectorService, reconnect } from "../connectors/connector-service";
 import type { Db } from "../db";
-import { butchinguWebOrigin, groupFilter, groupParam, noStore, validate } from "../group-http";
+import { butchinguWebOrigin, groupFilter, groupParam, noStore, validate } from "../groups/group-http";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
-import { receiveLineWebhook } from "../line";
-import { draftStyle, meetingFooter, meetingReference } from "../muripo-text";
+import { receiveLineWebhook } from "../connectors/line";
+import { draftStyle, meetingFooter, meetingReference } from "../groups/muripo-text";
 
 type ConnectorEnv = AppEnv & { Variables: { connector: Connector; service: ReturnType<typeof connectorService> } };
 

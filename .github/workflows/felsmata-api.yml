@@ -19,6 +19,7 @@ jobs:
           cache-dependency-path: backend/api/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm run typecheck
       - run: npm test
 
   rhythm:

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { groupFilter, groupParam, one, validate } from "../group-http";
+import { groupFilter, groupParam, one, validate } from "../groups/group-http";
 import { HttpError } from "../http";
 
 const uuid = z.uuid();

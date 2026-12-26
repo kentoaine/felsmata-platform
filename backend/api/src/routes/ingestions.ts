@@ -1,10 +1,10 @@
 import { Hono } from "hono";
-import { hasStoredAIConsent } from "../ai-consent";
+import { hasStoredAIConsent } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
-import { validate } from "../group-http";
+import { validate } from "../groups/group-http";
 import { HttpError } from "../http";
-import { ingest, ingestionInput } from "../ingestion";
-import { indexAfterSave } from "../memory-background";
+import { ingest, ingestionInput } from "../memory/ingestion";
+import { indexAfterSave } from "../memory/memory-background";
 
 export const ingestions = new Hono<AppEnv>()
   .post("/ingestions", validate("json", ingestionInput), async (c) => {

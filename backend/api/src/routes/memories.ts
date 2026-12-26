@@ -2,12 +2,9 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import type { Db } from "../db";
-import { indexAfterSave } from "../memory-background";
-import { activeMemories, contextFor } from "../memory-search";
-import { EMBEDDING_MODEL } from "../sarashina";
-
-export { activeMemories };
+import { indexAfterSave } from "../memory/memory-background";
+import { activeMemories } from "../memory/memory-search";
+import { EMBEDDING_MODEL } from "../ai/sarashina";
 
 const count = z.int().nonnegative();
 const timestamp = z.iso.datetime({ offset: true }).nullable();
@@ -16,10 +13,6 @@ const searchStatus = z.object({
   lastEmbeddedAt: timestamp, lastCalculatedAt: timestamp,
   tasks: z.array(z.object({ taskId: z.uuid(), linkCount: count, lastCalculatedAt: timestamp })),
 });
-
-export function placementPreferences(db: Db) {
-  return contextFor(db, { purpose: "plan" });
-}
 
 export const memories = new Hono<AppEnv>()
   .get("/memories/search-status", async (c) => {

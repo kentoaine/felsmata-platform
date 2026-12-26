@@ -1,19 +1,19 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CalendarDays, ChartNoAxesColumn, Check, ChevronDown, SquareCheck, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
 import { Link, Navigate, NavLink, useLocation, useMatch } from "react-router-dom";
-import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
-import { ConditionPage } from "./ConditionPage";
-import { ConnectorsPage } from "./ConnectorsPage";
-import { TasksPage } from "./TasksPage";
+import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams/teams";
+import { ConditionPage } from "./conditions/ConditionPage";
+import { ConnectorsPage } from "./connectors/ConnectorsPage";
+import { TasksPage } from "./tasks/TasksPage";
 import { useDayRefresh } from "./dayRefresh";
-import { MeetingsPage } from "./MeetingsPage";
-import { MuripoPage } from "./MuripoPage";
-import { MuripoDestination } from "./MuripoDestination";
-import { CreateTeamPage } from "./CreateTeamPage";
-import { JoinPage } from "./JoinPage";
-import { MembersPage } from "./MembersPage";
-import { MemberDetailPage } from "./MemberDetailPage";
-import { SettingsPage } from "./SettingsPage";
+import { MeetingsPage } from "./meetings/MeetingsPage";
+import { MuripoPage } from "./muripo/MuripoPage";
+import { MuripoDestination } from "./muripo/MuripoDestination";
+import { CreateTeamPage } from "./teams/CreateTeamPage";
+import { JoinPage } from "./teams/JoinPage";
+import { MembersPage } from "./teams/MembersPage";
+import { MemberDetailPage } from "./teams/MemberDetailPage";
+import { SettingsPage } from "./settings/SettingsPage";
 
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲

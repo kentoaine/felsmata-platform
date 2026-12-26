@@ -89,6 +89,10 @@ struct APIClient: Sendable {
                                  body: Self.encoder.encode(Input(topic: topic)), timeout: 14, audio: true)
     }
 
+    func audio<Body: Encodable>(_ path: String, _ body: Body) async throws -> Data {
+        try await perform("POST", path, body: Self.encoder.encode(body), timeout: 14, audio: true)
+    }
+
     private func perform(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30,
                          audio: Bool = false) async throws -> Data {
         let uuid = /[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/

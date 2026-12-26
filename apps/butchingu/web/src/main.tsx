@@ -1,8 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { AuthGate } from "./AuthGate";
-import { ConnectorCallbackPage, ResumeConnector } from "./ConnectorCallbackPage";
-import { callbackPaths } from "./connector-callback";
+import { AuthGate } from "./auth/AuthGate";
+import { ConnectorCallbackPage, ResumeConnector } from "./connectors/ConnectorCallbackPage";
+import { callbackPaths } from "./auth/connector-callback";
 import { TeamShell } from "./TeamShell";
 import "./styles.css";
 

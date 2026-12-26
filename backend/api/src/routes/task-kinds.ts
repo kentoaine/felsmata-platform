@@ -3,7 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { weightRow, loadWeights, requireQuantityInRange } from "../task-plan";
+import { weightRow, loadWeights, requireQuantityInRange } from "../tasks/task-plan";
 
 const keyPattern = /^[a-z][a-z0-9_]{1,31}$/;
 const weightKey = z.object({

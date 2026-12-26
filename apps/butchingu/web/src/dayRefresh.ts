@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { msUntilNextDay } from "./conditions";
+import { msUntilNextDay } from "./day";
 
 export function useDayRefresh(enabled = true, delay = msUntilNextDay, { onFocus = false } = {}) {
   const [tick, setTick] = useState(0);

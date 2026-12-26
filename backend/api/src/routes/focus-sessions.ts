@@ -4,9 +4,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
-import { placeTag } from "./plan";
-import { schedulerFor } from "../scheduler";
-import { markLinkedTeamTasksDoing } from "../team-progress";
+import { placeTag } from "../planning/day-input";
+import { schedulerFor } from "../calls/scheduling/scheduler";
+import { markLinkedTeamTasksDoing } from "../groups/team-progress";
 
 const timestamp = z.iso.datetime({ offset: true });
 const idRow = z.object({ id: z.uuid() });
