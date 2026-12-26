@@ -83,7 +83,7 @@ it("会議をIDで読み、Jev の2問に段階と時刻・長さ・人数、Sar
   }
   expect(upstream.mock.calls.map(([url]) => url)).toEqual([jev, sarashina]);
   for (const [url, init] of upstream.mock.calls) {
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     assert(typeof init.body === "string");
     for (const secret of [group, meeting, userId, row.title, "2026-", "score", "recovery", "user_id", "name", "email", "http", "fixture"]) {
       expect(init.body).not.toContain(secret);

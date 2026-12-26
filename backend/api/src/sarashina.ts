@@ -44,7 +44,7 @@ export async function embed(
   try {
     signal.throwIfAborted();
     const response = await fetcher("https://api.sarashina.ai/v1/embeddings", {
-      method: "POST", signal, redirect: "error",
+      method: "POST", signal, redirect: "manual",
       headers: { Authorization: "Bearer " + env.SARASHINA_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({ model: EMBEDDING_MODEL, input, task_type: task }),
     });
@@ -77,7 +77,7 @@ export async function composeMuripo(
   let status = 0;
   try {
     const response = await fetch("https://api.sarashina.ai/v1/chat/completions", {
-      method: "POST", signal, redirect: "error",
+      method: "POST", signal, redirect: "manual",
       headers: { Authorization: "Bearer " + env.SARASHINA_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
         model, reasoning_effort: "low", max_completion_tokens: 4096, stream: false,

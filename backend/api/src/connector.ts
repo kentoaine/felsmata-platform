@@ -61,11 +61,11 @@ export class ConnectorRateLimited extends HttpError {
   }
 }
 
-/** 送信中のタイムアウトと上流の 5xx は届いたか分からない。どちらも自動再送しない。 */
+/** 送信中のタイムアウトと上流の 5xx は届いたか分からない。転送（3xx）は追わない。どれも自動再送しない。 */
 export async function connectorFetch(name: Provider, url: string, init: RequestInit, posting = false) {
   const unavailable = () => new HttpError(502, posting ? `${name}_delivery_unknown` : `${name}_unavailable`);
-  const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10000) })
+  const response = await fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(10000) })
     .catch(() => { throw unavailable(); });
-  if (response.status >= 500) throw unavailable();
+  if (response.status >= 500 || (response.status >= 300 && response.status < 400)) throw unavailable();
   return response;
 }

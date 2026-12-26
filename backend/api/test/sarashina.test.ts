@@ -48,7 +48,7 @@ it.each(["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] as const)("1文字列を %s �
   const signal = new AbortController().signal;
   const result = await embed(env, title, task, signal);
   expect(upstream).toHaveBeenCalledExactlyOnceWith("https://api.sarashina.ai/v1/embeddings", {
-    method: "POST", redirect: "error", signal,
+    method: "POST", redirect: "manual", signal,
     headers: { Authorization: "Bearer fixture", "Content-Type": "application/json" },
     body: JSON.stringify({ model: "sarashina3-embedding", input: title, task_type: task }),
   });

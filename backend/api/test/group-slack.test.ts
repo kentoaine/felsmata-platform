@@ -35,7 +35,7 @@ function mockServices(rows: Record<string, unknown>, ...replies: Response[]) {
   });
   const provider = vi.fn((url: URL, init: RequestInit) => {
     expect(url.origin).toBe("https://slack.com");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     const response = replies.shift();
     if (!response) return Promise.reject(new DOMException("Timeout", "TimeoutError"));
     return Promise.resolve(response);

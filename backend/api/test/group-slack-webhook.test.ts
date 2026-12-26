@@ -46,7 +46,7 @@ function mockSlack(result: unknown = null) {
   });
   const reply = vi.fn((url: URL, init: RequestInit) => {
     expect(url.href).toBe(replyUrl);
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
     return new Response("ok");
   });
@@ -136,7 +136,7 @@ async function eventFixture(auth: Response) {
   const dbFetch = fetch;
   const probe = vi.fn((url: string, init: RequestInit) => {
     expect(url).toBe("https://slack.com/api/auth.test");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer " + token);
     return auth;
   });

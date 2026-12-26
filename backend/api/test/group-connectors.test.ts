@@ -296,6 +296,15 @@ it.each(["discord", "line"])("%s の送信結果が不明なら再送せず、�
   expect(warn).not.toHaveBeenCalled();
 });
 
+it.each(["discord", "line"])("%s が転送を返したら追わず、送信結果は不明として再送しない", async name => {
+  const { provider, db } = mockConnector({ target: [name === "line" ? lineTarget : target] },
+    new Response(null, { status: 302, headers: { Location: "https://elsewhere.example/" } }));
+  const res = await send("POST", list + "/" + name + "/messages", message());
+  expect([res.status, await res.json()]).toEqual([502, { error: name + "_delivery_unknown" }]);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(bodyOf(db, "_finish").p_result).toBe("unknown");
+});
+
 const meetingId = crypto.randomUUID();
 const meeting = {
   title: "進行の相談", start_at: "2026-12-29T14:30:00Z", end_at: "2026-12-29T15:30:00Z", action_id: crypto.randomUUID(),

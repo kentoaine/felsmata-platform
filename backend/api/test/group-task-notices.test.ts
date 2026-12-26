@@ -34,7 +34,7 @@ function mocks(rows: Record<string, unknown> = destinations, userStatus = 200) {
     return Response.json(rows[p_provider] ?? []);
   });
   const post = vi.fn((url: URL, init: RequestInit) => {
-    if (init.redirect !== "error") throw new Error("unexpected redirect");
+    if (init.redirect !== "manual") throw new Error("unexpected redirect");
     if (url.origin === "https://slack.com") return Response.json({ ok: true });
     return new Response(null, { status: 200 });
   });

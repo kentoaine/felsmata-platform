@@ -65,7 +65,7 @@ export async function askChoice<C extends string, S extends z.ZodType>(
     const state = question.state.parse(await features(signal));
     signal.throwIfAborted();
     const response = await fetch("https://api.typesafe.ai/v1/systemone", {
-      method: "POST", signal, redirect: "error",
+      method: "POST", signal, redirect: "manual",
       headers: { Authorization: "Bearer " + env.TYPESAFE_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({ model, state, questions }),
     });

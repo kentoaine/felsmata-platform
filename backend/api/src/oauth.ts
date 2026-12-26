@@ -139,7 +139,7 @@ async function documentClient(clientId: string): Promise<Client | null> {
   const literalHost = /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[") || url.hostname === "localhost";
   if (url.protocol !== "https:" || url.pathname === "/" || url.hash !== "" || url.username !== "" || literalHost) return null;
   const response = await fetch(url, {
-    redirect: "error", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000),
+    redirect: "manual", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000),
   }).catch(() => null);
   if (!response?.ok) return null;
   const text = await response.text();

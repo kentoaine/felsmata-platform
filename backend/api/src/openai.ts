@@ -52,7 +52,7 @@ export async function askStructured<S extends z.ZodType>(
   const init: RequestInit = {
     method: "POST",
     signal,
-    redirect: "error",
+    redirect: "manual",
     headers: claude
       ? { "x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json" }
       : { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },

@@ -36,7 +36,7 @@ export function mockConnector(rows: Record<string, unknown> = {}, ...responses: 
   });
   const provider = vi.fn((url: URL, init: RequestInit) => {
     expect(["https://discord.com", "https://api.line.me"]).toContain(url.origin);
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     const response = responses.shift();
     return response ? Promise.resolve(response) : Promise.reject(new Error("Timeout"));
   });

@@ -191,7 +191,7 @@ function audioFixture() {
   };
   const speech = vi.fn((address: string, init: RequestInit) => {
     expect(new URL(address).origin).toBe("https://api.elevenlabs.io");
-    expect(init).toMatchObject({ method: "POST", redirect: "error" });
+    expect(init).toMatchObject({ method: "POST", redirect: "manual" });
     return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "audio/mpeg" } }));
   });
   vi.stubGlobal("fetch", (address: string, init: RequestInit) =>

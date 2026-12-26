@@ -7,7 +7,7 @@ const replyVoice = "5I5dvUIAoHkJi5p41hL1";
 export async function introductionSpeech(env: Pick<Env, "ELEVENLABS_API_KEY">, part: "question" | "answer", text: string): Promise<Response> {
   const voice = part === "answer" ? replyVoice : questionVoice;
   const response = await fetch("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "?output_format=mp3_44100_64", {
-    method: "POST", signal: AbortSignal.timeout(10_000), redirect: "error",
+    method: "POST", signal: AbortSignal.timeout(10_000), redirect: "manual",
     headers: { "xi-api-key": env.ELEVENLABS_API_KEY, "Content-Type": "application/json", Accept: "audio/mpeg" },
     body: JSON.stringify({
       text, language_code: "ja", model_id: "eleven_v4_turbo",

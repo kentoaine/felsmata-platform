@@ -9,6 +9,10 @@ export default defineConfig(
     plugins: { felsmata: { rules: { "console-gateway": consoleGateway } } },
     rules: {
       "felsmata/console-gateway": "error",
+      "no-restricted-syntax": ["error", {
+        selector: "Property[key.name='redirect'][value.value='error']",
+        message: "Cloudflare Workers の fetch は redirect: \"error\" を受け付けず TypeError になります。\"manual\" を使い、3xx は失敗として扱ってください。",
+      }],
     },
   },
   {

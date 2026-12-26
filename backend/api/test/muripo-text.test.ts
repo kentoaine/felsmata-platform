@@ -58,7 +58,7 @@ it("低い思考レベルで8秒まで待ち、暗号化された思考は読ま
   expect(await composeMuripo(env, style)).toBe(content);
   expect(timeout).toHaveBeenCalledWith(8000);
   expect(upstream).toHaveBeenCalledExactlyOnceWith("https://api.sarashina.ai/v1/chat/completions", expect.objectContaining({
-    method: "POST", redirect: "error",
+    method: "POST", redirect: "manual",
   }));
   const init = upstream.mock.calls[0]?.[1];
   assert(typeof init?.body === "string");
