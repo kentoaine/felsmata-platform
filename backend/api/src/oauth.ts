@@ -8,6 +8,7 @@ import { authorizePage, connectedPage, PAIRING_INPUT_LIMIT, problemPage } from "
 import { logOauthRequest, type OauthRequestEntry } from "./upstream-log";
 
 export const MCP_PATH = "/mcp";
+export const linkClient = z.enum(["claude_code", "codex", "grok_build", "muse", "other"]);
 export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 const SCOPE = "schedule";
 const CONTEXT_SCOPE = "context";
@@ -428,6 +429,10 @@ async function token(c: Context<AppEnv>, db: Db): Promise<OauthOutcome> {
 }
 
 export const oauth = new Hono<AppEnv>()
+  .use("/.well-known/*", async (c, next) => {
+    if (c.req.query("k") !== undefined) return c.notFound();
+    await next();
+  })
   .options("/.well-known/*", (c) => c.body(null, 204, CORS))
   .options("/oauth/*", (c) => c.body(null, 204, CORS))
   .get(RESOURCE_METADATA_PATH, (c) => c.json(protectedResourceMetadata(new URL(c.req.url).origin), 200, CORS))

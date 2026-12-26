@@ -27,7 +27,7 @@ const rpcs = [
   ...connectorRpcs,
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task", "fm_mcp_proposal_context", "fm_mcp_propose_tasks",
   "fm_mcp_share_context", "fm_mcp_context_gaps", "fm_mcp_attach_preparation", "fm_answer_day_question", "fm_reply_context", "fm_save_ingestion",
-  "fm_mcp_pairing_offer", "fm_record_day_decision", "fm_mcp_schedule", "fm_mcp_preparation_target",
+  "fm_mcp_pairing_offer", "fm_mcp_issue_link", "fm_record_day_decision", "fm_mcp_schedule", "fm_mcp_preparation_target",
   "fm_set_preparation_request", "fm_mcp_requested_preparations", "fm_mcp_received_preparations",
   "fm_begin_introduction", "fm_read_introduction", "fm_decide_introduction", "fm_close_introduction",
   "fm_mcp_get_introduction", "fm_mcp_share_introduction",
