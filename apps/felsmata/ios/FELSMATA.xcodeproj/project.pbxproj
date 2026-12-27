@@ -364,6 +364,7 @@
 		F2AC5653F5372CF93BD6626D /* TeamOffersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75DE26F18AB53187BD61583 /* TeamOffersTests.swift */; };
 		F2B07B5F823770E2930DF96F /* AgentPrompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F12AE421C5609DB2411BCE /* AgentPrompts.swift */; };
 		F39494A416677D35B14C5FD1 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C49DBED858C4C2A25F0116FF /* HomeView.swift */; };
+		F4DCAEFFD27F688B60E70D8C /* WithdrawnStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7515AED2578833275F024E8F /* WithdrawnStartTests.swift */; };
 		F5096075B8B1D4B9BE0AE336 /* MemoryIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 831D2CA7FC99438860547BE7 /* MemoryIndexTests.swift */; };
 		F53BC6D63D391E77D4CD7491 /* MemoryContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5F852209F8A7F0CC0A6B9B /* MemoryContextTests.swift */; };
 		F5707E1606CBF507E8729CFA /* WatchWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFB86D6E623159D594D3675 /* WatchWire.swift */; };
@@ -608,6 +609,7 @@
 		72E465DA3A6C3B9A747EFF73 /* MemoryRankingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryRankingTests.swift; sourceTree = "<group>"; };
 		7360AC0D4D3E1F4B5E424612 /* PersonalFact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalFact.swift; sourceTree = "<group>"; };
 		74BD6E4D20796583F778B034 /* AgreedStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgreedStartTests.swift; sourceTree = "<group>"; };
+		7515AED2578833275F024E8F /* WithdrawnStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WithdrawnStartTests.swift; sourceTree = "<group>"; };
 		756BA55C9BCFE0B08A9979AF /* AgentHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHandoffTests.swift; sourceTree = "<group>"; };
 		757AB9498F5166F2B8923E10 /* condition-drivers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "condition-drivers.json"; sourceTree = "<group>"; };
 		766777A921BD7094BE6AB1E2 /* FocusPlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusPlaceTests.swift; sourceTree = "<group>"; };
@@ -1516,6 +1518,7 @@
 				676094BCE070DC3B126A58E9 /* FocusRecoveryTests.swift */,
 				C11A1F1F5618D2CDE67FB1FC /* FocusSessionLogTests.swift */,
 				07983F43375A484361E514F3 /* ReminderAccessTests.swift */,
+				7515AED2578833275F024E8F /* WithdrawnStartTests.swift */,
 			);
 			path = Focus;
 			sourceTree = "<group>";
@@ -2183,6 +2186,7 @@
 				7F3B84658ECCEF1720FE63CC /* WatchCaptureProcessorTests.swift in Sources */,
 				18F03C692EB5CC98D519A678 /* WatchCaptureRecoveryTests.swift in Sources */,
 				9CDDC83B2780EF729671EA1E /* WireTests.swift in Sources */,
+				F4DCAEFFD27F688B60E70D8C /* WithdrawnStartTests.swift in Sources */,
 				AAE973ECD90369DAAC5B72E7 /* WorkSessionTests.swift in Sources */,
 				D52B0EC616651DC0C74D2059 /* WorkStyleTests.swift in Sources */,
 			);

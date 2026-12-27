@@ -44,6 +44,9 @@ struct NotStarted: Encodable, Equatable {
         }
     }
 
+    /// 合意した開始の時刻から、サーバーが声をかけるまでの長さ。
+    static let promptDelay: TimeInterval = 5 * 60
+
     let actionId: UUID
     var reason: Reason?
 }
@@ -77,22 +80,59 @@ extension Store {
     /// 電話が切でも、合意した開始の時刻にはサーバーが声をかける。見送ったことを伝えて止める。
     func reportDecline(_ target: FocusTarget, at now: Date) async {
         let agreed = task(target.taskID)?.plannedAt.map { Timestamp.planDay($0) == Timestamp.planDay(now) } == true
+        guard sharesCallPlan || agreed, let failure = await sendDecline(target, unknownIsFine: !sharesCallPlan) else { return }
+        replies.note = failure
+    }
+
+    /// 「今日はここまで」のとき。その作業の、今日の合意した開始への声かけを止める。
+    func withdrawAgreedStart(of taskID: UUID, at now: Date) async -> String? {
+        await withdraw(agreedStarts(at: now).filter { $0.target.taskID == taskID }.map(\.target))
+    }
+
+    /// 休憩に入ったとき。休憩が終わるまでに声かけが来る開始だけを止め、休憩のあとの開始は残す。
+    /// 集中のあいだに来た声かけは、集中が終わるまで待っているので、集中の始まりから数える。
+    func withdrawAgreedStarts(restingUntil end: Date?, at now: Date) async -> String? {
+        guard let end else { return nil }
+        let since = focusTracker.session?.startedAt ?? now
+        return await withdraw(agreedStarts(at: now).filter { start in
+            let prompt = start.at.addingTimeInterval(NotStarted.promptDelay)
+            return prompt >= since && prompt <= end && start.target != focus
+        }.map(\.target))
+    }
+
+    /// 本人が合意した今日の開始。計画に置いた行動が無ければ、その作業の次の行動とみる。
+    private func agreedStarts(at now: Date) -> [(target: FocusTarget, at: Date)] {
+        let blocks = currentPlan(at: now)?.decision?.blocks ?? []
+        return tasks.compactMap { task in
+            guard !task.isDone, let start = task.plannedAt, Timestamp.planDay(start) == Timestamp.planDay(now),
+                  let action = blocks.first(where: { $0.taskId == task.id && $0.agreed })?.actionId
+                    ?? task.actions.first(where: { !$0.done })?.id else { return nil }
+            return (FocusTarget(taskID: task.id, nodeID: action), start)
+        }
+    }
+
+    private func withdraw(_ targets: [FocusTarget]) async -> String? {
+        var failure: String?
+        for target in targets { failure = await sendDecline(target, unknownIsFine: true) ?? failure }
+        return failure
+    }
+
+    /// 送れなかったときに、本人へ見せる文を返す。サーバーが知らない開始には、声かけも来ない。
+    private func sendDecline(_ target: FocusTarget, unknownIsFine: Bool) async -> String? {
         for attempt in 1...2 {
-            guard sharesCallPlan || agreed, !schedulingStopped, !Task.isCancelled else { return }
+            guard !schedulingStopped, !Task.isCancelled else { return nil }
             do {
                 _ = try await notStarted(target.nodeID, reason: nil)
-                return
+                return nil
             } catch APIClient.Failure.offline where attempt == 1 {
                 continue
-            } catch APIClient.Failure.server(404, _) where !sharesCallPlan {
-                return
+            } catch APIClient.Failure.server(404, _) where unknownIsFine {
+                return nil
             } catch {
-                if !schedulingStopped {
-                    replies.note = "見送りを送れませんでした。\(sharesCallPlan ? "電話" : "通知")が届くことがあります。"
-                }
-                return
+                return schedulingStopped ? nil : "見送りを送れませんでした。\(sharesCallPlan ? "電話" : "通知")が届くことがあります。"
             }
         }
+        return nil
     }
 
     private func notStarted(_ actionID: UUID, reason: NotStarted.Reason?) async throws -> NotStarted.Response {

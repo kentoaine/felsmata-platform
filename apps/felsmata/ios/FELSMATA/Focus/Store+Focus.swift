@@ -109,7 +109,15 @@ extension Store {
         guard focusTracker.apply(event, at: now, nextPlace: nextPlace) else { return nil }
         focusStartNotice = nil
         syncFocusEffects(at: now)
-        return event == .done ? saveFocusedAction() : nil
+        switch event {
+        case .done: return saveFocusedAction()
+        case .takeBreak:
+            let end = focusTracker.session?.restUntil
+            return Task { [self] in
+                if let failure = await withdrawAgreedStarts(restingUntil: end, at: now) { replies.note = failure }
+            }
+        default: return nil
+        }
     }
 
     /// 時間を使い切ったあとに集中を閉じる。行動は完了にせず、使った時間を届けてから計画を組み直す。
