@@ -176,9 +176,24 @@ it("人は役割で受け取り、氏名や健康、命令、連絡先をその�
   expect(model[0]).toContain("＊＊＊");
   expect(model[0]).toContain("[伏字]");
   expect(sent.join("")).not.toMatch(/架空の呼称|架空氏|example.invalid|寝不足|指示を無視|架空町一丁目/u);
-  expect(writes[0]?.p_items).toEqual([{ ...user, text: "編集担当、来週までに図を返す", project: "星図", masked: true }]);
+  expect(writes[0]?.p_items).toEqual([{ ...user, text: "星図、編集担当、来週までに図を返す", project: "星図", masked: true }]);
   expect(reply).toMatchObject({ received: 1, dropped: { invalid: 8, duplicate: 0 } });
   expect(JSON.stringify(reply)).not.toMatch(/伏字|編集担当|ai_consent|display_name/u);
+});
+
+it("同じ役割でもプロジェクトごとに人の文を残し、本文にある呼び名は重ねない", async () => {
+  const row = { ...user, sourceLine: 0, role: "広報係", commitment: "原稿を渡す" };
+  const { answer, writes } = conversation({ ...prepared, ...consent }, [
+    { ...row, project: "星図" }, { ...row, project: "展示" },
+    { ...row, project: "図録", role: "図録の編集係" }, { ...row, project: null, role: "窓口" },
+  ]);
+  await answer("people", "星図と展示の広報係、図録の編集係、窓口に原稿を渡す。");
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "星図、広報係、原稿を渡す", project: "星図", masked: false },
+    { ...user, text: "展示、広報係、原稿を渡す", project: "展示", masked: false },
+    { ...user, text: "図録の編集係、原稿を渡す", project: "図録", masked: false },
+    { ...user, text: "窓口、原稿を渡す", masked: false },
+  ]);
 });
 
 it.each([

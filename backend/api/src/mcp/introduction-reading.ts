@@ -81,7 +81,7 @@ function toItem(item: Reading): Extracted {
     const description = parts.map(part => part && singleAnswer(part)).filter(Boolean).join("、");
     return { ...common, text: externalText(description, 120) };
   }
-  return { ...common, text: [item.role, item.commitment].filter(Boolean).join("、") };
+  return { ...common, text: externalText([item.role, item.commitment].filter(Boolean).join("、"), 120) };
 }
 
 export async function readIntroduction(env: Env, key: Question, lines: string[], limit: number) {

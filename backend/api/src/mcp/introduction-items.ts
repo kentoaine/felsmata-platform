@@ -111,8 +111,10 @@ function checkedItem(value: unknown, key: Question, info: ReadingContext): Saved
   const project = data.project ? safeField(data.project, info.display_name, 60) : undefined;
   if (!text || (!optionalDetails && ((data.evidence && !evidence) || (data.project && !project)))) return;
   if (data.due_on && (key !== "tasks" || data.basis !== "user_said")) return;
+  const statement = key === "people" && project && !text.text.includes(project.text)
+    ? externalText(project.text + "、" + text.text, 120) : text.text;
   return {
-    text: text.text, basis: data.basis, due_on: data.due_on, project: project?.text, evidence: evidence?.text,
+    text: statement, basis: data.basis, due_on: data.due_on, project: project?.text, evidence: evidence?.text,
     masked: text.masked || !!project?.masked || !!evidence?.masked,
   };
 }
