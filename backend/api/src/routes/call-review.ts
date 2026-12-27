@@ -204,10 +204,10 @@ export const callReview = new Hono<AppEnv>()
     const reviewedTasks = checkedCall ? candidates : [...open, ...candidates];
     const settled = starts.length > 0 || decisions.size > 0
       || reviewedTasks.some(task => knownReplies.noDeadline.has(task.id) || (caller && knownDue(nameOf(task))));
-    const canExtract = (!checkedCall || consent) && c.env.OPENAI_API_KEY.trim() && c.env.OPENAI_MODEL.trim();
+    const canExtract = () => (!checkedCall || consent) && !!c.env.OPENAI_API_KEY.trim() && !!c.env.OPENAI_MODEL.trim();
     // 小さい一歩の案に「うん」とだけ答えた通話も読む。本人が中身を話していないので、案への同意だけを受け取る。
-    const stepOnly = supportsDecisions && !settled && nothingSaid && caller.nods && !!canExtract
-      && agreesToStep(lines, reviewedTasks.map(nameOf));
+    const stepOnly = supportsDecisions && !settled && nothingSaid && caller.nods
+      && agreesToStep(lines, reviewedTasks.map(nameOf)) && canExtract();
     const nothingToRead = !settled && !stepOnly && (nothingSaid || quietOnly || (progress?.only && !noted.length) || repeated);
     if (prompt?.options || previous || nothingToRead) {
       await forgetVoice;
@@ -248,7 +248,7 @@ export const callReview = new Hono<AppEnv>()
       && (mentionsDatedTime(line) || !mentionsPlan(lines, index))).join("\n");
     const neighbors = consent ? semanticNeighbors(known.memories.filter(row => suitableMemory(row.body)), memoryTranscript) : [];
     const [outcome, life] = await Promise.allSettled([
-      (canExtract ? askStructured(c.env, {
+      (canExtract() ? askStructured(c.env, {
         name: "call_outcome",
         schema: supportsDecisions ? answerSchema.extend({ works: spokenWorks }) : answerSchema,
         system: extractionPrompt({
