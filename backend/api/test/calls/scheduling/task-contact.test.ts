@@ -30,9 +30,9 @@ async function setup(status: "open" | "inbox") {
     expect(url.searchParams.get("status")).toBe("in.(open,inbox)");
     return Response.json(tasks.filter(row => row.status !== "done"));
   });
-  const state = scheduler({ ...await env("TASKS"), TIME_ZONE: "Asia/Tokyo" });
+  const state = scheduler({ ...await env("TASKS"), TIME_ZONE: "Asia/Tokyo", TYPESAFE_API_KEY: "fixture" });
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => state.object } };
-  const sync = () => request("PUT", "/v1/calls/schedule", daily, { bindings });
+  const sync = (extra: object = {}) => request("PUT", "/v1/calls/schedule", { ...daily, ...extra }, { bindings });
   const change = (method: "PATCH" | "DELETE") => request(method, "/v1/tasks/" + task.id,
     method === "PATCH" ? { status: "done" } : undefined, { bindings });
   return { ...state, bindings, profile, sync, tasks, change };
@@ -100,5 +100,46 @@ describe("今日の未完了と候補による朝夜の連絡", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).not.toHaveProperty("decision.question.contact", true);
     expect((await object.scheduled()).map(call => call.kind)).toEqual(["morning", "evening"]);
+  });
+});
+
+describe("電話を切にした人の朝夜の通知", () => {
+  async function notifications() {
+    const { object, profile, sync } = await setup("open");
+    Object.assign(profile, { ring_for_calls: false, ai_consent_version: "ai-v2", ai_consent_at: iso(-1) });
+    await object.setDevice(token, "production");
+    await object.setDevice(token, "production", "push");
+    expect((await sync({ aiConsent: true, checkinAfter: [iso(90)] })).status).toBe(200);
+    const sends = apns(200);
+    const wake = async (offset: number) => {
+      vi.setSystemTime(start + offset * minute);
+      await object.alarm();
+    };
+    return { object, sends, wake };
+  }
+
+  it("朝夜を一通ずつ出し、Jev・VoIP・鳴らし直し・予定後の電話は出さない", async () => {
+    const { object, sends, wake } = await notifications();
+    for (const offset of [1, 11, 100, 840, 850]) await wake(offset);
+    expect(sends.mock.calls.map(([url, init]) => [new URL(url).hostname, new Headers(init.headers).get("apns-push-type")]))
+      .toEqual([["api.push.apple.com", "alert"], ["api.push.apple.com", "alert"]]);
+    expect(sends.mock.calls[0]?.[1].body).toContain('"callKind":"morning"');
+    expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"evening"');
+    expect((await object.status()).rings.map(row => row.decision)).toEqual(["notify", "notify"]);
+    expect(await object.scheduled()).toEqual([]);
+  });
+
+  it("静かな日は通知を止め、再開後に同じ依頼が再送されても夜は一通だけ届ける", async () => {
+    const { object, sends, wake } = await notifications();
+    const id = crypto.randomUUID();
+    await object.quietFromCall(id, start);
+    await wake(1);
+    expect(sends).not.toHaveBeenCalled();
+    await object.resumeCalls();
+    await object.resumeCalls();
+    await object.quietFromCall(id, start);
+    await wake(840);
+    expect(sends).toHaveBeenCalledOnce();
+    expect(sends.mock.calls[0]?.[1].body).toContain('"callKind":"evening"');
   });
 });

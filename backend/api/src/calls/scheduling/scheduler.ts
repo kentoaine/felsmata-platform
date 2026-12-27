@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { addDays, planDateFor, planDayStart } from "@felsmata/rhythm";
+import { addDays, localDate, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
   canNudge, canRetry, deferForFocus, focusEnd, focusReminder, focusTime, isAtRisk, placeAnchor,
@@ -229,13 +229,17 @@ export class CallScheduler extends DurableObject<Env> {
     const enabled = permission?.enabled === true;
     const now = Date.now();
     const until = enabled && contact && contact.until > now ? contact.until : 0;
-    const taskUntil = enabled && tasks && tasks.until > now ? tasks.until : 0;
+    const taskUntil = permission && tasks && tasks.until > now ? tasks.until : 0;
     return { enabled, until, anchorUntil: Math.max(until, taskUntil) };
   }
 
   private async permitted(calls: ScheduledCall[]) {
     const { enabled, until, anchorUntil } = await this.permission();
-    return calls.filter(call => call.test || (enabled && (call.subject || call.at < (isAnchor(call.kind) ? anchorUntil : until))));
+    return calls.filter(call => {
+      if (call.test) return true;
+      if (isAnchor(call.kind)) return (enabled || !call.retry) && call.at < anchorUntil;
+      return enabled && (call.subject || call.at < until);
+    });
   }
 
   /** 通話で合意した開始時刻（エポックミリ秒）。DB の planned_at を API が読んで渡す。 */
@@ -476,15 +480,22 @@ export class CallScheduler extends DurableObject<Env> {
   private async policy(call: ScheduledCall, rules: CallRules | undefined, now: number, sending?: string): Promise<RingChoice> {
     if (!canSend(call, rules, now)) return "skip";
     if (call.test) return "ring";
-    const [quietPlanDate, starts] = await Promise.all([
+    const [quietPlanDate, starts, permission, held] = await Promise.all([
       this.ctx.storage.get<string>("quietPlanDate"), this.ctx.storage.get<StartRecord[]>("starts"),
+      this.permission(), this.ctx.storage.get<number>("apnsUntil"),
     ]);
+    if (!permission.enabled) {
+      if (!rules || !isAnchor(call.kind) || call.retry || now >= permission.anchorUntil || (held && now < held)) return "skip";
+      const date = planDateFor(new Date(now).toISOString(), rules.timeZone);
+      const quiet = [quietPlanDate, rules.ladder?.quietDate].some(day => day === date || day === localDate(now, rules.timeZone));
+      return quiet ? "skip" : "notify";
+    }
     if (!rules) return quietPlanDate === planDateFor(new Date(now).toISOString(), this.env.TIME_ZONE) ? "notify" : "ring";
     if (!rules.ladder) return decideRing(rules, call, [], starts ?? [], now, undefined, { quietPlanDate });
-    const [contacts, registration, held, focus] = await Promise.all([
+    const [contacts, registration, focus] = await Promise.all([
       this.ctx.storage.get<ContactRecord[]>("contacts"),
       this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
-      this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<FocusStart[]>("focusStarts"),
+      this.ctx.storage.get<FocusStart[]>("focusStarts"),
     ]);
     if (call.retry === true) return "skip";
     if (held && now < held && call.retry !== "notify") {
@@ -632,10 +643,10 @@ export class CallScheduler extends DurableObject<Env> {
     let result: PushResult | null = null;
     const permission = await this.permission();
     const until = call.test || (subject && permission.enabled) ? Infinity : anchor ? permission.anchorUntil : permission.until;
-    if (until <= now) return;
+    if (until <= now || (ring && !call.test && !permission.enabled)) return;
     const callId = crypto.randomUUID();
-    const contact: ContactRecord | undefined = ladder && !call.test && decision?.decision !== "skip"
-      ? { key: subjectKey(call, ladder.plan?.date), at: now, kind, mode: ring ? "ring" : "notify", state: "sending", callId } : undefined;
+    const contact: ContactRecord | undefined = (ladder || !permission.enabled) && !call.test && decision?.decision !== "skip"
+      ? { key: subjectKey(call, ladder?.plan?.date), at: now, kind, mode: ring ? "ring" : "notify", state: "sending", callId } : undefined;
     if (contact) await this.recordContact(contact);
     this.sending = contact?.callId;
     if (ring) {
@@ -651,8 +662,7 @@ export class CallScheduler extends DurableObject<Env> {
         });
       }, "voip_push", call, contact);
     } else if (decision.decision === "notify") {
-      const stage = subject && subject.type !== "action" ? subject.type : kind;
-      const alert = decision.decisionSource === "default" && isAnchor(kind) ? "checkin" : stage;
+      const alert = subject && subject.type !== "action" ? subject.type : kind;
       result = await this.deliver("push", (device) => deliverCallAlert(this.env, device, alert), "alert_push", call, contact);
     }
     this.sending = undefined;
@@ -745,8 +755,8 @@ export class CallScheduler extends DurableObject<Env> {
   private async replan(
     kept: ScheduledCall[], now: number, { earlyEnd, due = [] }: { earlyEnd?: number; due?: ScheduledCall[] } = {},
   ): Promise<void> {
-    const { enabled } = await this.permission();
-    if (!enabled) return this.save(kept.filter(call => call.test));
+    const { enabled, anchorUntil } = await this.permission();
+    if (!enabled && !anchorUntil) return this.save(kept.filter(call => call.test));
     const rules = await this.rules();
     const focusStarts = (await this.ctx.storage.get<FocusStart[]>("focusStarts")) ?? [];
     const plan = rules?.ladder?.plan;

@@ -303,7 +303,7 @@ describe("利用者ごとの予約と配信", () => {
     expect(types()).toEqual(["voip", "voip", "voip", "alert", "voip"]);
   });
 
-  it("未応答の後は朝でも Jev に尋ねず、電話に誘わない通知を出す", async () => {
+  it("未応答の後は朝でも Jev に尋ねず、朝の通話を開ける通知を出す", async () => {
     const { object, apple, types, wake } = await setup({
       morningMinutes: 600, aiConsent: true, busy: [{ start: iso(40), end: iso(45) }], ladder: { beforeEventDeviceId: deviceId },
     });
@@ -312,7 +312,11 @@ describe("利用者ごとの予約と配信", () => {
     await wake(95);
     await wake(120);
     expect(types()).toEqual(["voip", "background", "alert"]);
-    expect(apple.mock.calls.at(-1)?.[1].body).toContain("このあとの計画を確認しよう。");
+    const body = apple.mock.calls.at(-1)?.[1].body;
+    if (typeof body !== "string") throw new Error("missing_body");
+    expect(JSON.parse(body)).toEqual({
+      aps: { alert: { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" }, sound: "default" }, callKind: "morning",
+    });
   });
 
   it("応答が続いても短い通話は1日3回まで。44分後は通知にし、45分後は電話に戻す", async () => {

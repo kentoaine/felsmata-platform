@@ -561,7 +561,7 @@ describe("判断に使えない応答と送信中の変更", () => {
   });
 });
 
-it.each(["切", "回答済み"])("着信の判断を待つ間に%sになったら通常通知も再試行も送らない", async why => {
+it.each(["切", "回答済み"])("問いだけの着信の判断を待つ間に%sになったら通常通知も再試行も送らない", async why => {
   const { object, alarm, jev, apple, alarmAt, syncAt } = await setup();
   jev.mockImplementationOnce(async () => {
     if (why === "切") await object.setRingForCalls(false, Date.now());
@@ -571,6 +571,21 @@ it.each(["切", "回答済み"])("着信の判断を待つ間に%sになった�
   await alarm();
   expect(apple).not.toHaveBeenCalled();
   expect(alarmAt()).toBe(syncAt());
+});
+
+it.each(["ring", "skip"] as const)("Jev の判断中に切に変えたら %s を破棄し、未完了の朝の通知を一度だけ送る", async choice => {
+  const { object, alarm, jev, apple, kinds } = await setup();
+  await object.setTaskContact(true, start);
+  jev.mockImplementationOnce(async () => {
+    await object.setRingForCalls(false, Date.now());
+    return Response.json(ringAnswer(choice));
+  });
+  await alarm();
+  await alarm(10);
+  expect(jev).toHaveBeenCalledOnce();
+  expect(kinds()).toEqual(["alert"]);
+  expect(apple.mock.calls[0]?.[1].body).toContain('"callKind":"morning"');
+  expect((await object.status()).last).toMatchObject({ decision: "notify", decisionSource: "default" });
 });
 
 it.each(["ring", "notify"] as const)("APNs の応答を待つ間に切ったら %s を別環境で再送しない", async decision => {
