@@ -117,7 +117,7 @@ enum TaskMapping {
     static func inboxItem(_ task: TaskDTO) -> InboxItem? {
         guard task.status == "inbox" else { return nil }
         return InboxItem(id: task.id, title: task.title, symbol: inboxSymbol(source: task.source),
-                         origin: InboxOrigin(task.origin), project: task.project)
+                         origin: InboxOrigin(task.origin), project: task.project, dueAt: task.dueAt)
     }
 
     static func inboxSymbol(source: String) -> String {

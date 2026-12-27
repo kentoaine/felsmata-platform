@@ -146,6 +146,18 @@ struct SampleTasks {
         rows[index] = task
     }
 
+    /// 通話の確認で選んだ項目を反映する。
+    mutating func approve(_ detail: CallItemDetail) {
+        guard let task = detail.taskId, let index = rows.firstIndex(where: { $0.id == task }) else { return }
+        if detail.intake == .drop { return remove(at: index) }
+        if detail.intake == .adopt {
+            update(at: index, patch: TaskPatch(status: "open"))
+            rows[index].project = detail.project ?? rows[index].project
+        }
+        if let start = detail.startAt.flatMap(Timestamp.parse) { update(at: index, patch: .start(start)) }
+        if let outline = detail.outline { decompose(at: index, assumptions: outline.steps) }
+    }
+
     mutating func remove(at index: Int) {
         unfinished[rows.remove(at: index).id] = nil
     }

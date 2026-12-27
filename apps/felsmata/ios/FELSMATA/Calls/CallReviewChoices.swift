@@ -9,29 +9,8 @@ struct CallReviewChoices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if session.items.contains(where: \.needsConfirmation) {
-                reviewSection("確かめたい項目", symbol: "questionmark.circle", color: Theme.blue, belongs: \.needsConfirmation)
-            }
-            if session.items.contains(where: \.verifiedProposal) {
-                reviewSection("検査済みの案", symbol: "checkmark.seal", color: Theme.action, belongs: \.verifiedProposal)
-            }
-            ForEach(ReviewGroup.allCases, id: \.self) { group in
-                let belongs = { (item: ReviewItem) in
-                    item.group == group && !item.needsConfirmation && item.candidateID == nil
-                        && !item.isWorkStyle && item.callRule == nil && !item.isPlacement
-                }
-                if session.items.contains(where: belongs) {
-                    reviewSection(group.rawValue, symbol: group.symbol, color: group.color, belongs: belongs)
-                }
-            }
-            if session.items.contains(where: \.isWorkStyle) {
-                reviewSection("進め方", symbol: "slider.horizontal.3", color: Theme.blue, belongs: \.isWorkStyle)
-            }
-            if session.items.contains(where: \.isPlacement) {
-                reviewSection("作業を置かない", symbol: "calendar.badge.minus", color: Theme.blue, belongs: \.isPlacement)
-            }
-            if session.items.contains(where: { $0.callRule != nil }) {
-                reviewSection("電話", symbol: "phone", color: Theme.blue) { $0.callRule != nil }
+            ForEach(CallReviewSection.allCases, id: \.self) { section in
+                if session.items.contains(where: { $0.section == section }) { reviewSection(section) }
             }
         }
         .task(id: session.items.contains(where: \.isWorkStyle)) {
@@ -40,15 +19,15 @@ struct CallReviewChoices: View {
         }
     }
 
-    private func reviewSection(_ title: String, symbol: String, color: Color, belongs: @escaping (ReviewItem) -> Bool) -> some View {
-        let firstID = session.items.first(where: belongs)?.id
+    private func reviewSection(_ section: CallReviewSection) -> some View {
+        let firstID = session.items.first { $0.section == section }?.id
         return VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: symbol)
+            Label(section.title, systemImage: section.symbol)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(color)
+                .foregroundStyle(section.color)
             VStack(spacing: 0) {
                 ForEach($session.items) { $item in
-                    if belongs(item) {
+                    if item.section == section {
                         if item.id != firstID { Divider().overlay(Theme.line) }
                         Toggle(isOn: $item.on) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -67,6 +46,8 @@ struct CallReviewChoices: View {
                                 } else if let rule = item.callRule {
                                     Label(item.title, systemImage: rule.symbol)
                                         .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                                } else if let decision = item.decision {
+                                    CallTaskDecisionRow(title: item.title, decision: decision, selected: item.on)
                                 } else {
                                     Text(item.title).font(.subheadline.weight(.semibold))
                                 }
@@ -74,12 +55,12 @@ struct CallReviewChoices: View {
                                     Text(item.note)
                                         .font(.caption.weight(.semibold))
                                         .monospacedDigit()
-                                        .foregroundStyle(Theme.text2)
+                                        .foregroundStyle(item.plannedStart == nil ? Theme.text2 : section.color)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
-                        .tint(Theme.fill)
+                        .tint(section == .drop ? Theme.caution : Theme.fill)
                         .disabled(session.selectionLocked || !item.canApply)
                         .frame(minHeight: 56)
                         if let pause = Binding($item.pause) {

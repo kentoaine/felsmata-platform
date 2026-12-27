@@ -18,7 +18,7 @@ actor SampleServer {
     let now: Date
     private var offline: Bool
     private var planner: SamplePlanner?
-    private var evening: PendingReview?
+    private var review: PendingReview?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -58,7 +58,9 @@ actor SampleServer {
         tasks = SampleTasks(now: now, categories: groups, scene: scene)
         if demo != nil { profile.ringForCalls = true }
         if demo == .evening || demo == .recovered, let task = tasks.rows.first {
-            evening = SampleCalls.eveningReview(for: task, now: now, recovered: demo == .recovered)
+            review = SampleCalls.eveningReview(for: task, now: now, recovered: demo == .recovered)
+        } else if demo == .decisions {
+            review = SampleCalls.decisionReview(for: tasks.rows, now: now)
         }
         let previous = scene == .firstPlan ? MemoryDTO(id: UUID(), kind: "long", body: "紙にメモする", contextKind: "way") : nil
         if let previous { memories = [previous] }
@@ -259,17 +261,13 @@ actor SampleServer {
         case ("POST", "calls", 3) where parts.last == "not-started":
             return try reply(["next": SampleCalls.next(for: body)])
         case ("GET", "calls", 3) where parts.last == "pending":
-            return try reply(PendingReviewsResponse(calls: [evening].compactMap { $0 }))
+            return try reply(PendingReviewsResponse(calls: [review].compactMap { $0 }))
         case ("POST", "calls", 4) where parts.last == "apply":
             struct Review: Decodable { let acceptedIds: [UUID] }
             let selection = try JSONDecoder().decode(Review.self, from: body)
-            if let evening, evening.call.id == UUID(uuidString: parts[2]) {
-                for item in evening.items where selection.acceptedIds.contains(item.id) {
-                    guard let task = item.detail.taskId, let index = tasks.rows.firstIndex(where: { $0.id == task }),
-                          let at = item.detail.startAt.flatMap(Timestamp.parse) else { continue }
-                    tasks.update(at: index, patch: .start(at))
-                }
-                self.evening = nil
+            if let review, review.call.id == UUID(uuidString: parts[2]) {
+                for item in review.items where selection.acceptedIds.contains(item.id) { tasks.approve(item.detail) }
+                self.review = nil
             }
             return try reply(["applied": selection.acceptedIds.count])
         case ("GET", "calls", 2):

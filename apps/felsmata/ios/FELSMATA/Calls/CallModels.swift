@@ -122,6 +122,9 @@ struct CallItemDetail: Codable, Equatable {
     var memoryInfo: MemoryInfoDTO?
     var actionProgress: CallActionProgressDTO?
     var needsConfirmation: Bool?
+    var intake: CallIntake?
+    var outline: CallOutlineDTO?
+    var project: String?
 }
 
 struct CallActionProgressDTO: Codable, Equatable {
@@ -194,18 +197,21 @@ struct CallApplyResponse: Decodable {
 }
 
 extension APIClient {
-    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true&supportsActionProgress=true"
+    private static let reviewQuery = [
+        "supportsMemoryChanges", "supportsMissedCalls", "supportsEveningShifts", "supportsDayAnswers", "supportsActionProgress",
+        "supportsTaskDecisions",
+    ].map { "\($0)=true" }.joined(separator: "&")
 
     func finishCall(_ callID: UUID, input: CallFinishInput, timeout: TimeInterval) async throws -> CallFinishResponse {
-        try await send("POST", "/v1/calls/\(callID.uuidString)/finish\(Self.reviewQuery)", input, timeout: timeout)
+        try await send("POST", "/v1/calls/\(callID.uuidString)/finish?\(Self.reviewQuery)", input, timeout: timeout)
     }
 
     func pendingCalls() async throws -> PendingReviewsResponse {
-        try await get("/v1/calls/pending\(Self.reviewQuery)")
+        try await get("/v1/calls/pending?\(Self.reviewQuery)")
     }
 
     func applyCall(_ callID: UUID, accepting ids: [UUID], timeout: TimeInterval = 30) async throws -> CallApplyResponse {
-        try await send("POST", "/v1/calls/\(callID.uuidString)/apply\(Self.reviewQuery)", ["acceptedIds": ids], timeout: timeout)
+        try await send("POST", "/v1/calls/\(callID.uuidString)/apply?\(Self.reviewQuery)", ["acceptedIds": ids], timeout: timeout)
     }
 }
 

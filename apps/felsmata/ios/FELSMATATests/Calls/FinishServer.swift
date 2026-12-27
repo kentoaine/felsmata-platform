@@ -3,6 +3,8 @@ import Testing
 @testable import FELSMATA
 
 actor FinishServer {
+    static let reviewQuery = "supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true"
+        + "&supportsActionProgress=true&supportsTaskDecisions=true"
     private(set) var finishBodies: [Data] = []
     private(set) var applyBodies: [Data] = []
     private var finishReplies: [(status: Int, body: String)]
@@ -21,7 +23,7 @@ actor FinishServer {
     func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path ?? ""
         if ["/finish", "/apply", "/calls/pending"].contains(where: { path.hasSuffix($0) }) {
-            #expect(request.url?.query == "supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true&supportsActionProgress=true")
+            #expect(request.url?.query == Self.reviewQuery)
         }
         var reply = (status: 200, body: calls)
         if path.hasSuffix("/calls/pending") {

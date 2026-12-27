@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 
 enum SampleCalls: Equatable {
-    case reminder, prompts, duringFocus, short(ShortCall), evening, recovered
+    case reminder, prompts, duringFocus, short(ShortCall), evening, recovered, decisions
 
     init?(_ name: String) {
         switch name {
@@ -12,6 +12,7 @@ enum SampleCalls: Equatable {
         case "duringFocus": self = .duringFocus
         case "evening": self = .evening
         case "recovered": self = .recovered
+        case "decisions": self = .decisions
         default:
             guard let subject = ShortCall(rawValue: name) else { return nil }
             self = .short(subject)
@@ -46,6 +47,9 @@ enum SampleCalls: Equatable {
             store.checkAgreements(callID: review.call.id, at: store.sources.now(), notes: [original],
                                   reviewed: store.reviewItems(review.items, for: review.call))
             store.showsConfirmations = true
+        case .decisions:
+            guard let review = store.pendingReviews.first else { return }
+            store.activeCall = CallSession(reviewing: review, store: store)
         case .evening:
             guard let review = store.pendingReviews.first(where: { $0.call.kind == "evening" }) else { return }
             let summary = "今日は発表資料と実験レポートを進める予定でした。発表の目的は書けたので、残りは見出しと本文、レポートです。明日は9:30から見出し、そのあとに本文とレポートの順で進めます。"
@@ -62,6 +66,28 @@ enum SampleCalls: Equatable {
                                     taskId: task.id, needsConfirmation: recovered ? true : nil)
         let item = CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: task.title, detail: detail)
         return PendingReview(call: call, items: [item])
+    }
+
+    /// 決めた開始、迷った開始、候補の採否、手順が 1 つずつ並ぶ確認。
+    static func decisionReview(for tasks: [TaskDTO], now: Date) -> PendingReview? {
+        let open = tasks.filter { $0.status == "open" }
+        let candidates = tasks.filter { $0.status == "inbox" }
+        guard open.count > 1, candidates.count > 1 else { return nil }
+        let call = CallDTO(id: UUID(), kind: "intake", startedAt: now.addingTimeInterval(-120), endedAt: now, summary: "")
+        func item(_ task: TaskDTO, _ detail: CallItemDetail) -> CallItemDTO {
+            var detail = detail
+            detail.taskId = task.id
+            detail.taskTitle = task.title
+            return CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: task.title, detail: detail)
+        }
+        let start = Timestamp.format(now.addingTimeInterval(4 * 3600))
+        return PendingReview(call: call, items: [
+            item(open[0], CallItemDetail(startAt: start)),
+            item(open[1], CallItemDetail(startAt: start, needsConfirmation: true)),
+            item(candidates[0], CallItemDetail(intake: .adopt, outline: .init(steps: ["見出しを3つ書く", "表を写す"]), project: "夏の実習")),
+            item(candidates[1], CallItemDetail(intake: .drop)),
+            item(open[0], CallItemDetail(outline: .init(done: "先生に通しで見せられる", steps: ["図を集める", "順番を決める"]))),
+        ])
     }
 
     static func next(for body: Data) throws -> String {
