@@ -47,12 +47,13 @@ export function upcoming(calls: readonly ScheduledCall[], now: number): Schedule
 }
 
 export function deferLadder(rules: CallRules, waiting: readonly ScheduledCall[], from: number, now: number, notifyOnly: boolean): ScheduledCall[] {
-  const at = nextLadderTime(rules, from);
-  if (at === undefined || at <= now) return [];
-  const date = planDateFor(new Date(at).toISOString(), rules.timeZone);
+  const regular = nextLadderTime(rules, from);
   const deferred: ScheduledCall[] = [];
   for (const call of waiting) {
     if (call.test) continue;
+    const at = call.kind === "evening" ? nextLadderTime(rules, from, call.kind) : regular;
+    if (at === undefined || at <= now) continue;
+    const date = planDateFor(new Date(at).toISOString(), rules.timeZone);
     if (isAnchor(call.kind) && notifyOnly && call.date === date) {
       deferred.push({ at, date, kind: call.kind, retry: "notify" });
       continue;

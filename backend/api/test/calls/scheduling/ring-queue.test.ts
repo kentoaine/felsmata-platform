@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { upcoming } from "../../../src/calls/scheduling/ring-queue";
+import { deferLadder, upcoming } from "../../../src/calls/scheduling/ring-queue";
+import { rules } from "./ring-support";
+
+it("寝る準備以降に重なった用件は夜の連絡だけを就寝前まで繰り延べる", () => {
+  const now = Date.parse("2026-12-08T22:50:00+09:00");
+  const date = "2026-12-08";
+  const settings = rules({ eveningMinutes: 1370, ladder: { plan: { date, blocks: [], outlooks: [] } } });
+  const waiting = [
+    { kind: "evening", at: now, date },
+    { kind: "checkin", at: now, subject: { type: "at_risk", date } },
+  ] as const;
+  const at = now + 45 * 60_000;
+  expect(deferLadder(settings, waiting, at, now, true)).toEqual([{ kind: "evening", date, at, retry: "notify" }]);
+  expect(deferLadder(settings, waiting, now + 70 * 60_000, now, true)).toEqual([]);
+});
 
 describe("upcoming", () => {
   it("過ぎた着信を捨て、時刻順にして重複を除く", () => {

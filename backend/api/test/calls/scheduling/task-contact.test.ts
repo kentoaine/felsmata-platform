@@ -143,3 +143,40 @@ describe("電話を切にした人の朝夜の通知", () => {
     expect(sends.mock.calls[0]?.[1].body).toContain('"callKind":"evening"');
   });
 });
+
+describe("寝る準備に入ってから就寝するまでの夜の連絡", () => {
+  it.each([[true, true], [true, false], [false, true], [false, false]])(
+    "23時30分の連絡は届き、就寝後へは持ち越さない。電話 %s、はしご %s", async (ringForCalls, ladder) => {
+      const { object } = scheduler(await env("WINDDOWN"));
+      await object.setDevice(token, "production");
+      await object.setDevice(token, "production", "push");
+      await object.setRules({ ...rules({
+        morningMinutes: null, eveningMinutes: 1410, ladder: ladder ? {} : undefined,
+      }), ringForCalls });
+      await object.setTaskContact(true, start);
+      const sends = apns(200);
+      vi.setSystemTime(start + 930 * minute);
+      await object.alarm();
+      expect(sends).toHaveBeenCalledOnce();
+      expect(new Headers(sends.mock.calls[0]?.[1].headers).get("apns-push-type")).toBe(ringForCalls ? "voip" : "alert");
+      expect(sends.mock.calls[0]?.[1].body).toContain('"evening"');
+      vi.setSystemTime(start + 960 * minute);
+      await object.alarm();
+      expect(sends).toHaveBeenCalledOnce();
+    });
+
+  it.each([[1410, 2], [1430, 1]])("夜の送信失敗後の通知も就寝前だけに限る。設定は %i 分", async (minutes, count) => {
+    const { object } = scheduler(await env("NIGHTRETRY"));
+    await object.setDevice(token, "production");
+    await object.setDevice(token, "production", "push");
+    await object.setRules(rules({ morningMinutes: null, eveningMinutes: minutes, ladder: {} }));
+    await object.setTaskContact(true, start);
+    const sends = apns(200).mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status: 503 }));
+    for (const offset of [0, 10]) {
+      vi.setSystemTime(start + (minutes - 480 + offset) * minute);
+      await object.alarm();
+    }
+    expect(sends).toHaveBeenCalledTimes(count);
+    if (count === 2) expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"evening"');
+  });
+});

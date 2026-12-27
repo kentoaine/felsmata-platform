@@ -259,7 +259,7 @@ export function decideRing(
     if (subject || !allowsCall(rules, now)) return "skip";
     return quiet ? "notify" : "ring";
   }
-  if (nextLadderTime(rules, now) !== now) return "skip";
+  if (nextLadderTime(rules, now, kind) !== now) return "skip";
   if (handled(rules, call, contacts, starts, now)) return "skip";
   const periods = focusPeriods(starts, focus);
   const today = contacts.filter(item => item.state !== "failed" && planDateFor(new Date(item.at).toISOString(), timeZone) === planDate);

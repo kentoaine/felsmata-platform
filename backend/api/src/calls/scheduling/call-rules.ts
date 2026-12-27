@@ -152,7 +152,7 @@ export function lastCallAt(rules: CallRules, date: string, span = CALL_SPAN_MS):
   return atLocal(date, rules.bedtimeMinutes, rules.timeZone) - span;
 }
 
-export function nextLadderTime(rules: CallRules, from: number): number | undefined {
+export function nextLadderTime(rules: CallRules, from: number, kind?: Placed["kind"]): number | undefined {
   const { timeZone, busy, avoidCalls = [] } = rules;
   const { ringSpan, eventBuffer, windDown } = ringPolicy;
   const blocked = [
@@ -161,7 +161,7 @@ export function nextLadderTime(rules: CallRules, from: number): number | undefin
   ].sort((a, b) => a.start - b.start);
   const date = localDate(from, timeZone);
   for (const day of [addDays(date, -1), date]) {
-    const until = lastCallAt(rules, day, ringSpan) - windDown;
+    const until = lastCallAt(rules, day, ringSpan) - (kind === "evening" ? 0 : windDown);
     if (from > until) continue;
     const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
     let at = Math.max(from, atLocal(day, wake, timeZone));
