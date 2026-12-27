@@ -62,7 +62,7 @@ struct IntroductionSheet: View {
 
     @ViewBuilder private var content: some View {
         if !talk.allowed {
-            IntroductionConsent { showsConsent = true }
+            IntroductionConsent(again: store.profile?.hasOutdatedAIConsent == true) { showsConsent = true }
         } else if talk.canChoose {
             AgentChooser(talk: talk)
         } else {
@@ -97,12 +97,13 @@ struct IntroductionSheet: View {
 }
 
 private struct IntroductionConsent: View {
+    let again: Bool
     let show: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                BubbleText(text: "先に、AIの使い方を見てくれる？")
+                BubbleText(text: again ? "通話のAIに渡すものが増えたよ。もう一度見てくれる？" : "先に、AIの使い方を見てくれる？")
                 OwlAvatar(size: 120)
                 Button(action: show) {
                     ReplyLabel("AIの利用を確認", symbol: "lock.shield")

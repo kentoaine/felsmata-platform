@@ -12,15 +12,55 @@ extension ProfileDTO {
     }
 }
 
+/// 通話を始めるときに、何がどこへ渡るか。文は `SettingsCopy.callSharing` に書く。
+private struct CallSharingFigure: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
+        VStack(alignment: .leading, spacing: 14) {
+            layout {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("あなたのこと", systemImage: "person.text.rectangle")
+                    Label("予定の題名", systemImage: "calendar")
+                }
+                Image(systemName: large ? "arrow.down" : "arrow.right").foregroundStyle(Theme.text2)
+                Label("通話のAI", systemImage: "waveform").foregroundStyle(Theme.action)
+            }
+            .font(.headline)
+            Label("サーバーに残さない", systemImage: "externaldrive.badge.xmark")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
+        }
+        .padding(.vertical, 6)
+        .accessibilityHidden(true)
+    }
+}
+
 struct AIConsentSettings: View {
+    enum Presentation {
+        case pushed
+        /// シートでは閉じるボタンを出す。続ける通話があれば、その場で始められる。
+        case sheet(startCall: (() -> Void)?)
+    }
+
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    var firstCall: (() -> Void)?
+    var presentation = Presentation.pushed
     @State private var saving = false
     @State private var failed = false
 
     var body: some View {
         SettingsPage(title: "AI の利用") {
+            Section("同意すると、通話のAIに渡すもの") {
+                if store.profile?.hasOutdatedAIConsent == true {
+                    Label(SettingsCopy.consentChanged, systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("ai-consent-changed")
+                }
+                CallSharingFigure()
+                Text(SettingsCopy.callSharing).font(.subheadline).foregroundStyle(Theme.text2)
+            }
+            .listRowBackground(Theme.surface2)
             Section("通話とタスク") {
                 service("ElevenLabs", "waveform", SettingsCopy.elevenLabs)
                 service("OpenAI", "checklist", SettingsCopy.openAI)
@@ -49,16 +89,18 @@ struct AIConsentSettings: View {
         .onAppear { store.profile?.markAIIntroductionSeen() }
         .interactiveDismissDisabled(saving)
         .toolbar {
-            if let firstCall {
+            if case .sheet(let startCall) = presentation {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("閉じる") { dismiss() }.disabled(saving)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("電話で話す") {
-                        firstCall()
-                        dismiss()
+                if let startCall {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("電話で話す") {
+                            startCall()
+                            dismiss()
+                        }
+                        .disabled(saving)
                     }
-                    .disabled(saving)
                 }
             }
         }

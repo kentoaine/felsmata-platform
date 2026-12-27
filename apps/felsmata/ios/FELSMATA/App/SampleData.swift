@@ -48,8 +48,8 @@ actor SampleServer {
         profile = ProfileDTO(userId: user, displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
                              onboardedAt: onboarded ? Timestamp.format(now) : nil)
-        if introduction != nil {
-            profile.aiConsentVersion = AIConsent.currentVersion
+        if introduction != nil || SampleData.consentedBefore {
+            profile.aiConsentVersion = SampleData.consentedBefore ? "ai-v2" : AIConsent.currentVersion
             profile.aiConsentAt = Timestamp.format(now)
         }
         let names = ["FELSMATA", "Lab", "Home work", "読書"]
@@ -283,6 +283,8 @@ actor SampleServer {
 enum SampleData {
     /// 起動引数 `-sampleKeep`。終了して開き直しても、進行中の対話に戻ることを確かめる。
     static let keeps = ProcessInfo.processInfo.arguments.contains("-sampleKeep")
+    /// 起動引数 `-samplePreviousConsent`。前の版に同意した人が、開いたときの確認を見る。
+    static let consentedBefore = ProcessInfo.processInfo.arguments.contains("-samplePreviousConsent")
     private static let kept = FileManager.default.temporaryDirectory.appending(path: "sample.sqlite").path
 
     private static func calendarEvents(now: Date) -> [BusyInterval] {

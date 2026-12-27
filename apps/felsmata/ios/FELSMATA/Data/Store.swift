@@ -23,7 +23,8 @@ final class Store {
     var showsSettings = false
     var showsCapacity = false
     var showsAIIntroduction = false
-    var callAfterAIIntroduction = CallKind.manual
+    /// 同意を確かめたあとに続ける通話。確かめるだけのときは持たない。
+    var callAfterAIIntroduction: CallKind?
     var cheerCount = 0
     var tasks: [TaskItem] = []
     private(set) var completedPageIsFull = false
@@ -39,7 +40,7 @@ final class Store {
             if profile?.allowsAdditionalAI != true || oldValue?.userId != profile?.userId {
                 intake.firstReview = nil
             }
-            if profile?.allowsAdditionalAI == false { introduction.abandon() }
+            if let profile, !profile.allowsAdditionalAI, !profile.hasOutdatedAIConsent { introduction.abandon() }
         }
     }
     var plan: DayPlanDTO?

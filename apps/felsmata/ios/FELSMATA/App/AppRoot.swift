@@ -104,13 +104,14 @@ struct RootView: View {
             CapacitySheet()
         }
         .sheet(isPresented: $store.showsAIIntroduction, onDismiss: {
-            if startAfterIntroduction {
-                startAfterIntroduction = false
-                store.startCall(store.callAfterAIIntroduction)
-            }
+            if startAfterIntroduction, let call = store.callAfterAIIntroduction { store.startCall(call) }
+            startAfterIntroduction = false
         }) {
-            NavigationStack { AIConsentSettings { startAfterIntroduction = true } }
+            NavigationStack {
+                AIConsentSettings(presentation: .sheet(startCall: store.callAfterAIIntroduction == nil ? nil : { startAfterIntroduction = true }))
+            }
         }
+        .onChange(of: store.profile?.hasOutdatedAIConsent, initial: true) { store.confirmOutdatedAIConsent() }
         .background {
             Color.clear.fullScreenCover(item: $store.activeCall) { session in
                 CallSessionView(session: session)

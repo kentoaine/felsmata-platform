@@ -139,7 +139,7 @@ struct IntroductionCandidateTests {
         #expect(store.showsAIIntroduction && store.activeCall == nil)
         #expect(store.callAfterAIIntroduction == .intake)
         profile.markAIIntroductionSeen()
-        store.startCall(store.callAfterAIIntroduction)
+        store.startCall(try #require(store.callAfterAIIntroduction))
         #expect(store.activeCall?.kind == .intake)
     }
 }

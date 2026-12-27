@@ -150,6 +150,13 @@ extension Store {
         beginCall(CallSession(kind: kind, store: self, invitation: subject), incoming: false)
     }
 
+    /// 前の版に同意した人へ、増えた渡すものを 1 度だけ見せる。同意が切れているあいだは、AI を使う機能が止まるため、通話を待たない。
+    func confirmOutdatedAIConsent() {
+        guard activeCall == nil, !schedulingStopped, let profile, profile.hasOutdatedAIConsent, profile.needsAIIntroduction else { return }
+        callAfterAIIntroduction = nil
+        showsAIIntroduction = true
+    }
+
     private func beginCall(_ session: CallSession, incoming: Bool) {
         showsAIIntroduction = false
         let outcome = recordCallOutcome(kind: session.kind, response: .answered, at: .now, save: incoming)

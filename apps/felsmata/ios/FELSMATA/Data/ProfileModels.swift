@@ -22,8 +22,15 @@ struct ProfileDTO: Codable, Equatable {
     var ringsForCalls: Bool { ringForCalls == true }
 
     var allowsAdditionalAI: Bool {
-        aiConsentVersion == AIConsent.currentVersion && aiConsentAt.flatMap(Timestamp.parse) != nil
+        aiConsentVersion == AIConsent.currentVersion && consentedAt != nil
     }
+
+    /// 以前の版には同意していて、いまの版で増えた渡すものを、まだ確かめていない。
+    var hasOutdatedAIConsent: Bool {
+        aiConsentVersion != nil && aiConsentVersion != AIConsent.currentVersion && consentedAt != nil
+    }
+
+    private var consentedAt: Date? { aiConsentAt.flatMap(Timestamp.parse) }
 }
 
 struct AIConsent: Codable {
