@@ -74,6 +74,42 @@ describe("合意を取り消していない開始の声かけ", () => {
     });
 });
 
+it.each(["始める", "今はしない"])("電話が切でも開始の通知で「%s」を選んだら、再同期しても声をかけない", async choice => {
+  const task = taskRow({ id: block.taskId, planned_at: iso(30) });
+  fakeNode(task, "確認", { id: block.actionId });
+  const session = { id: crypto.randomUUID() };
+  fakeDb(new Map<string, unknown>([
+    ["fm_profiles", [{ onboarded_at: iso(-1), ring_for_calls: false, wake_minutes: 420, evening_call_minutes: null }]],
+    ["fm_tasks", [task]], ["rpc/fm_upsert_focus_session", [session]], ["fm_group_task_links", []],
+  ]));
+  const { object } = scheduler({ ...await env("CHOICE"), TIME_ZONE: "Asia/Tokyo" });
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  await object.setDevice(token, "production", "push");
+  const sync = () => request("PUT", "/v1/calls/schedule", { ...settings, ladder: undefined }, { bindings });
+  expect(await (await sync()).json()).toEqual({ calls: [{ at: iso(35), kind: "nudge" }] });
+  vi.setSystemTime(block.start);
+  const actionId = block.actionId.toUpperCase();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (choice === "始める") {
+      const result = await request("POST", "/v1/focus-sessions", {
+        taskId: task.id, nodeId: actionId, startedAt: iso(30), plannedMinutes: 25,
+      }, { bindings });
+      expect(result.status).toBe(201);
+      expect(await result.json()).toEqual(session);
+    } else {
+      const result = await request("POST", "/v1/calls/not-started", { actionId }, { bindings });
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ next: "keep" });
+    }
+    expect(await object.scheduled()).toEqual([]);
+  }
+  expect(await (await sync()).json()).toEqual({ calls: [] });
+  const sends = apns(200);
+  vi.setSystemTime(at(35));
+  await object.alarm();
+  expect(sends).not.toHaveBeenCalled();
+});
+
 it.each([["normal", 30], ["gentle", 60]] as const)("間隔または上限で電話できない %s の次の合意は通知で届ける", async (intensity, gap) => {
   const first = { ...block, start: at(0), actionId: crypto.randomUUID(), taskId: crypto.randomUUID() };
   const second = { ...block, start: at(gap) };
