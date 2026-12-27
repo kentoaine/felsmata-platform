@@ -56,7 +56,12 @@ struct Introduction: Codable, Equatable, Identifiable {
     var turns: [Turn]
 
     var items: [Item] { turns.flatMap(\.items) }
-    var pending: [Item] { items.filter { $0.answer == .pending } }
+    /// 挙がった用件。
+    var tasks: [Item] { turns.filter { $0.question == .tasks }.flatMap(\.items) }
+    /// 本人が ✓ か ✗ を選ぶ答え。用件は 1 件ずつ受け入れず、候補のまま確かめるので含めない。
+    var pending: [Item] { turns.filter { $0.question != .tasks }.flatMap(\.items).filter { $0.answer == .pending } }
+    /// サーバーが候補にした用件のうち、見送っていないもの。
+    var candidates: [Item] { tasks.filter { $0.answer == .pending && $0.createdTask != nil } }
     var awaitsAgent: Bool { phase == .waiting || phase == .talking }
 
     /// サーバーの文を、端末で伏せた文に置き換える。元の文は手元に残さない。

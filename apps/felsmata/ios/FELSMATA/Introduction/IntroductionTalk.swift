@@ -68,6 +68,10 @@ final class IntroductionTalk {
     }
 
     var unanswered: Int { introduction?.pending.count { choices[$0.id] == nil } ?? 0 }
+    /// 見送っていない用件の候補。
+    var candidates: [Introduction.Item] { introduction?.candidates.filter { choices[$0.id] != false } ?? [] }
+    /// 相手が話し終え、本人が選ぶ答えも残っていない。
+    var settled: Bool { introduction.map { !$0.awaitsAgent && $0.pending.isEmpty } == true && choices.isEmpty }
 
     // MARK: - 始める
 
@@ -201,7 +205,7 @@ final class IntroductionTalk {
         }
         if !seen.awaitsAgent, Set(seen.turns.map(\.question)) == Set(Introduction.Question.allCases) { markHeard(progress.connection) }
         do {
-            for turn in seen.turns {
+            for turn in seen.turns where turn.question != .tasks {
                 for item in turn.items where item.answer.kept && !progress.kept.contains(item.id) {
                     try store.memory.keep(item, for: turn.question, from: seen.client)
                     progress.kept.append(item.id)
@@ -211,6 +215,8 @@ final class IntroductionTalk {
         } catch {
             trouble = .notKept
         }
+        let known = introduction?.candidates.map(\.id) ?? []
+        if seen.candidates.map(\.id) != known { changed.insert(.tasks) }
         update(progress, seen)
         if queue.isEmpty { await reflect() }
     }
@@ -228,7 +234,7 @@ final class IntroductionTalk {
         }
     }
 
-    /// タスクと計画の条件が増えたら、今日の計画に入れる。
+    /// 用件の候補か計画の条件が変わったら、タスクと今日の計画を読み直す。
     private func reflect() async {
         guard !changed.isDisjoint(with: [.tasks, .routine, .rhythm]) else { return }
         changed = []
@@ -243,8 +249,10 @@ final class IntroductionTalk {
 
     // MARK: - 選ぶ
 
+    /// 用件は見送りだけを受ける。タスクにするのは、通話か確認の画面で合意してから。
     func answer(_ items: [Introduction.Item], accept: Bool) {
-        let fresh = items.filter { $0.answer == .pending && choices[$0.id] == nil }
+        let tasks = accept ? introduction?.tasks.map(\.id) ?? [] : []
+        let fresh = items.filter { $0.answer == .pending && choices[$0.id] == nil && !tasks.contains($0.id) }
         guard !fresh.isEmpty, allowed else { return }
         revision += 1
         trouble = nil
@@ -311,7 +319,7 @@ final class IntroductionTalk {
         case APIClient.Failure.signedOut, APIClient.Failure.server(403, _):
             trouble = .refused
         case APIClient.Failure.server(404, _), APIClient.Failure.server(410, _):
-            let done = introduction?.phase == .done
+            let done = settled
             abandon()
             trouble = done ? nil : .expired
         case APIClient.Failure.server(429, _):

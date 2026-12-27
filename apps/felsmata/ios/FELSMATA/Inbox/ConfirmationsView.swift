@@ -35,15 +35,7 @@ struct ConfirmationsView: View {
                     ForEach(queue.taskPrompts) { prompt in TaskQuestionConfirmation(prompt: prompt) }
                     if !queue.inbox.isEmpty {
                         heading("タスク候補", symbol: "tray")
-                        VStack(spacing: 0) {
-                            ForEach(queue.inbox) { item in
-                                if item.id != queue.inbox.first?.id { Divider().overlay(Theme.line) }
-                                InboxRow(item: item)
-                            }
-                        }
-                        .padding(.leading, 16)
-                        .padding(.trailing, 8)
-                        .card()
+                        ProjectList(queue.inbox, project: \.project) { InboxRow(item: $0) }
                     }
                     if !queue.recordings.isEmpty {
                         heading("Watch の録音", symbol: "applewatch")

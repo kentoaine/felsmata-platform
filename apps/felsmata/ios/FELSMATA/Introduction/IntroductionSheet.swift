@@ -27,7 +27,7 @@ struct IntroductionSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
-                    if talk.isOpen, talk.introduction?.phase != .done {
+                    if talk.isOpen, !talk.settled {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("やめる", systemImage: "xmark.circle") { confirmsEnd = true }
                                 .accessibilityIdentifier("introduction-end")
@@ -38,12 +38,12 @@ struct IntroductionSheet: View {
                     Button("やめる", role: .destructive) { Task { await talk.close() } }
                     Button("戻る", role: .cancel) {}
                 } message: {
-                    Text("選んでいない答えは消えます。反映した分と、AIの接続は残ります。")
+                    Text("選んでいない答えは消えます。反映した分とタスク候補、AIの接続は残ります。")
                 }
         }
         .opacity(scenePhase == .active ? 1 : 0)
         .onDisappear {
-            if finished || talk.introduction?.phase == .done { Task { await talk.close() } }
+            if finished || talk.settled { Task { await talk.close() } }
         }
         .task(id: active) {
             guard active else { return }

@@ -106,10 +106,10 @@ struct SampleTasks {
         }
     }
 
-    mutating func create(_ input: NewTaskInput) -> TaskDTO {
+    mutating func create(_ input: NewTaskInput, project: String? = nil) -> TaskDTO {
         var row = TaskDTO(id: UUID(), categoryId: input.categoryId, title: input.title, goal: input.goal ?? "", dueAt: input.dueAt,
                           plannedAt: input.plannedAt, load: "normal", status: input.status, source: input.source,
-                          createdAt: now, fmTaskNodes: [], kind: input.kind, quantity: input.quantity)
+                          createdAt: now, fmTaskNodes: [], kind: input.kind, quantity: input.quantity, project: project)
         if row.status == "open" { Self.decompose(&row) }
         rows.append(row)
         return row

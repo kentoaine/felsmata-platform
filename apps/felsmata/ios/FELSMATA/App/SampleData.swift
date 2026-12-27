@@ -116,6 +116,7 @@ actor SampleServer {
                 introduction = nil
                 return try reply([String: String](), status: 204)
             }
+            introduction?.propose(to: &tasks)
             if method == "PATCH" { try introduction?.answer(body, tasks: &tasks) }
             return try reply(introduction?.session())
         case ("GET", "memories", 2):

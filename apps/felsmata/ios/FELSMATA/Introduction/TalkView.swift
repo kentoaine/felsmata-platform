@@ -1,7 +1,7 @@
 import AVFAudio
 import SwiftUI
 
-/// フクロウ猫と相手の AI の会話。利用者は、答えごとに ✓ か ✗ を押すだけ。
+/// フクロウ猫と相手の AI の会話。利用者は、基礎情報に ✓ か ✗ を付け、違う用件を見送る。
 struct TalkView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("introduction.muted") private var muted = false
@@ -37,7 +37,7 @@ struct TalkView: View {
             VStack(spacing: 16) {
                 ForEach(lines.prefix(playback.shown)) { line in
                     TalkBubble(line: line, kind: introduction.client, source: introduction.sourceLabel,
-                               speaking: speaks && !playback.unavailable && playback.speaking == line.id, choice: choice(for: line),
+                               speaking: speaks && !playback.unavailable && playback.speaking == line.id, choices: talk.choices,
                                canAnswer: talk.allowed) { item, accept in talk.answer([item], accept: accept) }
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -89,11 +89,6 @@ struct TalkView: View {
         let active: Bool
     }
 
-    private func choice(for line: TalkLine) -> Bool? {
-        guard case .item(let item) = line.content else { return nil }
-        return talk.choices[item.id]
-    }
-
     @ViewBuilder private var actions: some View {
         if finished {
             bar {
@@ -121,18 +116,14 @@ private struct TalkResult: View {
     let introduction: Introduction
     let talk: IntroductionTalk
 
-    private func count(tasks: Bool) -> Int {
-        introduction.turns.filter { ($0.question == .tasks) == tasks }.flatMap(\.items)
-            .count { talk.choices[$0.id] ?? $0.answer.kept }
-    }
-
     var body: some View {
-        let tasks = count(tasks: true)
+        let facts = introduction.turns.filter { $0.question != .tasks }.flatMap(\.items).count { talk.choices[$0.id] ?? $0.answer.kept }
+        let candidates = talk.candidates.count
         VStack(spacing: 12) {
             Image("face_happy").resizable().scaledToFit().frame(height: 104).accessibilityHidden(true)
             HStack(spacing: 24) {
-                total(tasks + count(tasks: false), "このiPhoneに", symbol: "iphone")
-                if tasks > 0 { total(tasks, "タスクに", symbol: "checklist") }
+                total(facts, "このiPhoneに", symbol: "iphone")
+                if candidates > 0 { total(candidates, "候補", symbol: "tray") }
             }
         }
         .frame(maxWidth: .infinity)

@@ -1,20 +1,19 @@
 import SwiftUI
 
 struct TalkBubble: View {
-    @State private var showsEvidence = false
     let line: TalkLine
     let kind: AgentKind
     let source: String
     let speaking: Bool
-    let choice: Bool?
+    let choices: [UUID: Bool]
     let canAnswer: Bool
     let answer: (Introduction.Item, Bool) -> Void
 
     var body: some View {
         switch line.content {
-        case .ask(let text): ask(text)
-        case .unknown: reply { Text("わからない").foregroundStyle(Theme.text2) }
-        case .item(let item): candidate(item)
+        case .ask(let text), .followUp(_, let text): ask(text)
+        case .answers(let items): reply(items)
+        case .tasks(let items): ProjectList(items, project: \.project, row: row).dimmedWhenDisabled(!canAnswer)
         }
     }
 
@@ -33,75 +32,40 @@ struct TalkBubble: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private static let tail = UnevenRoundedRectangle(
-        topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 4)
-
-    private func reply(declined: Bool = false, @ViewBuilder content: () -> some View) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Spacer(minLength: 32)
-            VStack(alignment: .trailing, spacing: 4) {
-                if line.leads { Text(verbatim: "\(source) から").font(.caption).foregroundStyle(Theme.text2) }
-                content()
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-                    .background(Theme.surface, in: Self.tail)
-                    .overlay(Self.tail.stroke(Theme.line))
-                    .opacity(declined ? Theme.disabledOpacity : 1)
-            }
-            AgentAvatar(kind: kind, speaking: speaking)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func candidate(_ item: Introduction.Item) -> some View {
-        let state = choice.map { $0 ? Introduction.Item.Answer.accepted : .declined } ?? item.answer
-        return VStack(alignment: .trailing, spacing: 8) {
-            reply(declined: state == .declined) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: item.text).font(.body.weight(.semibold))
-                    if let due = item.dueOn.flatMap(Self.day) {
-                        Label(due, systemImage: "calendar").font(.subheadline).monospacedDigit()
-                            .accessibilityLabel("締切、\(due)")
+    private func reply(_ items: [Introduction.Item]) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            HStack(spacing: 8) {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(verbatim: "\(source) から").font(.caption).foregroundStyle(Theme.text2)
+                    if items.isEmpty {
+                        Text("わからない").foregroundStyle(Theme.text2)
+                    } else if line.question == .tasks {
+                        Label("\(items.count)", systemImage: "checklist")
+                            .font(.title3.bold()).monospacedDigit()
+                            .accessibilityLabel("用件、\(items.count)件")
                     }
-                    Label(item.evidence ?? (item.basis == .inferred ? "推測" : "本人の話から"),
-                          systemImage: item.basis == .inferred ? "sparkle.magnifyingglass" : "quote.opening")
-                        .font(.footnote).foregroundStyle(Theme.text2)
-                        .lineLimit(showsEvidence ? nil : 1)
-                        .accessibilityLabel((item.basis == .inferred ? "推測。" : "本人の話から。") + (item.evidence ?? ""))
                 }
+                AgentAvatar(kind: kind, speaking: speaking)
             }
-            .onTapGesture { showsEvidence.toggle() }
-            HStack(spacing: 16) {
-                if state == .pending {
-                    RoundButton(symbol: "xmark", label: "ちがう、\(item.text)", size: 48) { answer(item, false) }
-                        .accessibilityIdentifier("introduction-decline")
-                    RoundButton(symbol: "checkmark", label: "反映する、\(item.text)", size: 48, background: Theme.fill, foreground: .white) {
-                        answer(item, true)
+            .accessibilityElement(children: .combine)
+            if line.question != .tasks, !items.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        if item.id != items.first?.id { Divider().overlay(Theme.line) }
+                        row(item)
                     }
-                    .accessibilityRemoveTraits(.isSelected)
-                    .accessibilityIdentifier("introduction-accept")
-                } else {
-                    Label(Self.result(state, of: line.question), systemImage: state.kept ? "checkmark.circle.fill" : "xmark.circle")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(state.kept ? Theme.action : Theme.text2)
                 }
+                .padding(.leading, 16)
+                .padding(.trailing, 8)
+                .card()
+                .dimmedWhenDisabled(!canAnswer)
             }
-            .dimmedWhenDisabled(!canAnswer)
-            .padding(.trailing, 64)
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    private static func result(_ answer: Introduction.Item.Answer, of question: Introduction.Question) -> String {
-        switch answer {
-        case .declined: "使わない"
-        case .exists: "もうある"
-        case .accepted, .pending: question == .tasks ? "タスクに追加" : "反映"
-        }
-    }
-
-    private static func day(_ text: String) -> String? {
-        Timestamp.date(day: text, calendar: Timestamp.planCalendar)?.formatted(
-            Date.FormatStyle(locale: Locale(identifier: "ja_JP"), timeZone: Timestamp.planCalendar.timeZone).month().day().weekday())
+    private func row(_ item: Introduction.Item) -> TalkItemRow {
+        TalkItemRow(item: item, isTask: line.question == .tasks, choice: choices[item.id]) { answer(item, $0) }
     }
 }
 

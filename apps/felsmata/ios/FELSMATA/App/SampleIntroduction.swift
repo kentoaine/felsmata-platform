@@ -13,6 +13,7 @@ struct SampleIntroduction: Codable {
     let questions: [Introduction.Question]
     var startedAt = Date.now
     var answers: [String: Introduction.Item.Answer] = [:]
+    var candidates: [String: UUID] = [:]
 
     private typealias Reply = (text: String, basis: Introduction.Item.Basis, evidence: String?)
     private struct Script {
@@ -43,28 +44,31 @@ struct SampleIntroduction: Codable {
 
     func session(at now: Date = .now) -> Introduction {
         let elapsed = now.timeIntervalSince(startedAt) - Self.arrival
-        let answered = min(questions.count, max(0, Int(elapsed / Self.pace)))
+        let steps = questions.count + questions.reduce(0) { $0 + Self.script($1).followUps.count }
+        let answered = min(steps, max(0, Int(elapsed / Self.pace)))
         let turns = elapsed < 0 ? [] : questions.prefix(answered + 1).enumerated().map { index, question in
-            turn(question, answered: index < answered)
+            turn(question, answered: index < answered, followUps: answered - questions.count)
         }
         var session = Introduction(id: id, phase: .waiting, expiresAt: startedAt.addingTimeInterval(86_400), client: client,
                                    sourceLabel: client.name, speechEnabled: true, turns: turns)
-        if elapsed >= 0 { session.phase = answered < questions.count ? .talking : session.pending.isEmpty ? .done : .review }
+        if elapsed >= 0 { session.phase = answered < steps ? .talking : session.items.contains { $0.answer == .pending } ? .review : .done }
         return session
     }
 
-    private func turn(_ question: Introduction.Question, answered: Bool) -> Introduction.Turn {
+    private func turn(_ question: Introduction.Question, answered: Bool, followUps: Int) -> Introduction.Turn {
         let script = Self.script(question)
         let friday = Timestamp.planCalendar.nextDate(after: startedAt, matching: DateComponents(hour: 17, weekday: 6), matchingPolicy: .nextTime)
         let items = script.replies.enumerated().map { index, reply in
             let key = "\(id)-\(question.rawValue)-\(index)"
             return Introduction.Item(id: UUID(derivedFrom: key), text: reply.text, basis: reply.basis, evidence: reply.evidence,
                                      dueOn: question == .tasks && index == 1 ? friday.map { Timestamp.planDay($0) } : nil,
-                                     answer: answers[key] ?? .pending, masked: false, createdTask: nil,
+                                     answer: answers[key] ?? .pending, masked: false, createdTask: candidates[key],
                                      project: script.projects.indices.contains(index) ? script.projects[index] : nil)
         }
-        return .init(question: question, ask: script.ask, state: answered ? .answered : .asked, items: answered ? items : [],
-                     followUps: answered ? script.followUps.map { .init(ask: $0, state: .answered) } : [])
+        let asked = followUps < 0 ? [] : script.followUps.prefix(followUps + 1).enumerated().map { index, ask in
+            Introduction.FollowUp(ask: ask, state: index < followUps ? .answered : .asked)
+        }
+        return .init(question: question, ask: script.ask, state: answered ? .answered : .asked, items: answered ? items : [], followUps: asked)
     }
 
     mutating func answer(_ body: Data, tasks: inout SampleTasks) throws {
@@ -73,9 +77,20 @@ struct SampleIntroduction: Codable {
         for turn in session().turns {
             for (index, item) in turn.items.enumerated() where item.id == input.item && item.answer == .pending {
                 answers["\(id)-\(turn.question.rawValue)-\(index)"] = input.accept ? .accepted : .declined
-                guard input.accept, turn.question == .tasks else { continue }
+                if !input.accept, let row = tasks.rows.firstIndex(where: { $0.id == item.createdTask }) { tasks.remove(at: row) }
+            }
+        }
+    }
+
+    /// 相手が話し終えたら、見送っていない用件を候補にする。
+    mutating func propose(to tasks: inout SampleTasks) {
+        let session = session()
+        guard !session.awaitsAgent else { return }
+        for turn in session.turns where turn.question == .tasks {
+            for (index, item) in turn.items.enumerated() where item.answer == .pending && item.createdTask == nil {
                 let due = item.dueOn.flatMap { Timestamp.date(day: $0, calendar: Timestamp.planCalendar) }
-                _ = tasks.create(NewTaskInput(title: input.text ?? item.text, dueAt: due?.addingTimeInterval(86_340), source: "mcp"))
+                candidates["\(id)-\(turn.question.rawValue)-\(index)"] = tasks.create(
+                    NewTaskInput(title: item.text, dueAt: due?.addingTimeInterval(86_340), status: "inbox", source: "mcp"), project: item.project).id
             }
         }
     }

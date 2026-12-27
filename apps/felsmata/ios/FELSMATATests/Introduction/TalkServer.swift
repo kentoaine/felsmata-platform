@@ -30,10 +30,12 @@ actor TalkServer {
         return original.range(of: "^\(parts.joined(separator: ".+"))$", options: .regularExpression) != nil
     }
 
+    /// 話し終えたときの用件は、候補の ID を持つ。
     func answer(_ question: Introduction.Question, _ texts: [String], then phase: Introduction.Phase = .talking) {
         self.phase = phase
         turns.append(.init(question: question, ask: "\(question.rawValue)？", state: .answered, items: texts.map {
-            .init(id: UUID(), text: $0, basis: .userSaid, evidence: nil, dueOn: nil, answer: .pending, masked: false, createdTask: nil)
+            .init(id: UUID(), text: $0, basis: .userSaid, evidence: nil, dueOn: nil, answer: .pending, masked: false,
+                  createdTask: question == .tasks && phase == .review ? UUID() : nil)
         }))
     }
 

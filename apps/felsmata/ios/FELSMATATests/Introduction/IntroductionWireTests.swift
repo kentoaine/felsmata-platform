@@ -22,9 +22,8 @@ struct IntroductionWireTests {
         #expect(introduction.client == .grokBuild && introduction.awaitsAgent)
         #expect(introduction.items.map(\.answer) == [.exists, .pending])
         #expect(introduction.items.first?.dueOn == "2027-01-09")
-        let ids = introduction.items.map(\.id.uuidString)
-        #expect(introduction.lines.map(\.id) == ["tasks", ids[0], ids[1], "routine", "routine-unknown", "rhythm"])
-        #expect(introduction.lines.map { $0.speech == nil } == [false, false, false, false, true, false])
+        #expect(introduction.lines.map(\.id) == ["tasks", "tasks-answers", "routine", "routine-answers", "rhythm"])
+        #expect(introduction.lines.map { $0.speech == nil } == [false, true, false, true, false])
     }
 
     @Test func readsProjectsAndFollowUpsAndMasksNamesInThem() throws {

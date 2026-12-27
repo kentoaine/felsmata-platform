@@ -5,6 +5,7 @@ struct InboxItem: Identifiable, Equatable {
     var title: String
     var symbol: String
     var origin: InboxOrigin?
+    var project: String?
 }
 
 struct InboxOrigin: Equatable {
