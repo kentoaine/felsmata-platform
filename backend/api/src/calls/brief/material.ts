@@ -100,13 +100,12 @@ export function briefMaterial(input: CallContextInput, options: Pick<BriefInput,
     for (const event of events) background.push(eventName(event, timeZone) + "（" + at(event.start) + "〜" + at(event.end) + "）");
   }
   if (consent && !options.inactive) {
-    if (!options.short) {
-      for (const { topic, text } of input.personalFacts ?? []) if (safe(text)) background.push(topics[topic] + " " + text);
-    }
+    for (const { topic, text } of input.personalFacts ?? []) if (safe(text)) background.push(topics[topic] + " " + text);
     const place = input.places?.find(p => Date.parse(p.start) <= now && now < Date.parse(p.end))
       ?? plan.events.find(e => e.place && Date.parse(e.start) <= now && now < Date.parse(e.end))?.place;
     if (place && PLACE_KIND_LABEL[place.kind]) background.push("いまいる場所は" + PLACE_KIND_LABEL[place.kind]);
     for (const memory of input.known?.place ?? []) if (safe(memory.body)) background.push("場所の記憶 " + memory.body);
   }
-  return { kind, now, timeZone, tasks, events, background, ...options };
+  const places = consent ? options.projection?.engine.places : undefined;
+  return { kind, now, timeZone, tasks, events, places, background, ...options };
 }

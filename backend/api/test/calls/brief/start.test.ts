@@ -80,6 +80,19 @@ it("本人が許可していない資料は渡さず、題名を受け取らな�
   expect(JSON.stringify(omitted.variables)).not.toMatch(/南棟|共有前の題名/u);
 });
 
+it("開始から最後まで滞在する場所の種類だけを案に添え、次の日や滞在後の枠へ引き継がない", async () => {
+  const { profile, task } = server();
+  Object.assign(profile, consented);
+  const atHome = await read(material);
+  expect(atHome.brief.opening).toMatch(/9時から20分.*自宅で/u);
+  expect(atHome.brief.opening).not.toContain("南棟");
+  const leaving = await read({ places: material.places.map(p => ({ ...p, end: instant("09:10") })) });
+  expect(leaving.brief.opening).not.toContain("自宅");
+  task.due_at = "2026-12-08T18:00:00+09:00";
+  const tomorrow = await read({ ...material, kind: "evening", future: { through: "2026-12-09", calendarChecked: true, busy: [] } });
+  expect(tomorrow.variables.call_brief).not.toMatch(/明日[^。]+自宅で/u);
+});
+
 it("用件書の通話では画面の一問を保存せず、通話後に本人の申し出を確認項目に残す", async () => {
   const { calls, node } = server([context("commitment", { start: instant("09:05"), end: instant("10:00") })]);
   node.progress_percent = 0;

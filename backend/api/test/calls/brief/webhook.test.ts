@@ -146,6 +146,7 @@ it("追加の予定を通話内で共有し、違う通話に持ち越さない�
 
 it.each([
   { kind: "manual" },
+  { kind: "manual", places: [{ start: instant("08:30"), end: instant("11:30"), kind: "home" }] },
   { kind: "manual", events: [{ start: instant("11:00"), end: instant("14:00") }] },
   { kind: "checkin", shortCallKind: "before_event", events: [{ start: instant("11:00"), end: instant("12:00") }] },
 ])("用件書の冒頭で出した一案への「うん」が通話後の開始候補に残る %#", async input => {
@@ -208,7 +209,8 @@ it("遅らせたときの見通しを検査し、試算そのものは開始の�
 it("短い通話は対象に限り、未入力の ID や題名を勝手に読み出させない", async () => {
   const { start, tasks, node } = await setup();
   tasks.push(taskRow({ title: "別の候補", status: "inbox" }));
-  const { post } = await start({ kind: "nudge", actionId: node.id });
+  const { post, variables } = await start({ kind: "nudge", actionId: node.id });
+  expect(variables.call_brief).toContain(localFact);
   expect((await post("task_detail")).status).toBe(200);
   expect((await post("task_detail", { task: "t2" })).status).toBe(400);
   for (const invalid of [{ ...task, name: "find_times" }, { task: node.id }, { ...task, title: "用事" }, "{", "[]"]) {
