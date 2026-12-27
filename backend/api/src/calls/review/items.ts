@@ -22,10 +22,14 @@ export function itemKey(group: CallItemRow["item_group"], title: string): string
 
 export type ReviewRow = { item_group: CallItemRow["item_group"]; title: string; detail: z.infer<typeof itemDetail> };
 
-export const deviceReviewItem = callItemRow.transform(item => {
-  const { noDeadline, ...detail } = item.detail;
-  return noDeadline ? { ...item, title: item.title + "（締切なし）", detail } : item;
-});
+/** 「締切は無い」と答えた行を端末に渡す形にする。採否を知る版には印で、知らない版には題名で伝える。 */
+export function deviceReviewItem(supportsDecisions: boolean) {
+  return callItemRow.transform(item => {
+    const { noDeadline, ...detail } = item.detail;
+    if (!noDeadline) return item;
+    return supportsDecisions ? { ...item, detail: { ...detail, noDeadline: true } } : { ...item, title: item.title + "（締切なし）", detail };
+  });
+}
 
 function rowOf(item: Extracted, timeZone: string, weights: readonly CurrentWeight[]): ReviewRow {
   const group = item.group === "task" && item.taskId ? "plan" : item.group;

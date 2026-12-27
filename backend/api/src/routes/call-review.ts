@@ -141,7 +141,7 @@ export const callReview = new Hono<AppEnv>()
     if (started.ended_at) {
       // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。静かな日も置き直さない。
       const [items] = await Promise.all([
-        db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, deviceReviewItem),
+        db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, deviceReviewItem(supportsDecisions)),
         forgetVoice,
         closeBrain(),
       ]);
@@ -233,7 +233,7 @@ export const callReview = new Hono<AppEnv>()
         }
       }
       if (checkpoint) review.push(checkpoint);
-      const { call, items } = await saveReview(db, started, input.conversationId, review, {
+      const { call, items } = await saveReview(db, started, input.conversationId, review, supportsDecisions, {
         summary: "", missed_call: null, day_question: keep,
       });
       await closeBrain();
@@ -477,7 +477,7 @@ export const callReview = new Hono<AppEnv>()
       review.push({ call_id: callId, item_group: task ? "task" : "memory", title,
         detail: itemDetail.parse(task ? {} : { memoryChange, memoryInfo, lasting: true }) });
     }
-    const { call, items } = await saveReview(db, started, input.conversationId, review, "summary" in result || plans.length || review.some(row => row.detail.noDeadline) ? {
+    const { call, items } = await saveReview(db, started, input.conversationId, review, supportsDecisions, "summary" in result || plans.length || review.some(row => row.detail.noDeadline) ? {
       ...(question ? { missed_call: null } : {}),
       summary: summaryFromApproval ? "" : summary.slice(0, 400),
     } : undefined);
@@ -571,7 +571,8 @@ export const callReview = new Hono<AppEnv>()
     // 確認画面を閉じた・アプリが落ちた・通話が外から切れたときに、まだ確かめていない項目をあとから出す。
     const since = new Date(Date.now() - PENDING_REVIEW_MS).toISOString();
     const db = c.var.db;
-    const items = await db.select("fm_call_items", `select=*&accepted=is.null&created_at=gt.${since}&order=created_at.asc&limit=60`, deviceReviewItem);
+    const items = await db.select("fm_call_items", `select=*&accepted=is.null&created_at=gt.${since}&order=created_at.asc&limit=60`,
+      deviceReviewItem(c.req.query("supportsTaskDecisions") === "true"));
     const incompatible = new Set(items.filter((i) => incompatibleReview(c.req, i)).map((i) => i.call_id));
     const callIds = [...new Set(items.map((item) => item.call_id))].filter((id) => !incompatible.has(id));
     const rows = callIds.length > 0 ? await db.select("fm_calls", `select=*&id=in.(${callIds.join(",")})&order=started_at.desc`, callRow) : [];

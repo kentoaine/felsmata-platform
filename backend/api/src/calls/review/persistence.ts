@@ -35,9 +35,9 @@ export async function summarizeApprovedTasks(db: Db, callId: string, timeZone: s
 }
 
 export async function saveReview(db: Db, started: CallRow, conversationId: string | undefined | null,
-  review: (ReviewRow & { call_id: string })[], end?: { summary: string; missed_call?: null; day_question?: z.infer<typeof storedPrompt> | null }) {
+  review: (ReviewRow & { call_id: string })[], supportsDecisions: boolean, end?: { summary: string; missed_call?: null; day_question?: z.infer<typeof storedPrompt> | null }) {
   await db.remove("fm_call_items", `call_id=eq.${started.id}&accepted=is.null`);
-  const items = review.length > 0 ? await db.insert("fm_call_items", review, deviceReviewItem) : [];
+  const items = review.length > 0 ? await db.insert("fm_call_items", review, deviceReviewItem(supportsDecisions)) : [];
   if (!end) return { call: started, items };
   const [call] = await db.update("fm_calls", `id=eq.${started.id}`, {
     ...(conversationId ? { conversation_id: conversationId } : {}),

@@ -159,8 +159,8 @@ function fakePostgrest(
   return { db, sent };
 }
 
-function postCall(db: Db, action: "finish" | "apply", body: object, key?: string, supported = key !== undefined, extra = "") {
-  const app = new Hono<AppEnv>()
+function reviewApp(db: Db) {
+  return new Hono<AppEnv>()
     .use(async (c, next) => {
       c.set("db", db);
       c.set("user", { userId: "user-1", accessToken: "" });
@@ -168,7 +168,10 @@ function postCall(db: Db, action: "finish" | "apply", body: object, key?: string
     })
     .route("/", calls).route("/", callReview)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
-  return app.request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true&supportsActionProgress=true" + extra : ""}`, {
+}
+
+function postCall(db: Db, action: "finish" | "apply", body: object, key?: string, supported = key !== undefined, extra = "") {
+  return reviewApp(db).request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true&supportsActionProgress=true" + extra : ""}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, { ...env, ANTHROPIC_API_KEY: key });
 }
@@ -597,16 +600,34 @@ describe("候補の採否と、通話で話した小さい一歩", () => {
     expect(items).toMatchObject([{ detail: { intake: "adopt", taskId: tasks[0]?.id } }]);
   });
 
-  it("引き受けた候補の「締切なし」を採用とまとめる。古い版に採否を出さない", async () => {
+  it("引き受けた候補の「締切なし」を採用とまとめ、題名を変えずに印で返す。古い版に採否を出さない", async () => {
     const task = candidate("案内の印刷", "2026-12-18T11:00:00+09:00");
     const transcript = "キャラクター: 案内の印刷は自分の用件？\n本人: うん\nキャラクター: 期限はある？\n本人: 締切はないよ";
     const { items, sent } = await run({ tasks: [task], transcript, fail: true });
-    expect(items).toMatchObject([{ item_group: "plan", title: "案内の印刷（締切なし）",
-      detail: { taskId: task.id, intake: "adopt", dueAt: null } }]);
-    expect(items[0]?.detail).not.toHaveProperty("noDeadline");
+    expect(items).toMatchObject([{ item_group: "plan", title: "案内の印刷",
+      detail: { taskId: task.id, intake: "adopt", dueAt: null, noDeadline: true } }]);
     expect(sent.find(row => row.table === "fm_call_items" && row.method === "POST")?.body)
       .toMatchObject([{ detail: { noDeadline: { previousDueAt: task.due_at } } }]);
     expect((await run({ tasks: [task], transcript, supported: false })).items).toEqual([]);
+  });
+
+  it("「締切は無い」の印は、対応する版の終了・やり直し・あとからの確認で同じ形で返し、対応しない版には題名で伝える", async () => {
+    const task = openTask("案内の印刷", "2026-12-18T11:00:00+09:00");
+    const transcript = "キャラクター: 案内の印刷の期限はある？\n本人: 締切はないよ";
+    for (const supported of [true, false]) {
+      const { db, items } = await run({ tasks: [task, openTask("会場の予約")], transcript, supported });
+      expect(items).toMatchObject([supported ? { title: task.title, detail: { taskId: task.id, dueAt: null, noDeadline: true } }
+        : { title: "案内の印刷（締切なし）", detail: { taskId: task.id, dueAt: null } }]);
+      expect("noDeadline" in (items[0]?.detail ?? {})).toBe(supported);
+      const again = await postCall(db, "finish", { transcript: "" }, "", true, supported ? extra : "");
+      expect(await again.json()).toMatchObject({ items });
+      const pending = await reviewApp(db).request("/calls/pending" + (supported ? "?supportsTaskDecisions=true" : ""), {}, env);
+      expect(await pending.json()).toMatchObject({ calls: [{ items }] });
+      expect((await postCall(db, "apply", { acceptedIds: items.map(item => item.id) }, "", true, supported ? extra : "")).status).toBe(200);
+    }
+    const { items } = await run({ tasks: [task], transcript: "キャラクター: 案内の印刷の期限はある？\n本人: 来週の金曜の正午" });
+    expect(items).toMatchObject([{ title: task.title, detail: { dueAt: "2026-12-18T12:00:00+09:00" } }]);
+    expect(items[0]?.detail).not.toHaveProperty("noDeadline");
   });
 
   it("候補と同じ作業を新しいタスクにせず、返事がはっきりしなければ最初は切で出す", async () => {
