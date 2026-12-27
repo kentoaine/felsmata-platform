@@ -72,10 +72,10 @@ struct SettingsCopyTests {
         for text in [SettingsCopy.dataFooter, SettingsCopy.introduction, SettingsCopy.personalFacts] {
             #expect(text.contains(SettingsCopy.factSharing))
         }
-        for phrase in ["このiPhoneに置きます", "「AI の利用」に同意しているあいだは、通話を始めるとき", "関わる人", "通話の相手のAIに渡します", "サーバーには保存しません"] {
+        for phrase in ["このiPhoneに置きます", "「AI の利用」に同意しているあいだだけ、通話を始めるとき", "関わる人", "通話の相手のAIに渡します", "サーバーには保存しません"] {
             #expect(SettingsCopy.factSharing.contains(phrase))
         }
-        #expect(SettingsCopy.elevenLabs.contains("同意しているあいだは、「あなたのこと」と、今日と明日の予定の題名も使います"))
+        #expect(SettingsCopy.elevenLabs.contains("「AI の利用」に同意しているあいだだけ、「あなたのこと」と、今日と明日の予定の題名も渡します"))
         #expect(SettingsCopy.dataFooter.contains("サーバーに保存しません"))
         #expect(SettingsCopy.dataFooter.contains("貼り付けと共有の文章は、取り込むときだけ送ります。サーバーには全文を残さず"))
         #expect(!SettingsCopy.dataFooter.contains("通話の文字起こしは、このiPhoneの中にだけ"))
@@ -111,7 +111,7 @@ struct SettingsCopyTests {
     }
 
     @Test func theConsentNamesWhatIsPassedToWhomWhenAndThatNothingStays() {
-        for phrase in ["通話を始めるときに", "通話の相手のAI（ElevenLabs）に渡します", "「あなたのこと」", "関わる人", "今日と明日のカレンダーの予定の題名と開始時刻",
+        for phrase in ["同意しているあいだだけ、通話を始めるときに", "通話の相手のAI（ElevenLabs）に渡します", "「あなたのこと」", "関わる人", "今日と明日のカレンダーの予定の題名と開始時刻",
                        "通話のあいだだけ使い、残しません"] {
             #expect(SettingsCopy.callSharing.contains(phrase))
         }

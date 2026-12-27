@@ -46,6 +46,8 @@ private struct OnboardingFlow: View {
     @State private var saving = false
     @State private var failed = false
     @State private var answering = false
+    /// 保存に失敗しても、押し直したあとに通話へ進む。
+    @State private var calling = false
     @State private var permissions = OnboardingPermissions.Choices()
 
     init(store: Store, owner: UUID) {
@@ -77,7 +79,7 @@ private struct OnboardingFlow: View {
                     if failed {
                         Text("保存できませんでした。もう一度お試しください。")
                             .font(.subheadline).foregroundStyle(Theme.text2)
-                        PrimaryButton("もう一度保存", symbol: "arrow.clockwise") { finish() }
+                        PrimaryButton("もう一度保存", symbol: "arrow.clockwise", action: finish)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -168,8 +170,11 @@ private struct OnboardingFlow: View {
             OnboardingPermissions(choices: $permissions)
         case .agent:
             if !failed {
-                OnboardingAgentStart(answering: $answering) { finish(calling: $0) }
-                    .disabled(busy)
+                OnboardingAgentStart(answering: $answering) {
+                    calling = $0
+                    finish()
+                }
+                .disabled(busy)
             }
         }
     }
@@ -180,7 +185,7 @@ private struct OnboardingFlow: View {
         step = step.next
     }
 
-    private func finish(calling: Bool = false) {
+    private func finish() {
         guard !busy, let patch = step.completion(nickname: nickname, ringForCalls: permissions.calls != .off) else { return }
         saving = true
         failed = false

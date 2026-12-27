@@ -50,16 +50,19 @@ actor TalkServer {
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
         let method = try #require(request.httpMethod)
-        guard url.path.hasPrefix("/v1/mcp/") else { return try await fallback.respond(to: request) }
-        let body = request.httpBody ?? Data()
-        requests.append(.init(method: method, path: url.path, body: String(decoding: body, as: UTF8.self)))
-
         func reply(_ json: String, status: Int = 200) throws -> (Data, HTTPURLResponse) {
             guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
                 throw APIClient.Failure.offline
             }
             return (Data(json.utf8), response)
         }
+        guard url.path.hasPrefix("/v1/mcp/") else {
+            // 対話は PUT を使わない。設定の保存だけを断れる。
+            if method == "PUT", let status = refusals[method] { return try reply(#"{"error":"refused"}"#, status: status) }
+            return try await fallback.respond(to: request)
+        }
+        let body = request.httpBody ?? Data()
+        requests.append(.init(method: method, path: url.path, body: String(decoding: body, as: UTF8.self)))
         if url.path == "/v1/mcp/connections" {
             let connections = pendingLink ? "[]" : """
             [{"id":"\(connection)","client_name":"Codex","redirect_host":"","created_at":"2026-01-01T00:00:00Z",\

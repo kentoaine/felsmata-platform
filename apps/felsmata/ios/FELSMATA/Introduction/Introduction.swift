@@ -144,9 +144,8 @@ extension APIClient {
         try await get("\(Self.introductions)/\(id.uuidString)")
     }
 
-    /// タスクの反映は、分解を待つので長めに取る。
     func answerIntroduction(_ id: UUID, _ decision: Introduction.Decision) async throws -> Introduction {
-        try await send("PATCH", "\(Self.introductions)/\(id.uuidString)", decision, timeout: 60)
+        try await send("PATCH", "\(Self.introductions)/\(id.uuidString)", decision)
     }
 
     func closeIntroduction(_ id: UUID) async throws {
