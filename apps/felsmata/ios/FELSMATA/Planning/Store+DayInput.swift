@@ -8,6 +8,7 @@ extension CallKind {
         case .checkin: "空き時間にできる作業"
         case .nudge: "作業の始め方と最初の行動"
         case .manual: "予定の組み方と作業の好み"
+        case .intake: "進めている用件と締切"
         }
     }
 }

@@ -7,8 +7,10 @@ struct IntroductionSheet: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmsEnd = false
     @State private var finished = false
+    @State private var calls = false
     @State private var showsConsent = false
-    var onFinish: (() -> Void)?
+    /// 初回設定では、設定を保存してから先へ進む。通話を始めるときは真で呼ぶ。
+    var onFinish: ((Bool) -> Void)?
 
     private var talk: IntroductionTalk { store.introduction }
     private var active: Bool { scenePhase == .active && talk.allowed && store.activeCall == nil }
@@ -44,6 +46,7 @@ struct IntroductionSheet: View {
         .opacity(scenePhase == .active ? 1 : 0)
         .onDisappear {
             if finished || talk.settled { Task { await talk.close() } }
+            if calls { store.startCall(.intake) }
         }
         .task(id: active) {
             guard active else { return }
@@ -84,10 +87,12 @@ struct IntroductionSheet: View {
         }
     }
 
-    private func finish() {
-        finished = true
-        dismiss()
-        onFinish?()
+    /// 通話の画面は、このシートが閉じてから出す。答え残しがあれば、対話は開いたままにする。
+    private func finish(calling: Bool) {
+        finished = talk.unanswered == 0
+        calls = calling && onFinish == nil
+        if calls, store.showsSettings { store.showsSettings = false } else { dismiss() }
+        onFinish?(calling)
     }
 }
 

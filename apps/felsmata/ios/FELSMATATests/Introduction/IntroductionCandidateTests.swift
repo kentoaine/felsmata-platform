@@ -91,4 +91,55 @@ struct IntroductionCandidateTests {
         #expect(drop.accessibilityActivate())
         #expect(dropped == [items[0].id])
     }
+
+    @Test func theCallIsTheMainActionOnceTheAgentHasFinished() async throws {
+        let fixture = try TalkFixture()
+        let store = fixture.store()
+        let talk = store.introduction
+        await talk.connect(.codex)
+        await fixture.server.answer(.role, ["研究をしている"])
+        await fixture.server.answer(.tasks, ["図の配色をそろえる", "字幕を入れる"], then: .review)
+        await talk.refresh()
+        let introduction = try #require(talk.introduction)
+        var finishes: [Bool] = []
+        let (window, host) = try mounted(TalkView(talk: talk, introduction: introduction, shown: introduction.lines.count, active: true,
+                                                  api: store.api) { finishes.append($0) })
+        defer { window.isHidden = true }
+        func button(_ label: String) -> NSObject? {
+            descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
+        }
+        try await waitUntil { button("通話で確かめる　2") != nil }
+        #expect(button("残りをぜんぶ反映　1") != nil && button("完了") == nil)
+        #expect(button("通話で確かめる　2")?.accessibilityActivate() == true)
+        #expect(finishes == [true])
+    }
+
+    @Test func confirmationsStartTheSameCallAndKeepTheirOwnApproval() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let profile = try #require(store.profile)
+        profile.markAIIntroductionSeen()
+        store.inbox = [InboxItem(id: UUID(), title: "図の配色をそろえる", symbol: "sparkles", project: "共同研究")]
+        let view = NavigationStack { ConfirmationsView() }.environment(store).environment(\.scenePhase, .active)
+        let (window, host) = try mounted(view, height: 1600)
+        defer { window.isHidden = true }
+        func elements() -> [NSObject] { descendantAccessibilityElements(in: host.view) }
+        try await waitUntil { elements().contains { $0.accessibilityLabel == "通話で確かめる　1" } }
+        #expect(elements().contains { $0.accessibilityLabel == "追加" } && elements().contains { $0.accessibilityLabel == "共同研究" })
+        let call = try #require(elements().first { $0.accessibilityLabel == "通話で確かめる　1" })
+        #expect(call.accessibilityActivate())
+        #expect(store.activeCall?.kind == .intake)
+    }
+
+    @Test func theFirstIntakeCallExplainsTheAIAndThenResumes() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let profile = try #require(store.profile)
+        store.startCall(.intake)
+        #expect(store.showsAIIntroduction && store.activeCall == nil)
+        #expect(store.callAfterAIIntroduction == .intake)
+        profile.markAIIntroductionSeen()
+        store.startCall(store.callAfterAIIntroduction)
+        #expect(store.activeCall?.kind == .intake)
+    }
 }

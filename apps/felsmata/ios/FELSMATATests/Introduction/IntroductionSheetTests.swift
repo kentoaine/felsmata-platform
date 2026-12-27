@@ -28,7 +28,7 @@ struct IntroductionSheetTests {
                                  client: .muse, sourceLabel: "Muse", speechEnabled: true,
                                  turns: [.init(question: .role, ask: "役割は？", state: .asked, items: [])])
         let (window, host) = try mounted(NavigationStack {
-            TalkView(talk: store.introduction, introduction: reply, shown: 0, active: true, api: store.api) {}
+            TalkView(talk: store.introduction, introduction: reply, shown: 0, active: true, api: store.api) { _ in }
         }.defaultAppStorage(defaults))
         defer { window.isHidden = true }
         func retryButton() -> NSObject? {
@@ -64,7 +64,7 @@ struct IntroductionSheetTests {
 
     @Test func theFirstPressDuringOnboardingShowsTheConnectionScreen() async throws {
         let store = try TalkFixture().store()
-        let (window, host) = try mounted(OnboardingAgentStart(answering: .constant(false)) {}.environment(store))
+        let (window, host) = try mounted(OnboardingAgentStart(answering: .constant(false)) { _ in }.environment(store))
         defer { window.isHidden = true }
         let connect = try #require(descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == "AIと始める" })
 

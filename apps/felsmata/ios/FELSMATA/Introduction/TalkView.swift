@@ -10,9 +10,9 @@ struct TalkView: View {
     let talk: IntroductionTalk
     let introduction: Introduction
     let active: Bool
-    let finish: () -> Void
+    let finish: (_ calling: Bool) -> Void
 
-    init(talk: IntroductionTalk, introduction: Introduction, shown: Int, active: Bool, api: APIClient, finish: @escaping () -> Void) {
+    init(talk: IntroductionTalk, introduction: Introduction, shown: Int, active: Bool, api: APIClient, finish: @escaping (Bool) -> Void) {
         self.talk = talk
         self.introduction = introduction
         self.active = active
@@ -90,25 +90,37 @@ struct TalkView: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if finished {
-            bar {
-                PrimaryButton("完了", symbol: "checkmark", action: finish)
-                    .dimmedWhenDisabled(!talk.choices.isEmpty)
-                    .accessibilityIdentifier("introduction-finish")
-            }
-        } else if caughtUp, !introduction.awaitsAgent {
-            bar {
-                PrimaryButton("残りをぜんぶ反映　\(talk.unanswered)", symbol: "checkmark.circle") {
-                    talk.answer(introduction.pending, accept: true)
+        if caughtUp, !introduction.awaitsAgent {
+            let candidates = talk.candidates.count
+            VStack(spacing: 8) {
+                if talk.unanswered > 0 {
+                    Button { talk.answer(introduction.pending, accept: true) } label: {
+                        ReplyLabel("残りをぜんぶ反映　\(talk.unanswered)", symbol: "checkmark.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .dimmedWhenDisabled(!talk.allowed)
+                    .accessibilityIdentifier("introduction-accept-rest")
                 }
-                .dimmedWhenDisabled(!talk.allowed)
-                .accessibilityIdentifier("introduction-accept-rest")
+                if candidates > 0 {
+                    PrimaryButton("通話で確かめる　\(candidates)", symbol: "phone.fill") { finish(true) }
+                        .dimmedWhenDisabled(!talk.allowed || !talk.choices.isEmpty)
+                        .accessibilityIdentifier("introduction-call")
+                    if finished {
+                        Button("あとで") { finish(false) }
+                            .frame(minHeight: 44)
+                            .dimmedWhenDisabled(!talk.choices.isEmpty)
+                            .accessibilityIdentifier("introduction-finish")
+                    }
+                } else if finished {
+                    PrimaryButton("完了", symbol: "checkmark") { finish(false) }
+                        .dimmedWhenDisabled(!talk.choices.isEmpty)
+                        .accessibilityIdentifier("introduction-finish")
+                }
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Theme.bg)
         }
-    }
-
-    private func bar(@ViewBuilder content: () -> some View) -> some View {
-        content().padding(.horizontal, 20).padding(.vertical, 12).background(Theme.bg)
     }
 }
 

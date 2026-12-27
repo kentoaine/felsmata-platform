@@ -23,6 +23,7 @@ final class Store {
     var showsSettings = false
     var showsCapacity = false
     var showsAIIntroduction = false
+    var callAfterAIIntroduction = CallKind.manual
     var cheerCount = 0
     var tasks: [TaskItem] = []
     private(set) var completedPageIsFull = false

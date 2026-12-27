@@ -20,7 +20,8 @@ struct OnboardingAgentStart: View {
     @State private var showsConnection = false
     @State private var failedTask: UUID?
     @Binding var answering: Bool
-    let finish: () -> Void
+    /// 今日の画面へ進む。続けて用件の候補を通話で確かめるときは真で呼ぶ。
+    let finish: (_ calling: Bool) -> Void
 
     var body: some View {
         @Bindable var intake = store.intake
@@ -31,9 +32,9 @@ struct OnboardingAgentStart: View {
                     case .task(let item): taskChoice(item)
                     case .context(let item): ContextCard(item: item)
                     }
-                    Button("残りはあとで確認", action: finish).frame(minHeight: 44)
+                    Button("残りはあとで確認") { finish(false) }.frame(minHeight: 44)
                 } else {
-                    PrimaryButton("今日の計画を見る", symbol: "arrow.right", action: finish)
+                    PrimaryButton("今日の計画を見る", symbol: "arrow.right") { finish(false) }
                         .accessibilityIdentifier("onboarding-finish-without-call")
                 }
             } else {
@@ -44,7 +45,7 @@ struct OnboardingAgentStart: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("onboarding-agent-paste")
-                Button("今はつながず、今日へ", action: finish)
+                Button("今はつながず、今日へ") { finish(false) }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("onboarding-later")
             }

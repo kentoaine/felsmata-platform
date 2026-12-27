@@ -24,7 +24,7 @@ struct CallStartInputTests {
         let topics = Store.memoryTopics(tasks: tasks, planDate: "2026-12-07", events: events, now: now)
         #expect(topics == ["今日の計画", "着手の約束", "締切間近", "終了した予定", "境界をまたぐ予定"])
         #expect(Store.memoryTopics(tasks: tasks, planDate: "2026-12-07", events: [], now: boundary) == ["明日の締切", "明日の約束"])
-        let kinds: [CallKind] = [.morning, .evening, .checkin, .nudge, .manual]
+        let kinds: [CallKind] = [.morning, .evening, .checkin, .nudge, .manual, .intake]
         #expect(Set(kinds.map(\.memoryQuery)).count == kinds.count)
     }
 

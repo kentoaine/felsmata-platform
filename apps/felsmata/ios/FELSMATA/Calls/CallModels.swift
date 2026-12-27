@@ -2,6 +2,8 @@ import Foundation
 
 enum CallKind: String, Codable {
     case morning, evening, checkin, nudge, manual
+    /// 用件の候補を、本人と確かめる通話。
+    case intake
 }
 
 /// `POST /v1/calls` の本文。計画の入力（`DayInput`）と同じ項目に、通話の種類と端末の記憶を足す。

@@ -36,6 +36,9 @@ struct ConfirmationsView: View {
                     if !queue.inbox.isEmpty {
                         heading("タスク候補", symbol: "tray")
                         ProjectList(queue.inbox, project: \.project) { InboxRow(item: $0) }
+                        PrimaryButton("通話で確かめる　\(queue.inbox.count)", symbol: "phone.fill") { store.startCall(.intake) }
+                            .dimmedWhenDisabled(store.activeCall != nil)
+                            .accessibilityIdentifier("confirmations-call")
                     }
                     if !queue.recordings.isEmpty {
                         heading("Watch の録音", symbol: "applewatch")

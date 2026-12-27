@@ -142,7 +142,8 @@ extension Store {
 
     func startCall(_ kind: CallKind = .manual) {
         guard activeCall == nil, !schedulingStopped else { return }
-        if kind == .manual, profile?.needsAIIntroduction == true {
+        if kind == .manual || kind == .intake, profile?.needsAIIntroduction == true {
+            callAfterAIIntroduction = kind
             showsAIIntroduction = true
             return
         }

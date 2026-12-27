@@ -106,7 +106,7 @@ struct RootView: View {
         .sheet(isPresented: $store.showsAIIntroduction, onDismiss: {
             if startAfterIntroduction {
                 startAfterIntroduction = false
-                store.startCall()
+                store.startCall(store.callAfterAIIntroduction)
             }
         }) {
             NavigationStack { AIConsentSettings { startAfterIntroduction = true } }
