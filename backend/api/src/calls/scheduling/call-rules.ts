@@ -344,11 +344,10 @@ export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
 function reminderFor(
   block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string, intensity: keyof typeof ringPolicy.intensity,
 ) {
-  const row = plan.outlooks.find(item => item.taskId === block.taskId);
   if (block.agreed) {
-    const dayEnd = planDayStart(addDays(plan.date, 1), timeZone);
-    return { delay: ringPolicy.intensity[intensity].today, dueAt: Math.min(row?.dueAt ?? dayEnd, dayEnd) };
+    return { delay: ringPolicy.intensity[intensity].today, dueAt: planDayStart(addDays(plan.date, 1), timeZone) };
   }
+  const row = plan.outlooks.find(item => item.taskId === block.taskId);
   if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "unknown") return;
   const { milestone } = block;
   const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date

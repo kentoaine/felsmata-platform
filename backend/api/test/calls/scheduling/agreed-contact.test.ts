@@ -23,6 +23,29 @@ describe("合意を取り消していない開始の声かけ", () => {
     expect(calls.map(row => row.at)).toEqual(Math.abs(drift) <= minute ? [at(35)] : []);
   });
 
+  it.each([[true, true], [false, true], [true, false], [false, false]])(
+    "締切が昨日でも開始直後でも合意した開始を一度だけ確認する。電話 %s、端末の詳細計画 %s", async (ringForCalls, ladder) => {
+      for (const dueAt of [start - DAY, at(33), at(35)]) {
+        vi.setSystemTime(start);
+        const { object } = scheduler(await env("AGREEDDUE"));
+        const agreedPlan: LadderPlan = { ...plan, outlooks: [
+          { taskId: block.taskId, todayMinutes: 25, dueAt, outlook: dueAt < start ? "overdue" : "tight" },
+        ] };
+        await object.setDevice(token, "production");
+        await object.setDevice(token, "production", "push");
+        const source = ladder ? { ladder: { plan: agreedPlan } } : { agreedPlan };
+        await object.setRules({ ...rules({ morningMinutes: null }), ringForCalls, ...source });
+        await object.setAgreed([block.start]);
+        expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }]);
+        const sends = apns(200);
+        vi.setSystemTime(at(35));
+        await object.alarm();
+        await object.alarm();
+        expect(sends.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")))
+          .toEqual([ringForCalls ? "voip" : "alert"]);
+      }
+    });
+
   it.each([true, false])("電話 %s でも、3時57分の合意の声かけを翌計画日の4時2分に持ち越さない", async ringForCalls => {
     vi.setSystemTime(Date.parse("2026-12-09T03:42:00+09:00"));
     const task = taskRow({ id: block.taskId, planned_at: "2026-12-09T03:57:00+09:00" });
