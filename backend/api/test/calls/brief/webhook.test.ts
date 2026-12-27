@@ -224,6 +224,28 @@ it("通話中の案と返事が確認画面に残り、提示しなかった枠�
   ] });
 });
 
+it("初回の対話で聞いた候補と作業の進み具合だけを、用件書と道具で伝える", async () => {
+  const { start, task: work, tasks, db, profile } = await setup();
+  const origin = { kind: "chat" as const, label: "初回の対話", excerpt: "下書きまで完了" };
+  Object.assign(work, { source: "mcp", origin });
+  tasks.push(
+    taskRow({ status: "inbox", source: "mcp", title: "冊子の印刷", origin: { ...origin, excerpt: "校正待ち" } }),
+    taskRow({ source: "mcp", title: "会場の確認", origin: { ...origin, label: "別の対話", excerpt: "会議の議事録" } }),
+    taskRow({ status: "inbox", source: "mcp", title: "掲示物", origin: { ...origin, excerpt: "睡眠時間を記録した" } }),
+    taskRow({ status: "inbox", source: "mcp", title: "発送", origin: { ...origin, excerpt: "見積もり待ち" } }),
+  );
+  const { post, variables } = await start({ kind: "intake" });
+  expect(variables.call_brief).toContain("下書きまで完了");
+  expect(variables.call_brief).toContain("校正待ち");
+  expect(JSON.stringify(variables)).not.toMatch(/会議の議事録|睡眠時間|見積もり待ち/u);
+  expect(await (await post("task_detail")).json()).toMatchObject({ title: "原稿", progressNote: "下書きまで完了" });
+  expect(await (await post("task_detail", { task: "t2" })).json()).toMatchObject({ title: "冊子の印刷", progressNote: "校正待ち" });
+  expect(await (await post("task_detail", { task: "t3" })).json()).not.toHaveProperty("progressNote");
+  expect(db.mock.calls.some(([url]) => url.searchParams.get("select")?.includes("origin:fm_task_origins(kind,label,excerpt)"))).toBe(true);
+  Object.assign(profile, { ai_consent_at: null });
+  expect((await start({ kind: "intake" })).variables.call_brief).not.toMatch(/下書きまで完了|校正待ち/u);
+});
+
 it("締切なしと確認済みの作業と候補を聞き直さず、未確認のものと道具でも区別する", async () => {
   const { start, task: work, tasks, db } = await setup();
   Object.assign(work, { due_at: null, no_deadline_confirmed: true });

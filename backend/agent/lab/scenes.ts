@@ -135,12 +135,12 @@ export async function compileScene(scene: Scene) {
   };
   const plan = await buildDayPlan(day, "call");
   const subjects: CallTask[] = day.tasks.map(({ id: taskId, title, status, goal, project, due_at }) => ({
-    id: taskId, title, status, goal, project, due_at,
+    id: taskId, title, status, goal, project, due_at, source: "manual",
     fm_task_nodes: due ? [{ id: id(3), done_criteria: "宛名の一覧が完成" }] : [],
     fm_task_preparations: due ? [{ node_id: id(3), summary: "発送先の一覧を作成済み" }] : [],
   }));
   for (const [project, title, deadline] of scene.inbox ?? []) {
-    subjects.push({ id: id(10 + subjects.length), project, title, status: "inbox", goal: "", due_at: deadline ?? null });
+    subjects.push({ id: id(10 + subjects.length), project, title, status: "inbox", source: "mcp", goal: "", due_at: deadline ?? null });
   }
   const memories: MemoryRow[] = [{
     id: id(6), kind: "long", body: "家では短い作業からだと進みやすい", created_at: today("07:30"), expires_at: null,

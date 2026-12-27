@@ -61,6 +61,8 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
     if (task.status === "done" || seen.has(task.id) || ("completed_at" in task && task.completed_at)) continue;
     seen.add(task.id);
     const detail = extras.get(task.id);
+    const origin = detail?.source === "mcp" ? detail.origin : undefined;
+    const progressNote = consent && origin?.kind === "chat" && origin.label === "初回の対話" ? clean(origin.excerpt) : undefined;
     const prepared = detail?.fm_task_preparations ?? task.fm_task_preparations;
     const prep = (id: string | null) => consent ? clean(prepared?.find(row => row.node_id === id)?.summary) : undefined;
     const actions = task.status === "open" && "fm_task_steps" in task ? taskActions(task).map(action => {
@@ -79,6 +81,7 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
       title: clean(task.title) ?? "作業", goal: clean(task.goal), project: clean(detail?.project ?? task.project),
       deliverable: clean(detail?.brief?.deliverable), dueAt: task.due_at ?? undefined,
       noDeadlineConfirmed: !task.due_at && detail?.no_deadline_confirmed ? true : undefined,
+      progressNote: actions[0]?.progress ? undefined : progressNote,
       plannedAt: "planned_at" in task ? task.planned_at ?? undefined : undefined, preparation: prep(null), actions, paused,
       started: first ? input.started?.has(first) : undefined,
       needsOutline: task.status === "open" && "fm_task_steps" in task && !task.fm_task_nodes?.length && !task.fm_task_steps.length,

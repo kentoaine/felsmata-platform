@@ -33,6 +33,7 @@ export interface BriefTask {
   preparation?: string;
   dueAt?: string;
   noDeadlineConfirmed?: boolean;
+  progressNote?: string;
   plannedAt?: string;
   paused?: boolean;
   started?: boolean;
@@ -138,7 +139,8 @@ function outlookStep(row?: Outlook): BriefStep {
 
 function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: BriefTask[], offers: CallOffer[], unknowns: Set<string>): BriefStep[] {
   const { planned, done } = placementHistory(input.history, input.now);
-  const actions = new Map(open.flatMap(task => task.actions.map(a => [a.id, a] as const)));
+  const unrecorded = open.filter(task => !task.progressNote && (!task.actions.length || task.actions.some(a => !a.progress)));
+  const actions = new Map(unrecorded.flatMap(task => task.actions.map(a => [a.id, a] as const)));
   const progress: string[] = [];
   for (const id of planned) {
     const action = id && actions.get(id);
@@ -151,7 +153,7 @@ function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: 
     ? "今日の予定" + String(planned.size) + "件のうち、完了の記録は" + String(done.size) + "件やよ。"
     : "いま残っとる作業は" + String(open.length) + "件やよ。";
   const first = offers[0];
-  const ask = progress[0] ?? (first ? "残りの置き先、いま決めとく？" : open.length ? "ほかに進んだ分、ある？" : "今夜はここで終わろか？");
+  const ask = progress[0] ?? (first ? "残りの置き先、いま決めとく？" : unrecorded.length ? "ほかに進んだ分、ある？" : "今夜はここで終わろか？");
   const steps: BriefStep[] = [{ say: today, ask }];
   if (first) {
     steps.push(suggestion(first, input));
@@ -202,7 +204,8 @@ export function buildCallBrief(input: BriefInput): CallBrief {
     const action = task.actions[0];
     const details = [task.status === "inbox" ? "候補" : "未完了", deadline && "締切 " + deadline,
       task.noDeadlineConfirmed && "締切なし（本人確認済み）", task.goal,
-      task.deliverable, action?.parent, action?.title, action?.doneWhen, action?.progress && "記録" + String(action.progress) + "%",
+      task.deliverable, action?.parent, action?.title, action?.doneWhen,
+      action?.progress ? "記録" + String(action.progress) + "%" : task.progressNote && "初回の進み具合 " + task.progressNote,
       task.preparation, action?.preparation].filter(Boolean);
     background.push(task.ref + " " + name + "（" + details.join("、") + "）");
     if (task.status === "inbox") unknowns.add(name + "が本人の用件か" + (deadline ? "、候補の締切で合うか" : ""));

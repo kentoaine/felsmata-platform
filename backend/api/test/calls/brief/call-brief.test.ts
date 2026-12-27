@@ -98,6 +98,22 @@ it("夜は今夜の空きがあっても明日以降に置き直し、各日の�
   expect(buildCallBrief({ ...input, kind: "evening" }).offers).toEqual([]);
 });
 
+it("夜は初回の対話で進み具合が分かった作業も、漠然とした進捗も聞き直さない", async () => {
+  const { input, work } = await scene("18:00");
+  const action = work.actions[0];
+  assert(action);
+  work.progressNote = "宛名の整理まで完了";
+  const history = [{ task_id: work.id, step_id: action.id, outcome: "pending" as const, done_at: null }];
+  const brief = buildCallBrief({ ...input, kind: "evening", projection: undefined, history });
+  expect(brief.background.join(" ")).toContain(work.progressNote);
+  expect([brief.opening, ...brief.unknowns].join(" ")).not.toContain("進んだ");
+  action.progress = 75;
+  const latest = buildCallBrief({ ...input, kind: "evening", projection: undefined, history });
+  expect(latest.background.join(" ")).toContain("記録75%");
+  expect(latest.background.join(" ")).not.toContain(work.progressNote);
+  expect(latest.unknowns.join(" ")).not.toContain("進んだ");
+});
+
 it("夜に進み具合を聞くのは今日の予定で記録のない行動だけ。分割や取り下げは件数に足さない", async () => {
   const { input, work } = await scene("18:00");
   const recorded = work.actions[0];
