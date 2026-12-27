@@ -571,6 +571,26 @@ describe("候補の採否と、通話で話した小さい一歩", () => {
     expect(planned.length).toBeGreaterThan(0);
   });
 
+  it("模擬会話の候補の確認を通しで読み、担当でない候補だけを見送り、締めの返事で締切を消さない", async () => {
+    const tasks = [candidate("案内の掲示"), candidate("会場の予約")];
+    const { items } = await run({
+      tasks,
+      transcript: [
+        "キャラクター: 2件のプロジェクトから、候補が2件あるよ。「企画展」の「案内の掲示」は自分の用件で合うとる？", "本人: うん、それそれ。企画展の案内を掲示板に出す件、明日の正午が締切なんだ。",
+        "キャラクター: 案内の掲示は、どんな状態になったら終わりなん？", "本人: 掲示板に案内を出したら終わりだよ。それで完了。",
+        "キャラクター: 「読書会」の「会場の予約」も、自分の用件で合うとる？", "本人: いや、読書会の会場予約は自分の担当じゃないんだ。それは違うよ。",
+        "キャラクター: 候補はここまでやよ。ほかに抱えとるもんは？", "本人: いや、ほかにはないよ。その企画展の件だけ。",
+        "キャラクター: 決めたことは通話後の確認画面で見られるよ。ほかに何か手伝えることある？", "本人: ありがとう、じゃあね。",
+      ].join("\n"),
+      works: [work({ taskId: tasks[0]?.id, title: "案内の掲示", done: "掲示板に案内を出す", lines: [3] })],
+    });
+    expect(items).toMatchObject([
+      { title: "案内の掲示", detail: { intake: "adopt", taskId: tasks[0]?.id, dueAt: "2026-12-09T12:00:00+09:00", outline: { done: "掲示板に案内を出す", steps: [] } } },
+      { title: "会場の予約", detail: { intake: "drop", taskId: tasks[1]?.id } },
+    ]);
+    expect(items.some(item => "needsConfirmation" in item.detail)).toBe(false);
+  });
+
   it("読み取りに失敗しても、採否は残る", async () => {
     const tasks = [candidate("有機化学レポート")];
     const { items } = await run({ tasks, fail: true, transcript: "キャラクター: 有機化学レポートは自分の用件で合うとる？\n本人: うん" });
