@@ -134,7 +134,7 @@ it("追加の予定を通話内で共有し、違う通話に持ち越さない�
   expect(saved).toHaveLength(before.length + offers.length);
   expect(saved.slice(before.length)).toEqual(offers.map(({ task: ref, ...o }) => {
     expect(ref).toBe("t1");
-    return { ...o, taskId: before[0]?.taskId, actionId: node.id };
+    return { ...o, spoken: o.spoken.replace("13時からの予定のあと、", ""), taskId: before[0]?.taskId, actionId: node.id };
   }));
   const patches = db.mock.calls.filter(([url, init]) => url.pathname.endsWith("/fm_calls") && init.method === "PATCH");
   expect(patches).toHaveLength(1);
@@ -161,6 +161,52 @@ it.each([
   expect(await finish.json()).toMatchObject({ items: [
     { item_group: "plan", detail: { taskId: work.id, startAt: offer.startAt } },
   ] });
+});
+
+it.each([
+  ["冒頭", "図案の相談"], ["道具", "図案の相談"], ["冒頭", "11時集合"], ["道具", "11時集合"],
+])("%sの案に予定名「%s」を添えても、保存せずに「うん」と答えた開始を残す", async (source, title) => {
+  const { start, calls, bindings, task: work, db } = await setup();
+  const event = { start: instant("11:00"), end: instant("14:00") };
+  const { post, callId, variables } = await start({ events: [event], eventTitles: [{ start: event.start, title }] });
+  const { offers } = returned.parse(await (await post("find_times", { ...task, after: event.end })).json());
+  const next = offers[0];
+  const saved = callOffer.array().parse(calls[0]?.offers);
+  assert(next && saved[0] && variables.opening_line);
+  expect(variables.opening_line).toContain(title + "の前");
+  expect(next.spoken).toContain(title + "のあと");
+  expect(saved.some(o => o.id === next.id)).toBe(true);
+  expect(JSON.stringify(saved)).not.toContain(title);
+  const prompt = source === "冒頭" ? variables.opening_line : "下書き、" + next.spoken + "でどう？";
+  const finish = await request("POST", "/v1/calls/" + callId + "/finish", {
+    transcript: "キャラクター: " + prompt + "\n本人: うん",
+  }, { bindings });
+  expect(finish.status).toBe(200);
+  const result = z.object({ items: z.object({ detail: z.record(z.string(), z.unknown()) }).array() }).parse(await finish.json());
+  expect(result.items).toMatchObject([{ detail: { taskId: work.id, startAt: source === "冒頭" ? saved[0].startAt : next.startAt } }]);
+  expect(result.items[0]?.detail.needsConfirmation).not.toBe(true);
+  const writes = db.mock.calls.filter(([url]) => url.origin === env.SUPABASE_URL).map(([, init]) => init.body);
+  expect(JSON.stringify(writes)).not.toContain(title);
+});
+
+it("案を出さずに終えた通話も予定名を要約に残さない", async () => {
+  const { start, calls, bindings, db } = await setup();
+  const event = { start: instant("11:00"), end: instant("12:00") };
+  const title = "図案の相談";
+  const { callId, variables } = await start({ kind: "intake", events: [event], eventTitles: [{ start: event.start, title }] });
+  expect(variables.call_brief).toContain(title);
+  expect(calls[0]?.offers).toEqual([]);
+  const handle = db.getMockImplementation();
+  assert(handle);
+  db.mockImplementation((url, init) => url.hostname === "api.openai.com"
+    ? Response.json({ choices: [{ message: { content: JSON.stringify({ summary: title + "を予定", items: [] }) } }] })
+    : handle(url, init));
+  const finish = await request("POST", "/v1/calls/" + callId + "/finish", {
+    transcript: "キャラクター: " + title + "があるね。\n本人: 明日は資料を読むよ。",
+  }, { bindings: { ...bindings, OPENAI_API_KEY: "test", OPENAI_MODEL: "test" } });
+  expect(finish.status).toBe(200);
+  expect(await finish.json()).toMatchObject({ call: { summary: "" } });
+  expect(JSON.stringify(calls)).not.toContain(title);
 });
 
 it("通話中の案と返事が確認画面に残り、提示しなかった枠は残らない", async () => {

@@ -9,6 +9,7 @@ import { callAgent, startBrain } from "../calls/brain/call-brain";
 import { earlierPlacements, requestedTarget, shortCallKind, shortKind, startedActions } from "../calls/brain/call-brain-context";
 import { prepareCall, voiceVariables } from "../calls/brain/call-brain-session";
 import { toolMaterial } from "../calls/brief/tools";
+import { recordedOffers } from "../calls/brief/offers";
 import { personalFact, eventTitle } from "../calls/brief/material";
 import { listCallTasks } from "../tasks/task-data";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../calls/call-memories";
@@ -95,7 +96,9 @@ export const calls = new Hono<AppEnv>()
     });
     const [[call]] = await Promise.all([
       db.insert("fm_calls", {
-        kind: input.kind, day_question: singleQuestion ? await callPrompt(selection) : undefined, offers: brief.offers,
+        kind: input.kind, day_question: singleQuestion ? await callPrompt(selection) : undefined,
+        offers: material.projection ? recordedOffers(brief.offers, material.projection.engine) : [],
+        summary_from_approval: material.events.some(event => event.title),
       }, callRow),
       recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);

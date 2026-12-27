@@ -31,7 +31,8 @@ export function spokenTimes(text: string, today: string, names: readonly string[
     const minutes = minutesOf(period ?? (day === "今夜" ? "夜" : undefined), Number(hour), half ? 30 : Number(minute ?? colon ?? 0));
     const follows = after.replace(/^(?:から|に|は)?の?/u, "").split(/[、。?!]/u)[0] ?? "";
     const work = names.some(name => follows.startsWith(name));
-    const event = !work && (eventWord.test(follows.slice(0, 12)) || /^(?:から)?の[^、。?]{1,15}(?:のあと|の後|の前|の合間|が終わ)/u.test(after));
+    const event = !work && (eventWord.test(follows.slice(0, 12)) || /の(?:あと|後|前|合間に)$/u.test(follows)
+      || /^(?:から)?の[^、。?]{1,15}(?:のあと|の後|の前|の合間|が終わ)/u.test(after));
     if (elsewhere.test(after) || /(?:から|〜|~|-|今|いま|締め?切り?[はが]?|期限[はが]?)$/u.test(before)) return [];
     return [{ role: event ? "event" as const : "start" as const, index: match.index, end: match.index + said.length,
       ...(day ? { date: spokenDate(day, today) } : {}), minutes }];

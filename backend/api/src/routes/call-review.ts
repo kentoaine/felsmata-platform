@@ -96,7 +96,9 @@ export const callReview = new Hono<AppEnv>()
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
     const [[record], categories, tasks, confirmed, known, weights, asked, offers, projects, consent] = await Promise.all([
-      db.select("fm_calls", `select=*&id=eq.${callId}`, callRow.extend({ missed_call: missedCall.nullish(), day_question: storedPrompt.nullish() })),
+      db.select("fm_calls", `select=*&id=eq.${callId}`, callRow.extend({
+        missed_call: missedCall.nullish(), day_question: storedPrompt.nullish(), summary_from_approval: z.boolean().default(false),
+      })),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=in.(open,inbox)"),
       db.select("fm_call_items", `select=item_group,title,accepted&call_id=eq.${callId}&accepted=not.is.null`, confirmedItem),
@@ -112,7 +114,7 @@ export const callReview = new Hono<AppEnv>()
     // 候補の題名は、別のタスクの話と取り違えないために版によらず読み、採否は出せる版にだけ返す。
     const pending = tasks.filter(task => task.status === "inbox");
     const candidates = supportsDecisions ? pending : [];
-    const { missed_call: question, day_question: prompt, ...started } = record;
+    const { missed_call: question, day_question: prompt, summary_from_approval: approvalOnly, ...started } = record;
     const userId = c.var.user.userId;
     const brain = input.callBrainToken ? brainFor(c.env, input.callBrainToken) : undefined;
     const checkedCall = !!input.callBrainToken || input.noted.some(item => item.candidateId);
@@ -388,7 +390,7 @@ export const callReview = new Hono<AppEnv>()
       dueOf: task => saidDue(task.id, task.title, task.due_at) });
     addWorkDetails(rows, open, { callId, workOf });
     if (checkpoint) rows.push(checkpoint);
-    const summaryFromApproval = checkedCall || starts.length > 0 || rows.some(row => row.detail.intake) || !!checkpoint || revised || !!question || checkEstimates || correctedTask
+    const summaryFromApproval = approvalOnly || checkedCall || starts.length > 0 || rows.some(row => row.detail.intake) || !!checkpoint || revised || !!question || checkEstimates || correctedTask
       || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
       || rows.some(row => row.detail.invalidDue || (row.item_group === "plan" && !row.detail.taskId && row.detail.dueAt))
       || ("summary" in result && !suitableMemory(result.summary))

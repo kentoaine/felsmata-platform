@@ -13,13 +13,27 @@ export function eventName(event: CallEvent, timeZone: string) {
   return event.title ?? clockTime(localMinuteOfDay(event.start, timeZone)) + "からの予定";
 }
 
+function duration(time: string, minutes: number) {
+  return time + "から" + String(minutes) + "分";
+}
+
+function startTime(start: number, engine: EngineInput) {
+  return when(start, engine).replace(/^今日/u, "");
+}
+
+export function recordedOffers(offers: CallOffer[], engine: EngineInput) {
+  return offers.map(offer => ({
+    ...offer, spoken: duration(startTime(Date.parse(offer.startAt), engine), offer.minutes),
+  }));
+}
+
 export function spokenTime(start: number, end: number, time: string, timeZone: string,
   day: { dayStart: number; windDown: number }, events: readonly CallEvent[]) {
   const { dayStart, windDown } = day;
   const today = events.filter(e => e.start < windDown && e.end > dayStart && e.start < e.end);
   const open = today.reduce(withoutInterval, [{ start: dayStart, end: windDown }]);
   const busy = windDown - dayStart - open.reduce((sum, w) => sum + w.end - w.start, 0);
-  const at = time + "から" + String((end - start) / MINUTE) + "分";
+  const at = duration(time, (end - start) / MINUTE);
   if (busy < 120 * MINUTE) return at;
   const before = today.filter(e => e.end <= start).sort((a, b) => b.end - a.end || b.start - a.start)[0];
   const after = today.filter(e => e.start >= end).sort((a, b) => a.start - b.start || a.end - b.end)[0];
@@ -34,7 +48,7 @@ export function offerFor(block: Placed, engine: EngineInput, source: CallOffer["
   const minutes = (end - start) / MINUTE;
   const day = engine.days.find(d => d.dayStart <= start && end <= d.windDown);
   if (!day || start < engine.now || (day.date !== engine.date && !engine.calendarChecked)) return;
-  const spoken = spokenTime(start, end, when(start, engine).replace(/^今日/u, ""), engine.timeZone, day, events);
+  const spoken = spokenTime(start, end, startTime(start, engine), engine.timeZone, day, events);
   return callOffer.safeParse({ id, taskId, actionId, title, startAt: new Date(start).toISOString(), minutes, spoken, source }).data;
 }
 

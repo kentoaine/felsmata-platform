@@ -3,7 +3,7 @@ import { z } from "zod";
 import { hasStoredAIConsent } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
 import { brainFor, callBrainToken } from "../calls/brain/call-brain";
-import { voiceOffer } from "../calls/brief/offers";
+import { recordedOffers, voiceOffer } from "../calls/brief/offers";
 import { openTools } from "../calls/brief/tool-session";
 import { checkChange, detail, findTimes, toolRequest, withCalendar } from "../calls/brief/tools";
 import { saveOffers } from "../calls/call-offers";
@@ -45,7 +45,7 @@ export const callTools = new Hono<AppEnv>()
       if (request.name === "check_change") return c.json(checkChange(engine, subject, request));
       const offers = findTimes(material, engine, subject, request, state.busy, signal);
       signal.throwIfAborted();
-      await saveOffers(db, callId, offers, signal);
+      await saveOffers(db, callId, recordedOffers(offers, engine), signal);
       if (Date.now() >= state.expiresAt) return c.json(denied, 401);
       return c.json({ offers: offers.map(offer => voiceOffer(offer, subject.ref)) });
     });

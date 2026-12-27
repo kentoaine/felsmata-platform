@@ -172,7 +172,7 @@ it.each([
   expect(db).not.toHaveBeenCalled();
 });
 
-it("時刻が一致した許可済みの題名だけを冒頭と記録する案に添える", async () => {
+it("時刻が一致した許可済みの題名を読み上げ、照合用の案には日時と分数だけを残す", async () => {
   const { profile, calls } = server();
   Object.assign(profile, consented);
   const events = [{ ...event, end: instant("13:00") }];
@@ -180,7 +180,9 @@ it("時刻が一致した許可済みの題名だけを冒頭と記録する案�
   const matching = await readCall(new Date(event.start).toISOString());
   const spoken = "原稿の相談会の前、9時から20分";
   expect(matching.brief.opening).toContain(spoken);
-  expect(calls[0]?.offers).toMatchObject([{ spoken }]);
+  expect(matching.brief.offers).toMatchObject([{ spoken }]);
+  expect(JSON.stringify(calls[0])).not.toContain(title.title);
+  expect(calls[0]?.offers).toMatchObject([{ spoken: "9時から20分" }]);
   const mismatch = await readCall(instant("11:05"));
   expect(mismatch.brief.opening).toContain("11時からの予定の前、9時から20分");
   expect(JSON.stringify(calls[1]?.offers)).not.toContain(title.title);
