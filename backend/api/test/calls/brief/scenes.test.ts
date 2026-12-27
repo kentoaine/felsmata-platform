@@ -1,0 +1,59 @@
+import { expect, it } from "vitest";
+import { scenes } from "../../../../agent/lab/scenes";
+import { generateScene, readToolIds } from "../../../../agent/lab/simulation";
+
+const ids = { note_item: "local_note", find_times: "local_find", check_change: "local_change", task_detail: "local_detail" };
+
+it("架空の12場面は8目的を含み、同じ場面から通話と模擬テストに同じひと言を渡す", async () => {
+  expect(new Set(scenes.map(s => s.id)).size).toBe(12);
+  const purposes = new Set<string>();
+  for (const scene of scenes) {
+    const { example, simulation } = await generateScene(scene);
+    const { opening, brief, call_brief } = example;
+    purposes.add(brief.purpose);
+    expect(opening).toBe(brief.opening);
+    expect(opening).toMatch(/^[^？?]*[0-9「][^？?]*？$/u);
+    expect(opening).not.toMatch(/聞いとるよ|どしたん|無理はせんとこう/u);
+    expect(call_brief).not.toContain("00000000-0000-4000-8000");
+    expect(JSON.parse(call_brief)).toMatchObject({ opening, purpose: brief.purpose, steps: brief.steps });
+    expect(simulation).toMatchObject({
+      type: "simulation", dynamic_variables: { opening_line: opening, call_brief, secret__call_token: "", secret__call_id: "" },
+      tool_mock_config: { mocking_strategy: "all", fallback_strategy: "raise_error" },
+    });
+    expect(Object.values(simulation.dynamic_variables).every(v => typeof v === "string")).toBe(true);
+    expect(simulation.simulation_scenario).toContain(scene.description);
+    expect(simulation.simulation_scenario).toContain(scene.persona);
+    expect(simulation.success_conditions).toContain(scene.success);
+    expect(simulation.tool_mock_overrides).toBeUndefined();
+    expect((await generateScene(scene, ids)).example).toEqual(example);
+  }
+  expect([...purposes].sort()).toEqual([
+    "after_event", "before_event", "deadline_risk", "evening_review", "intake", "morning_plan", "open", "start_support",
+  ]);
+});
+
+it("詰まった日、空いた日、候補の多い日、締切のない日の違いが通話に届く", async () => {
+  const examples = new Map(await Promise.all(scenes.map(async scene => [scene.id, (await generateScene(scene)).example] as const)));
+  expect(examples.get("crowded")?.opening).toContain("設営と説明会の合間に、12時から45分");
+  expect(examples.get("free")?.opening).toContain("10時から60分");
+  expect(examples.get("many")?.opening).toMatch(/3件.*8件/u);
+  expect(examples.get("undated")?.brief.unknowns.join(" ")).toMatch(/締切.*終わりの形/u);
+  expect(examples.get("evening")?.brief.offers[0]?.spoken).toMatch(/^明日/u);
+});
+
+it("任意の道具 ID には同じ入力で計算した模擬応答を結ぶ。足りない ID や重複は弾く", async () => {
+  expect(readToolIds(JSON.stringify(ids))).toEqual(ids);
+  expect(() => readToolIds("{}")).toThrow();
+  expect(() => readToolIds(JSON.stringify({ ...ids, task_detail: ids.note_item }))).toThrow();
+  for (const scene of scenes) {
+    const { simulation } = await generateScene(scene, ids);
+    const mocks = simulation.tool_mock_overrides;
+    expect(Object.keys(mocks ?? {}).sort()).toEqual(Object.values(ids).sort());
+    const times = mocks?.[ids.find_times]?.[0]?.mock_result;
+    if (scene.id === "after") expect(times).toContain("18時から20分");
+    if (scene.id === "start") expect(times).toContain("9時5分から15分");
+    if (scene.id === "undated") expect(times).toContain("14時から20分");
+    if (scene.id === "risk") expect(mocks?.[ids.check_change]?.[0]?.mock_result).toContain('"fits":false');
+    if (scene.id === "open") expect(mocks?.[ids.task_detail]?.[0]?.mock_result).toContain("発送先の一覧を作成済み");
+  }
+});

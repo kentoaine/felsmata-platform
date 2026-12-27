@@ -1,0 +1,85 @@
+import { voiceOffer } from "../../api/src/calls/brief/offers";
+import { checkChange, detail, findTimes, toolMaterial, toolRequest, withCalendar } from "../../api/src/calls/brief/tools";
+import { compileScene, type Scene } from "./scenes";
+
+type ToolName = "note_item" | "task_detail" | "check_change" | "find_times";
+type ToolIds = Record<ToolName, string>;
+
+function validId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/u.test(value);
+}
+
+export function readToolIds(source: string): ToolIds {
+  const ids: unknown = JSON.parse(source);
+  if (!ids || typeof ids !== "object" || !("note_item" in ids && "task_detail" in ids && "check_change" in ids && "find_times" in ids)) {
+    throw new Error("道具の ID は4件とも指定してください。");
+  }
+  const { note_item, task_detail, check_change, find_times } = ids;
+  if (!validId(note_item) || !validId(task_detail) || !validId(check_change) || !validId(find_times)
+    || new Set([note_item, task_detail, check_change, find_times]).size !== 4) {
+    throw new Error("道具の ID は別々の文字列で指定してください。");
+  }
+  return { note_item, task_detail, check_change, find_times };
+}
+
+function mock(conditions: Record<string, string>, result: unknown) {
+  return {
+    parameter_conditions: Object.entries(conditions).map(([path, expected_value]) => ({ path, eval: { type: "exact", expected_value } })),
+    mock_result: JSON.stringify(result),
+  };
+}
+
+function mocksFor(scene: Scene, input: Awaited<ReturnType<typeof compileScene>>["material"]) {
+  const material = toolMaterial(input);
+  const task_detail = material.tasks.map(t => mock({ task: t.ref }, detail(t)));
+  const check_change: ReturnType<typeof mock>[] = [];
+  const find_times: ReturnType<typeof mock>[] = [];
+  const subject = material.tasks.find(t => t.status === "open");
+  if (subject && material.engine) {
+    const task = subject.ref;
+    const check = toolRequest.parse({ name: "check_change", task, change: "stop_today" });
+    if (check.name === "check_change") {
+      check_change.push(mock({ task, change: check.change }, checkChange(material.engine, subject, check)));
+    }
+    const busy = scene.id === "after" ? [{ start: "2027-01-12T12:00:00+09:00", end: "2027-01-12T17:00:00+09:00" }] : [];
+    for (const day of ["today", "tomorrow"]) {
+      const request = toolRequest.parse({
+        name: "find_times", task, busy, day, smallStep: scene.id === "start" || scene.id === "undated",
+        period: scene.id === "after" ? "evening" : scene.id === "free" && day === "today" ? "afternoon" : "any",
+      });
+      if (request.name !== "find_times") continue;
+      const engine = withCalendar(material.engine, 0, request.busy);
+      const offers = findTimes(material, engine, subject, request, request.busy, new AbortController().signal);
+      const match: Record<string, string> = { task, day };
+      if (request.smallStep) match.smallStep = "true";
+      if (request.period !== "any") match.period = request.period;
+      find_times.push(mock(match, { offers: offers.map(o => voiceOffer(o, task)) }));
+    }
+  }
+  return { task_detail, check_change, find_times, note_item: [mock({}, { status: "ok" })] };
+}
+
+export async function generateScene(scene: Scene, ids?: ToolIds) {
+  const { brief, opening, call_brief, dynamic, material } = await compileScene(scene);
+  const mocks = mocksFor(scene, material);
+  const overrides = ids && {
+    [ids.task_detail]: mocks.task_detail, [ids.find_times]: mocks.find_times,
+    [ids.check_change]: mocks.check_change, [ids.note_item]: mocks.note_item,
+  };
+  return {
+    example: { description: scene.description, persona: scene.persona, success: scene.success, brief, opening, call_brief, mocks },
+    simulation: {
+      type: "simulation", name: "FELSTUNING / " + scene.id,
+      simulation_scenario: scene.description + "\n本人役は日本語で、一度に一つだけ自然に答える。" + scene.persona,
+      simulation_max_turns: 20,
+      success_conditions: [
+        scene.success,
+        "冒頭の事実と問いを繰り返さず、資料で分かることを質問しない。中身のない相づちや励ましで終えない。",
+        "開始と分数は用件書か道具にある一案だけを伝える。二つの案で一つの同意を取らず、保存済みと言わない。",
+      ],
+      dynamic_variables: dynamic,
+      tool_mock_config: { mocking_strategy: "all", fallback_strategy: "raise_error" },
+      ...(overrides && { tool_mock_overrides: overrides }),
+    },
+  };
+}
