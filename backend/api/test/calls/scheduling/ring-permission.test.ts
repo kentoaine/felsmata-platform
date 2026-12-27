@@ -117,6 +117,11 @@ it("旧形式の着信許可があれば、合意した開始を予約する", a
   await object.setRingForCalls(true, start);
   await object.setAgreed([start]);
   expect(await object.scheduled()).toEqual([{ at: at(5), kind: "nudge" }]);
+  await object.setDevice(token, "production");
+  apns(200);
+  vi.setSystemTime(start + 5 * minute);
+  await object.alarm();
+  expect((await object.status()).last).toMatchObject({ kind: "nudge", outcome: "sent" });
 });
 
 it("旧形式の着信許可で最初の無音同期を送り、朝夜の予約と夜の同期を残す", async () => {

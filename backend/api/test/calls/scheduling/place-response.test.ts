@@ -18,6 +18,34 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: start }); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("同じ場所での電話の応答", () => {
+  it.each(["場所なし", "同意なし", "1時間超", "1時間以内"])("詳細計画なし・%s でも朝の電話から45分は合意した開始を通知にする", async state => {
+    for (const gap of [35, 45]) {
+      vi.setSystemTime(start);
+      const { object, values } = scheduler(await env("SPACING"));
+      await object.setDevice(token, "production");
+      await object.setDevice(token, "production", "push");
+      const first = start + minute;
+      const when = first + gap * minute;
+      const block = { actionId: crypto.randomUUID(), taskId: crypto.randomUUID(), start: when - 5 * minute, agreed: true };
+      const place = state === "場所なし" ? undefined : { ...home, observedAt: iso(state === "1時間超" ? start - 60 * minute : start) };
+      await object.setRules({
+        ...rules({ aiConsent: state !== "同意なし", place }),
+        agreedPlan: { date: "2026-12-08", blocks: [block], outlooks: [] },
+      });
+      await object.setTaskContact(true, start);
+      await object.setAgreed([block.start]);
+      const sends = apns(200);
+      vi.setSystemTime(first);
+      await object.alarm();
+      await object.answered("morning");
+      vi.setSystemTime(when);
+      await object.alarm();
+      expect(sends.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")))
+        .toEqual(["voip", gap === 45 ? "voip" : "alert"]);
+      if (state !== "1時間以内") expect(JSON.stringify(values.get("contacts"))).not.toContain("place");
+    }
+  });
+
   it.each([true, false])("時間帯が違っても3回中1回なら通知にし、別の場所では鳴らす。詳細計画 %s", ladder => {
     const decide = (contacts: ContactRecord[], label: "home" | "work" | "away" = "home", age = 0, aiConsent = true) =>
       decideRing(rules({ aiConsent, ladder: ladder ? {} : undefined, place: { label, observedAt: iso(start - age) } }),

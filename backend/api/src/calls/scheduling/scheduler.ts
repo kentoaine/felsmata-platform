@@ -806,7 +806,7 @@ export class CallScheduler extends DurableObject<Env> {
     const until = call.test || (subject && permission.onboarded) ? Infinity : anchor ? permission.anchorUntil : permission.until;
     if (until <= now || (ring && !call.test && !permission.enabled)) return;
     const callId = crypto.randomUUID();
-    const track = ladder || !permission.enabled || (ring && freshPlace(await this.ctx.storage.get<CallRules>("rules"), now));
+    const track = ladder || !permission.enabled || (ring && await this.ctx.storage.get<CallRules>("rules"));
     const contact: ContactRecord | undefined = track && !call.test && decision?.decision !== "skip"
       ? { key: subjectKey(call, ladder?.plan?.date), at: now, kind, mode: ring ? "ring" : "notify", state: "sending", callId } : undefined;
     if (contact) await this.recordContact(contact);
