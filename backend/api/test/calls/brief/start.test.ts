@@ -70,6 +70,26 @@ it("終わりの形を確認できる端末にだけ、あいまいな作業を�
   expect(current.brief.opening).toContain("何ができたら一区切りにする？");
 });
 
+it.each(["2026-12-06T10:00:00+09:00", instant("03:59")])("前の計画日の開始 %s は遅れにせず、今日の一案を出す", async plannedAt => {
+  const { db, task } = server();
+  task.planned_at = plannedAt;
+  const { brief } = await read({});
+  expect(brief.opening).toMatch(/下書き.*9時から20分.*始めよか/u);
+  expect(db.mock.calls.some(([url]) => url.pathname.endsWith("/fm_focus_sessions"))).toBe(false);
+});
+
+it("計画日の境目からの合意は今日の着手記録を確かめてから扱う", async () => {
+  const { db, task, node } = server();
+  task.planned_at = instant("04:00");
+  const pending = await read({});
+  expect(pending.brief.opening).toContain("4時からの予定やったね。もう始めとる？");
+  const handle = db.getMockImplementation();
+  assert(handle);
+  db.mockImplementation((url, init) => url.pathname.endsWith("/fm_focus_sessions")
+    ? Response.json([{ node_id: node.id, step_id: null }]) : handle(url, init));
+  expect((await read({})).brief.opening).not.toContain("もう始めとる");
+});
+
 it("候補と背景、予定は用件書で使い、端末の補足と予定名を保存・記録・検索しない", async () => {
   const { db, calls, profile, task, tasks, node } = server();
   Object.assign(profile, consented);

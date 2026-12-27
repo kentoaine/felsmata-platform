@@ -1,3 +1,4 @@
+import { planDayStart } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -8,6 +9,7 @@ import { buildCallVariables, legacyQuestion } from "../calls/call-context";
 import { callAgent, startBrain } from "../calls/brain/call-brain";
 import { earlierPlacements, requestedTarget, shortCallKind, shortKind, startedActions } from "../calls/brain/call-brain-context";
 import { prepareCall, voiceVariables } from "../calls/brain/call-brain-session";
+import { agreedStart } from "../calls/brief/call-brief";
 import { toolMaterial } from "../calls/brief/tools";
 import { recordedOffers } from "../calls/brief/offers";
 import { personalFact, eventTitle } from "../calls/brief/material";
@@ -56,7 +58,8 @@ export const calls = new Hono<AppEnv>()
   }), async (c) => {
     const db = c.var.db;
     const { personalFacts: facts, eventTitles: titles, ...input } = c.req.valid("json");
-    const nowIso = new Date(Date.parse(input.now)).toISOString();
+    const now = Date.parse(input.now);
+    const nowIso = new Date(now).toISOString();
     const supported = input.supportsCallBrain;
     const short = shortKind(input.kind, input.shortCallKind);
     const credential = (agent: string) => elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(agent)}`, z.object({ token: z.string() }));
@@ -76,7 +79,11 @@ export const calls = new Hono<AppEnv>()
     const eventTitles = version === AI_CONSENT_VERSION ? titles : [];
     const legacyQuestionCall = !supported && input.kind !== "intake" && !personalFacts.length && !eventTitles.length;
     const voice = callAgent(c.env, supported, !!short, input.kind === "intake" ? undefined : version);
-    const checkStarted = input.kind === "manual" && tasks.some(t => t.planned_at && Date.parse(t.planned_at) < Date.parse(nowIso));
+    const dayStart = planDayStart(plan.date, c.env.TIME_ZONE);
+    const checkStarted = input.kind === "manual" && tasks.some(task => {
+      const start = agreedStart(task.planned_at, dayStart);
+      return start !== undefined && start < now;
+    });
     const [token, history, target, started] = await Promise.all([
       legacy ?? credential(voice.agent),
       input.kind === "evening" ? earlierPlacements(db, plan.date) : undefined,

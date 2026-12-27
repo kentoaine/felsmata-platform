@@ -1,4 +1,4 @@
-import { localMinuteOfDay, type EngineInput, type Outlook, type Placed } from "@felsmata/rhythm";
+import { localMinuteOfDay, planDateFor, planDayStart, type EngineInput, type Outlook, type Placed } from "@felsmata/rhythm";
 import type { CallKind } from "../../models";
 import type { CallProjection } from "../../planning/day-plan";
 import { clockTime, subject } from "../../planning/question-text";
@@ -104,6 +104,12 @@ function unclear(task: BriefTask) {
 
 function unknownDeadline(task: BriefTask) {
   return !task.dueAt && !task.noDeadlineConfirmed;
+}
+
+export function agreedStart(at: string | null | undefined, dayStart: number) {
+  if (!at) return;
+  const start = Date.parse(at);
+  if (start >= dayStart) return start;
 }
 
 function candidateStep(task: BriefTask): BriefStep {
@@ -215,8 +221,11 @@ export function buildCallBrief(input: BriefInput): CallBrief {
   }
   const active = open.filter(t => !t.paused && !t.started);
   const vague = input.supportsTaskDecisions && active.find(unclear);
-  const late = active.filter(t => t.plannedAt && Date.parse(t.plannedAt) < now)
-    .sort((a, b) => Date.parse(b.plannedAt ?? "") - Date.parse(a.plannedAt ?? ""))[0];
+  const dayStart = planDayStart(planDateFor(new Date(now).toISOString(), timeZone), timeZone);
+  const late = active.flatMap(task => {
+    const start = agreedStart(task.plannedAt, dayStart);
+    return start !== undefined && start < now ? [{ task, start }] : [];
+  }).sort((a, b) => b.start - a.start)[0]?.task;
   const risk = plan?.decision.outlooks.find(o => (!input.focus || o.taskId === input.focus)
     && active.some(t => t.id === o.taskId) && (o.outlook === "overdue" || (o.outlook === "short" && o.shortageMinutes > 0)));
   const urgent = risk && active.find(t => t.id === risk.taskId);
@@ -226,8 +235,8 @@ export function buildCallBrief(input: BriefInput): CallBrief {
   const fallback: BriefStep = { say: "今日の案に残っとる作業は" + String(remaining) + "件やよ。", ask: "足すもんある？" };
   const support = (task: BriefTask): BriefStep[] => {
     const title = task.actions.find(a => a.id === input.actionId)?.title ?? task.actions[0]?.title ?? task.title;
-    const start = task.plannedAt && Date.parse(task.plannedAt);
-    const say = start && start <= now
+    const start = agreedStart(task.plannedAt, dayStart);
+    const say = start !== undefined && start <= now
       ? subject(title) + "は" + clockTime(localMinuteOfDay(start, timeZone)) + "からの予定やったね。"
       : subject(title) + "の番やよ。";
     return [
@@ -268,7 +277,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         if (late) return support(late);
         if (shortage) return [shortage];
         if (inbox[0]) return [candidateStep(inbox[0])];
-        const unscheduled = offers.find(o => active.some(t => t.id === o.taskId && !t.plannedAt));
+        const unscheduled = offers.find(o => active.some(t => t.id === o.taskId && agreedStart(t.plannedAt, dayStart) === undefined));
         if (unscheduled) return [suggestion(unscheduled, input)];
         if (vague) return [
           { say: label(vague) + "は終わりの形がまだ決まっとらんね。", ask: "何ができたら一区切りにする？" },

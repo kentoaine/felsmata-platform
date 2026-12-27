@@ -85,6 +85,18 @@ it("本人発信は過ぎた開始、締切の不足、候補の順。着手済�
   expect(buildCallBrief(input).offers).toEqual([]);
 });
 
+it("午前4時までは前夜の合意が有効で、計画日を過ぎたら声かけでも時刻を持ち越さない", async () => {
+  const { input, work } = await scene();
+  work.plannedAt = "2026-12-06T14:00:00Z";
+  const night = buildCallBrief({ ...input, projection: undefined, now: Date.parse(instant("03:59")) });
+  expect(night.opening).toContain("23時からの予定やったね。もう始めとる？");
+  const day = buildCallBrief({ ...input, projection: undefined, now: Date.parse(instant("04:00")) });
+  expect(day.opening).not.toContain("もう始めとる");
+  const nudge = buildCallBrief({ ...input, kind: "nudge", short: "action", focus: work.id });
+  expect(nudge.opening).toContain("宛名を整える");
+  expect(nudge.opening).not.toContain("23時");
+});
+
 it("夜は今夜の空きがあっても明日以降に置き直し、各日の寝る準備までに収める", async () => {
   const { input, projection } = await scene("18:00");
   assert(projection.decision.blocks.length);
