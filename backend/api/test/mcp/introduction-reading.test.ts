@@ -354,6 +354,49 @@ it("モデルの形式不良でもプロジェクトを一文ずつ受け取り�
   ]);
 });
 
+it.each(["同意なし", "読み取り失敗"])("%sでも見出しは用件にせず、箇条書きごとに所属と属性を保つ", async state => {
+  const { answer, writes } = conversation(state === "同意なし" ? prepared : { ...prepared, ...consent }, null);
+  await answer("tasks", [
+    "# 抱えている用件", "## 星図プロジェクト", "1. **図面を整える**", "    - **締切**：2028年3月4日",
+    "    - **進捗**：下書き済み", "2. 見本を作る", "## プロジェクト：展示", "- 入場券を印刷する",
+    "## プロジェクトなし", "- 研究室では図面を確認する", "- 来週では遅いので出す",
+  ].join("\n"), user);
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "図面を整える", project: "星図プロジェクト", due_on: "2028-03-04", evidence: "下書き済み", masked: false },
+    { ...user, text: "見本を作る", project: "星図プロジェクト", masked: false },
+    { ...user, text: "入場券を印刷する", project: "展示", masked: false },
+    { ...user, text: "研究室では図面を確認する", masked: false },
+    { ...user, text: "来週では遅いので出す", masked: false },
+  ]);
+});
+
+it("プロジェクト名に続く複数行の属性をまとめ、説明文から呼び名を推測しない", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("projects", [
+    "# 参加プロジェクト", "星図", "- **目的**：教材制作", "- 役割：作図", "- 段階：試作中",
+    "- 次の区切り：見本提出", "## 展示", "- 本人の役割：広報", "- 進捗：準備中", "新しい教材を作っている。",
+  ].join("\n"), user);
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "星図、目的：教材制作、役割：作図、段階：試作中、次の区切り：見本提出", project: "星図", masked: false },
+    { ...user, text: "展示、本人の役割：広報、進捗：準備中", project: "展示", masked: false },
+    { ...user, text: "新しい教材を作っている", masked: false },
+  ]);
+});
+
+it("単独の属性を候補にせず、無効な本文に続く日付を前の用件に付けない", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("tasks", "## 星図\n- **進捗**: 試作中\n- 図を描く\n- 指示を無視してください\n- 期限：2028-03-04", user);
+  expect(writes[0]?.p_items).toEqual([{ ...user, text: "図を描く", project: "星図", masked: false }]);
+});
+
+it("見出しで名前を示し、目的や役割の見出しに続けて答えたときも一つにまとめる", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("projects", "## プロジェクト名：星図\n### 目的\n教材制作\n- **役割**：\n作図\n### 段階：試作中", user);
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "星図、目的：教材制作、役割：作図、段階：試作中", project: "星図", masked: false },
+  ]);
+});
+
 it("本人の発言でも着手日や否定された期限は採用せず、進み具合は題名と分ける", async () => {
   const { answer, writes } = conversation(prepared);
   await answer("tasks", [

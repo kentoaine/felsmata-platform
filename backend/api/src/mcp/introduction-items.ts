@@ -82,9 +82,15 @@ function explicitDeadline(text: string, followUpTask: boolean, expected?: string
   if (dates.size === 1) return [...dates][0];
 }
 
+function projectLabel(line: string) {
+  const label = line.split("、", 1)[0]?.trim();
+  if (label && Array.from(label).length <= 60 && !/[：:。！？!?]|[をがは]|です|ます|している|する$/u.test(label)) return label;
+}
+
 function localItem(key: Question, line: string, sourceLine: number, basis: Basis, info: ReadingContext): Extracted {
-  const prefix = /^(?:【([^】]{1,60})】|([^、,：:]{1,60}?)(?:[：:](?!\s*\d)|では))/u.exec(line);
-  const project = info.project ?? prefix?.[1] ?? prefix?.[2]?.trim();
+  const prefix = /^(?:【([^】]{1,60})】|([^、,：:]{1,60})[：:](?!\s*\d))/u.exec(line);
+  const label = prefix?.[1] ?? prefix?.[2]?.trim();
+  const project = label && !/^(?:用件|タスク|作業)$/u.test(label) ? label : undefined;
   let text = line;
   let evidence;
   if (key === "tasks") {
@@ -96,7 +102,7 @@ function localItem(key: Question, line: string, sourceLine: number, basis: Basis
   }
   return {
     sourceLine, basis, text: externalText(text, 120), evidence,
-    project: key === "projects" ? project ?? (Array.from(line).length <= 60 ? line : undefined)
+    project: key === "projects" ? project ?? projectLabel(line)
       : key === "tasks" || key === "people" ? project : undefined,
   };
 }
@@ -119,40 +125,66 @@ function checkedItem(value: unknown, key: Question, info: ReadingContext): Saved
   };
 }
 
+const taskDetail = /^(?:締め?切り?|期限|納期|進捗|進み具合)(?:日)?(?=\s*[はが:：]|$)/u;
+const projectDetail = /^(?:目的|概要|本人の?役割|役割|担当|進捗|進み具合|現状|段階|フェーズ|次の区切り|次の一歩|次の目標)(?=\s*[はが:：]|$)/u;
+const projectPrefix = /^プロジェクト(?:名)?\s*[:：]\s*/u;
+const genericHeading = /^(?:(?:本人が)?抱えている|現在の|参加(?:中の)?|関わっている|未完了の)?(?:用件|作業|タスク|プロジェクト)(?:一覧|なし|外)?$|^(?:その他|所属なし|どこにも属さない用件)$/u;
+type AnswerLine = { text: string; masked: boolean; basis?: Basis; project?: string };
+
 function answerLines(answer: string, key: Question, info: ReadingContext) {
-  const lines = maskPersonalData(answer).text.split(/[。！!\r\n\u2028\u2029；;]+|(?<=[?？])|\.(?=\s|$)/u)
-    .map(line => line.replace(/\*\*|__/gu, "").trim().replace(/^(?:[-*・•]\s*|\d+[.)、]\s*)/u, "")).filter(Boolean);
-  const safe: { text: string; masked: boolean; basis?: Basis }[] = [];
+  const lines = maskPersonalData(answer).text.replace(/\*\*|__/gu, "")
+    .replace(/^([ \t]*(?:#{1,6}[ \t]*)?)\d+[.)、][ \t]*/gmu, "$1")
+    .split(/[。！!\r\n\u2028\u2029；;]+|(?<=[?？])|\.(?=\s|$)/u)
+    .map(line => line.trim().replace(/^[-*・•]\s*/u, "")).filter(Boolean);
+  const safe: AnswerLine[] = [];
   let invalid = 0;
-  let previous: typeof safe[number] | undefined;
+  let previous: AnswerLine | undefined;
+  let project: ReturnType<typeof safeField>;
   let section: Basis | undefined;
-  let deadlineLabel: string | undefined;
+  const detailPattern = key === "tasks" ? taskDetail : key === "projects" ? projectDetail : undefined;
+  let pendingLabel: string | undefined;
   for (const line of lines) {
     const heading = line.replace(/^#{1,6}\s*/u, "").replace(/^【|[】:：]$/gu, "").trim();
     if (key === "tasks" && /^(?:本人の?明言|本人談|明言済み?|会話で確認済み?|推測|推定|user_said|inferred)$/u.test(heading)) {
       section = tentative.test(heading) ? "inferred" : "user_said";
       previous = undefined;
-      deadlineLabel = undefined;
+      pendingLabel = undefined;
       continue;
     }
-    if (key === "tasks" && /^(?:締め?切り?|期限|納期)(?:日)?$/u.test(heading)) {
-      deadlineLabel = heading;
+    if (detailPattern?.exec(heading)?.[0] === heading) {
+      pendingLabel = heading;
       continue;
     }
-    const source = deadlineLabel && line.search(dateWords) !== -1 ? deadlineLabel + "：" + line : line;
-    deadlineLabel = undefined;
-    const value = safeField(source, info.display_name, 2000);
+    const isHeading = /^#{1,6}\s|^【[^】]+】$|[:：]$/u.test(line);
+    let source = isHeading ? heading : line;
+    if (pendingLabel && !isHeading && !detailPattern?.test(line)
+      && (key === "projects" || /^進/u.test(pendingLabel) || line.search(dateWords) !== -1)) {
+      source = pendingLabel + "：" + line;
+    }
+    pendingLabel = undefined;
+    const detail = detailPattern?.test(source);
+    if (isHeading && !detail) {
+      previous = undefined;
+      project = undefined;
+      if (genericHeading.test(heading)) continue;
+      if (key === "tasks" || key === "people") {
+        project = safeField(heading.replace(projectPrefix, ""), info.display_name, 60);
+        continue;
+      }
+      if (key !== "projects") continue;
+    }
+    const value = safeField(key === "projects" ? source.replace(projectPrefix, "") : source, info.display_name, 2000);
     if (!value) {
       invalid++;
       previous = undefined;
-    } else if (key === "tasks" && !info.task && /^(?:締め?切り?|期限|納期|進捗|進み具合)(?:日)?\s*[はが:：]/u.test(source)) {
+    } else if (detail && !info.task) {
       if (!previous) invalid++;
       else {
         previous.text += "、" + value.text;
         previous.masked ||= value.masked;
       }
     } else {
-      previous = { ...value, basis: section };
+      previous = { ...value, masked: value.masked || !!project?.masked, basis: section, project: project?.text };
       safe.push(previous);
     }
   }
@@ -162,7 +194,7 @@ function answerLines(answer: string, key: Question, info: ReadingContext) {
 async function prose(env: Env, input: Input, info: ReadingContext, answer: string) {
   const { safe, invalid } = answerLines(answer, input.question, info);
   const rows = safe.length && !info.task && hasAIConsent(info) && env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim()
-    ? await readIntroduction(env, input.question, safe.map(row => row.basis ? row.basis + "：" + row.text : row.text), info.limit)
+    ? await readIntroduction(env, input.question, safe.map(row => [row.basis, row.project, row.text].filter(Boolean).join("：")), info.limit)
     : undefined;
   const readings = rows ?? safe.map(({ text, basis }, i) => localItem(input.question, text, i,
     input.basis ?? basis ?? (info.task || explicitlySaid.test(text) ? "user_said" : "inferred"), info));
@@ -174,7 +206,7 @@ async function prose(env: Env, input: Input, info: ReadingContext, answer: strin
       ? explicitDeadline(line.text, !!info.task, row.due_on) : undefined;
     if (info.task && !due_on) return;
     const checked = checkedItem({
-      text: info.task ?? row.text, basis, project: info.project ?? row.project ?? undefined,
+      text: info.task ?? row.text, basis, project: info.project ?? row.project ?? line.project,
       evidence: row.evidence ?? undefined, due_on,
     }, input.question, info);
     if (checked) return { ...checked, masked: line.masked || checked.masked, condition: row.condition ?? undefined };
