@@ -26,6 +26,7 @@ function setup() {
       return Response.json(task.fm_task_steps);
     }
     if (pathname.endsWith("/fm_tasks")) {
+      if (searchParams.get("status") === "in.(open,inbox)" && task.status === "done") return Response.json([]);
       if (init.method === "PATCH" && typeof init.body === "string") Object.assign(task, JSON.parse(init.body) as unknown);
       return Response.json(searchParams.get("select") === "planned_at" ? [] : [task]);
     }

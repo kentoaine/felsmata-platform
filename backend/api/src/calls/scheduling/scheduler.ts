@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { planDateFor } from "@felsmata/rhythm";
+import { addDays, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
   canNudge, canRetry, deferForFocus, focusEnd, focusReminder, focusTime, isAtRisk, placeAnchor,
@@ -198,26 +198,44 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   async setQuestion(until: number, updatedAt: number): Promise<void> {
+    await this.setContact("contact", until, updatedAt);
+  }
+
+  async setTaskContact(pending: boolean, updatedAt: number): Promise<void> {
+    const zone = (await this.ctx.storage.get<CallRules>("rules"))?.timeZone ?? this.env.TIME_ZONE;
+    const day = planDateFor(new Date(updatedAt).toISOString(), zone);
+    await this.setContact("taskContact", pending ? planDayStart(addDays(day, 1), zone) : 0, updatedAt);
+  }
+
+  private async setContact(key: "contact" | "taskContact", until: number, updatedAt: number) {
     await this.ctx.storage.transaction(async txn => {
-      const current = await txn.get<Contact>("contact");
+      const current = await txn.get<Contact>(key);
       if (current && (current.updatedAt > updatedAt || (current.updatedAt === updatedAt && current.until === 0))) return;
-      await txn.put("contact", { until, updatedAt });
+      await txn.put(key, { until, updatedAt });
+      if (key === "taskContact" && !until && current?.until) {
+        const question = await txn.get<Contact>("contact");
+        if (question && question.updatedAt <= updatedAt) await txn.put("contact", { until: 0, updatedAt });
+      }
     });
     const now = Date.now();
     await this.replan(await this.kept(now), now);
   }
 
   private async permission() {
-    const [permission, contact] = await Promise.all([
+    const [permission, contact, tasks] = await Promise.all([
       this.ctx.storage.get<RingSetting>("ringSetting"), this.ctx.storage.get<Contact>("contact"),
+      this.ctx.storage.get<Contact>("taskContact"),
     ]);
     const enabled = permission?.enabled === true;
-    return { enabled, until: enabled && contact && contact.until > Date.now() ? contact.until : 0 };
+    const now = Date.now();
+    const until = enabled && contact && contact.until > now ? contact.until : 0;
+    const taskUntil = enabled && tasks && tasks.until > now ? tasks.until : 0;
+    return { enabled, until, anchorUntil: Math.max(until, taskUntil) };
   }
 
   private async permitted(calls: ScheduledCall[]) {
-    const { enabled, until } = await this.permission();
-    return calls.filter(call => call.test || (enabled && (call.subject || call.at < until)));
+    const { enabled, until, anchorUntil } = await this.permission();
+    return calls.filter(call => call.test || (enabled && (call.subject || call.at < (isAnchor(call.kind) ? anchorUntil : until))));
   }
 
   /** 通話で合意した開始時刻（エポックミリ秒）。DB の planned_at を API が読んで渡す。 */
@@ -332,7 +350,7 @@ export class CallScheduler extends DurableObject<Env> {
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
     this.legacyInFlight = undefined;
-    await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "generation", "agreed", "focusStarts",
+    await this.ctx.storage.delete(["rules", "ringSetting", "contact", "taskContact", "done", "calls", "generation", "agreed", "focusStarts",
       "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
     const history = await this.ctx.storage.get<RingHistory>("history");
@@ -613,7 +631,7 @@ export class CallScheduler extends DurableObject<Env> {
     const ring = !decision || decision.decision === "ring";
     let result: PushResult | null = null;
     const permission = await this.permission();
-    const until = call.test || (subject && permission.enabled) ? Infinity : permission.until;
+    const until = call.test || (subject && permission.enabled) ? Infinity : anchor ? permission.anchorUntil : permission.until;
     if (until <= now) return;
     const callId = crypto.randomUUID();
     const contact: ContactRecord | undefined = ladder && !call.test && decision?.decision !== "skip"

@@ -7,6 +7,7 @@ import { profileRow } from "../models";
 import { nextStep } from "../calls/scheduling/ring-decision";
 import { callRulesInput } from "../calls/scheduling/schedule-input";
 import { schedulerFor } from "../calls/scheduling/scheduler";
+import { syncTaskContact } from "../calls/scheduling/task-contact";
 import { hasAIConsent } from "../ai/ai-consent";
 import { allowsAutomaticCalls } from "../profile-data";
 
@@ -56,6 +57,9 @@ export const schedule = new Hono<AppEnv>()
       eveningMinutes: profile && input.eveningMinutes !== null ? profile.evening_call_minutes : input.eveningMinutes,
       wakeMinutes: profile?.wake_minutes,
     }, profile?.ai_consent_at ? Date.parse(profile.ai_consent_at) : undefined);
+    if (profile?.onboarded_at && (input.morningMinutes !== null || input.eveningMinutes !== null)) {
+      await syncTaskContact(c.var.db, c.env, c.var.user.userId, { checkedAt });
+    }
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json({ calls: await scheduler.scheduled() });
   })

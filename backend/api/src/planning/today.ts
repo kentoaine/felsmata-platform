@@ -2,6 +2,7 @@ import { addDays, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { z } from "zod";
 import { hasAIConsent } from "../ai/ai-consent";
 import { schedulerFor } from "../calls/scheduling/scheduler";
+import { syncTaskContact } from "../calls/scheduling/task-contact";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { contextFor } from "../memory/memory-search";
@@ -81,5 +82,10 @@ export async function todaysPlan(db: Db, env: PlanEnv, userId: string, input: Da
   const checkedAt = Date.now();
   const today = await assembleDay(await loadDay(db, env, userId, input), undefined, purpose);
   await syncContact(env, userId, today, checkedAt);
+  const { profile, plan, tasks } = today;
+  if (profile.onboarded_at && (profile.morning_call_minutes !== null || profile.evening_call_minutes !== null)
+    && plan.date === planDateFor(new Date(checkedAt).toISOString(), env.TIME_ZONE)) {
+    await syncTaskContact(db, env, userId, { checkedAt, hasPending: tasks.length > 0 });
+  }
   return today;
 }

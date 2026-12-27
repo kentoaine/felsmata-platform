@@ -463,6 +463,10 @@ describe("PATCH /v1/tasks/:id の配置記録", () => {
     const db = new Db("https://example.invalid", "", "", (url, init) => {
       const { pathname, searchParams } = new URL(url);
       if (init.method === "GET" && searchParams.get("select") === "planned_at") return Promise.resolve(Response.json([]));
+      if (init.method === "GET" && searchParams.get("select") === "status") {
+        expect(searchParams.get("status")).toBe("in.(open,inbox)");
+        return Promise.resolve(Response.json([]));
+      }
       if (init.method === "GET") {
         expect(pathname).toBe("/rest/v1/fm_tasks");
         expect(searchParams.get("id")).toBe(`eq.${taskId}`);
@@ -501,6 +505,7 @@ describe("PATCH /v1/steps/:id の配置記録", () => {
       if (searchParams.get("select") === "planned_at" && searchParams.get("status") === "eq.open") {
         return Promise.resolve(Response.json(current.status === "open" ? [{ planned_at }] : []));
       }
+      if (searchParams.get("status") === "in.(open,inbox)" && current.status === "done") return Promise.resolve(Response.json([]));
       return Promise.resolve(Response.json([current]));
     });
     const patch = (done: boolean) => api(db, scheduler)(`/v1/steps/${step.id}`, "PATCH", { done });
@@ -549,7 +554,8 @@ describe("PATCH /v1/steps/:id の配置記録", () => {
     let result: TaskWithSteps = { ...task, fm_task_steps: [changed] };
     const writes: unknown[] = [];
     const db = new Db("https://example.invalid", "", "", (url, init) => {
-      const { pathname } = new URL(url);
+      const { pathname, searchParams } = new URL(url);
+      if (init.method === "GET" && searchParams.get("status") === "in.(open,inbox)") return Promise.resolve(Response.json([]));
       if (init.method === "GET") return Promise.resolve(Response.json([result]));
       writes.push({ pathname, method: init.method, body: requestBody(init) });
       if (pathname.endsWith("/rpc/fm_set_step_done")) return Promise.resolve(Response.json([changed]));
