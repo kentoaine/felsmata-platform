@@ -49,7 +49,7 @@ import {
 import { deviceReviewItem, itemKey, type ReviewRow, itemDetail, isRestNote, localRest, mergeReviewItems } from "../calls/review/items";
 import { deadlineReplies, spokenDeadlines } from "../calls/review/spoken-deadlines";
 import { spokenStarts, taskNamed } from "../calls/review/spoken-starts";
-import { confirmedOutline, confirmedProject, loadProjects } from "../calls/review/spoken-works";
+import { agreesToStep, confirmedOutline, confirmedProject, loadProjects } from "../calls/review/spoken-works";
 import { summarizeApprovedTasks, saveReview, applyChanges, planTasks, syncChangedContacts } from "../calls/review/persistence";
 
 const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
@@ -204,7 +204,11 @@ export const callReview = new Hono<AppEnv>()
     const reviewedTasks = checkedCall ? candidates : [...open, ...candidates];
     const settled = starts.length > 0 || decisions.size > 0
       || reviewedTasks.some(task => knownReplies.noDeadline.has(task.id) || (caller && knownDue(nameOf(task))));
-    const nothingToRead = !settled && (nothingSaid || quietOnly || (progress?.only && !noted.length) || repeated);
+    const canExtract = (!checkedCall || consent) && c.env.OPENAI_API_KEY.trim() && c.env.OPENAI_MODEL.trim();
+    // 小さい一歩の案に「うん」とだけ答えた通話も読む。本人が中身を話していないので、案への同意だけを受け取る。
+    const stepOnly = supportsDecisions && !settled && nothingSaid && caller.nods && !!canExtract
+      && agreesToStep(lines, reviewedTasks.map(nameOf));
+    const nothingToRead = !settled && !stepOnly && (nothingSaid || quietOnly || (progress?.only && !noted.length) || repeated);
     if (prompt?.options || previous || nothingToRead) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [...plans];
@@ -243,7 +247,6 @@ export const callReview = new Hono<AppEnv>()
     const memoryTranscript = lines.filter((line, index) => (!caller || callerReply(line)) && memoryCandidate(line)
       && (mentionsDatedTime(line) || !mentionsPlan(lines, index))).join("\n");
     const neighbors = consent ? semanticNeighbors(known.memories.filter(row => suitableMemory(row.body)), memoryTranscript) : [];
-    const canExtract = (!checkedCall || consent) && c.env.OPENAI_API_KEY.trim() && c.env.OPENAI_MODEL.trim();
     const [outcome, life] = await Promise.allSettled([
       (canExtract ? askStructured(c.env, {
         name: "call_outcome",
@@ -278,7 +281,8 @@ export const callReview = new Hono<AppEnv>()
     const fallback = caller && !caller.revised && (outcome.status === "rejected" || "degradedReason" in outcome.value)
       ? localCallPreferences(caller.replies).filter(row => !confirmedKeys.has(itemKey("memory", row.title))) : [];
     if (outcome.status === "rejected" && (life.status !== "fulfilled" || !life.value.length) && !fallback.length) throw outcome.reason;
-    const result = outcome.status === "fulfilled" ? outcome.value : { degradedReason: "model_error", items: [] };
+    const read = outcome.status === "fulfilled" ? outcome.value : { degradedReason: "model_error", items: [] };
+    const result = stepOnly ? { ...read, items: [] } : read;
     const response = missed && "missedAnswer" in result ? missedAnswer.safeParse(result.missedAnswer).data : undefined;
     const answer = missed && response ? confirmedMissed(missed, response, lines) : undefined;
     const feedback = answer?.rule;

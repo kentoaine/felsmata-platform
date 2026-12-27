@@ -625,6 +625,26 @@ describe("候補の採否と、通話で話した小さい一歩", () => {
     expect((await run({ tasks: [task], transcript: transcript("それは無理やな"), works })).items).toEqual([]);
   });
 
+  it("既存の作業の小さい一歩に「うん」とだけ答えた通話も読み、同意した一歩だけを残す", async () => {
+    const task = openTask("学会の発表準備");
+    const transcript = "キャラクター: 学会の発表準備、最初の一歩は、見出しを3つ書くでどう？\n本人: うん";
+    const works = [work({ taskId: task.id, title: task.title, steps: ["見出しを3つ書く"], lines: [1] })];
+    const { items } = await run({ tasks: [task], transcript, works, items: [{ ...extracted.items[0], title: "会場を予約する" }] });
+    expect(items).toMatchObject([{ item_group: "plan", title: task.title, detail: { taskId: task.id, outline: { done: null, steps: ["見出しを3つ書く"] } } }]);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.detail).not.toHaveProperty("needsConfirmation");
+  });
+
+  it.each([
+    ["キャラクター: 学会の発表準備、最初の一歩は、見出しを3つ書くでどう？", "ありがとう"],
+    ["キャラクター: 学会の発表準備、大変やな。", "うん"],
+    ["キャラクター: 学会の発表準備、応援しとるよ。ほかに手伝えることある？", "うん"],
+    ["キャラクター: 最初の一歩は、見出しを3つ書くでどう？", "うん"],
+  ])("一歩の案への同意が無い短い返事の通話は、読み取らずに閉じる %s %s", async (asked, reply) => {
+    const { asked: requests, items } = await run({ tasks: [openTask("学会の発表準備")], transcript: asked + "\n本人: " + reply });
+    expect([requests, items]).toEqual([[], []]);
+  });
+
   it("同じ成果物に向かう細かい用件は、1件のタスクとその手順にまとめ、プロジェクトを入れる", async () => {
     const { db, sent, items } = await run({
       tasks: [], transcript: "本人: 秋の展示のパネルを作りたい\n本人: 写真を選ぶのと、説明文を書くのがある",

@@ -5,6 +5,7 @@ import { suitableMemory } from "../../memory/life-context";
 import { compact } from "../../planning/placement-rule";
 import { validAssumption } from "../../tasks/task-questions";
 import { clauses, dialogueTurns, replyVerdict } from "./dialogue";
+import { mentionedWorks, type WorkName } from "./work-names";
 
 export const MAX_STEPS = 5;
 const MAX_STEP = 40;
@@ -58,6 +59,22 @@ function covers(ground: string, text: string) {
   const heard = (pairs: string[]) => pairs.filter(pair => ground.includes(pair)).length;
   const pairs = runs.flatMap(pairsOf);
   return heard(pairsOf(runs[0])) > 0 && heard(pairs) * 2 >= pairs.length;
+}
+
+const proposes = /(?:どう|[よこ]か|いい|ええ|[行い]ける|いけそう|できそう|みる|合(?:う|っ)(?:とる|てる)|[やす]る|[くむつぶぐ]|(?<![でま])す)(?:やろう?|でしょう?|です)?か?\?$/u;
+const smallTalk = /ほか|他に|手伝|電話|かけ(?:て|直)|話(?:せ|し)|時間(?:ある|いい|ええ)|今(?:は)?(?:いい|ええ|大丈夫)/u;
+
+/** 話に出た作業の進め方の案に、本人が「うん」と答えたか。読み取りに回すかだけを決め、中身は抽出と裏取りで決める。 */
+export function agreesToStep(lines: readonly string[], works: readonly WorkName[]) {
+  let known = false;
+  let proposed = false;
+  return dialogueTurns(lines).some(({ speaker, text }) => {
+    if (speaker === "caller") return proposed && replyVerdict(text, { askedAbility: true }) === "yes";
+    known ||= mentionedWorks(text, works).length > 0;
+    const question = text.split(/(?<=[。!?])/u).filter(sentence => sentence.endsWith("?")).at(-1) ?? "";
+    proposed = known && proposes.test(question) && !smallTalk.test(question);
+    return false;
+  });
 }
 
 const dangling = /(?:は|も|を|って|とか|まで|[\p{Script=Han}\p{Script=Katakana}ー])$|(?<![うくすつぬむぶぐるただい])[しが]$/u;
