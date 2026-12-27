@@ -687,6 +687,36 @@ describe("候補の採否と、通話で話した小さい一歩", () => {
   });
 });
 
+describe("AI が背景として口にしたこと", () => {
+  const transcript = ["キャラクター: 会計係もしとって、午後は展示会の打ち合わせがあるんやったね。パネルはどう？", "本人: パネルの写真を選ぶのに時間がかかっとる。朝は苦手なんよ"].join("\n");
+  const memory = (title: string) => ({ ...extracted.items[0], group: "memory", title, category: null });
+  const finished = z.object({ call: callRow, items: callItemRow.array() });
+  const run = async (summary: string, items: object[] = [], noted: object[] = []) => {
+    const asked = stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ summary, items }) } }] }) });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const { call, items: rows } = finished.parse(await (await finish(db, { transcript, noted })).json());
+    return { asked, sent, summary: call.summary, titles: rows.map(row => row.title) };
+  };
+
+  it("本人が話していない文を要約に残さず、話した文は残す", async () => {
+    const { summary, asked, sent } = await run("パネルの写真を選ぶのに時間がかかっている。会計係の仕事がある。展示会の打ち合わせに出る。");
+    expect(summary).toBe("パネルの写真を選ぶのに時間がかかっている。");
+    expect(asked[0]?.system).toContain("相手だけが背景として話した");
+    expect(sent.filter(call => call.table !== "fm_calls" || call.method !== "GET").map(call => JSON.stringify(call.body)).join()).not.toMatch(/会計係|展示会/u);
+  });
+
+  it("背景だけの要約は保存せず、承認した項目から作る", async () => {
+    expect((await run("会計係をしている。")).summary).toBe("");
+  });
+
+  it("短い記憶も長い記憶も、通話中のメモも、本人の話で裏が取れたものだけを確認に出す", async () => {
+    const { titles, sent } = await run("", [memory("会計係をしている"), { ...memory("展示会の打ち合わせがある"), lasting: true }, memory("朝は苦手")],
+      [{ group: "memory", title: "会計係の仕事がある" }]);
+    expect(titles).toEqual(["朝は苦手"]);
+    expect(sent.map(call => JSON.stringify(call.body)).join()).not.toMatch(/会計係|展示会/u);
+  });
+});
+
 describe("通話の終了処理", () => {
   it.each(["今は話せない", "いや、やっぱり", "やっぱりやめる", "今のは取り消して", "…", ""])("中断・沈黙だけの通話は抽出やメモの登録をせず閉じる %#", async speech => {
     const asked = stubUpstreams();

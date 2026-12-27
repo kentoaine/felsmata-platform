@@ -5,6 +5,7 @@ import { suitableMemory } from "../../memory/life-context";
 import { compact } from "../../planning/placement-rule";
 import { validAssumption } from "../../tasks/task-questions";
 import { clauses, dialogueTurns, replyVerdict } from "./dialogue";
+import { letterPairs } from "./own-words";
 import { mentionedWorks, type WorkName } from "./work-names";
 
 export const MAX_STEPS = 5;
@@ -48,8 +49,6 @@ export function worksPrompt(candidates: readonly { id: string; title: string }[]
   ];
 }
 
-const pairsOf = (run: string) => run.length > 1 ? Array.from(run.slice(1), (letter, index) => run.charAt(index) + letter) : [run];
-
 /** 言い換えの幅を残しつつ、話に無い中身を通さない。漢字・カタカナ・数の並びを比べ、最初の語（何を）が話に無ければ通さない。 */
 function covers(ground: string, text: string) {
   const letters = compact(text).replace(/[^\p{L}\p{N}ー]/gu, "");
@@ -57,8 +56,8 @@ function covers(ground: string, text: string) {
   if (!runs?.[0]) return !!letters && ground.includes(letters);
   if ((letters.match(/\d+/gu) ?? []).some(number => !ground.includes(number))) return false;
   const heard = (pairs: string[]) => pairs.filter(pair => ground.includes(pair)).length;
-  const pairs = runs.flatMap(pairsOf);
-  return heard(pairsOf(runs[0])) > 0 && heard(pairs) * 2 >= pairs.length;
+  const pairs = runs.flatMap(letterPairs);
+  return heard(letterPairs(runs[0])) > 0 && heard(pairs) * 2 >= pairs.length;
 }
 
 const proposes = /(?:どう|[よこ]か|いい|ええ|[行い]ける|いけそう|できそう|みる|合(?:う|っ)(?:とる|てる)|[やす]る|[くむつぶぐ]|(?<![でま])す)(?:やろう?|でしょう?|です)?か?\?$/u;

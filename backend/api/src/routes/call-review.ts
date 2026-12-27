@@ -49,6 +49,7 @@ import {
 import { deviceReviewItem, itemKey, type ReviewRow, itemDetail, isRestNote, localRest, mergeReviewItems } from "../calls/review/items";
 import { deadlineReplies, spokenDeadlines } from "../calls/review/spoken-deadlines";
 import { spokenStarts, taskNamed } from "../calls/review/spoken-starts";
+import { ownWords } from "../calls/review/own-words";
 import { agreesToStep, confirmedOutline, confirmedProject, loadProjects } from "../calls/review/spoken-works";
 import { summarizeApprovedTasks, saveReview, applyChanges, planTasks, syncChangedContacts } from "../calls/review/persistence";
 
@@ -307,13 +308,16 @@ export const callReview = new Hono<AppEnv>()
     const speech = lines.map(compact).filter(line => line.startsWith("本人:")).join("\n");
     const counts = spokenCounts(speech);
     const checkEstimates = mentionsWorkEstimate(speech);
+    const own = ownWords(lines, open.map(task => task.title));
+    const unsaid = (item: { group: string; title: string; callRule?: unknown; weight?: unknown }) =>
+      item.group === "memory" && !item.callRule && !item.weight && !own.backed(item.title);
     let correctedTask = false;
     const candidateOf = (item: { group: string; title: string; taskId?: string | null }) => item.group === "memory" ? undefined
       : candidates.find(task => task.id === item.taskId?.toLowerCase())
         ?? (item.taskId || taskNamed(item.title, open) ? undefined : taskNamed(item.title, candidates));
     const requested = new Set([...result.items.filter(item => !item.oneOff), ...noted].flatMap(item => candidateOf(item)?.id ?? []));
     const regular = result.items.filter((item) => !candidateOf(item) && !item.placementRule && !item.oneOff && item.reasonLine === null
-      && !progress?.repeats(item)
+      && !progress?.repeats(item) && !unsaid(item)
       && !(item.group === "memory" && (repeatsReason(item.title) || missedNote(item.title)))
       && !(missed && item.callRule?.kind === missed.kind && item.callRule.minutes === proposedTime)
       && !privateText(item.title) && !privateText(item.category) && !privateText(item.goal))
@@ -347,7 +351,7 @@ export const callReview = new Hono<AppEnv>()
       callId, timeZone: c.env.TIME_ZONE, open, weights, confirmedKeys, noted, result,
       proposals: regular.filter(item => !isRest(item)),
       reserved: [...restItems, ...reasons],
-      hideNote: item => !!privateText(item.title) || !!candidateOf(item) || isStep(item) || (item.group === "memory" && missedNote(item.title)),
+      hideNote: item => !!privateText(item.title) || !!candidateOf(item) || isStep(item) || unsaid(item) || (item.group === "memory" && missedNote(item.title)),
     });
     const titles = linked.filter(row => row.item_group !== "memory").map(row => row.title);
     const works = [...names, ...linked.flatMap(row => row.item_group === "task" ? [{ key: titleKey(row.title), name: row.title }] : [])];
@@ -401,11 +405,12 @@ export const callReview = new Hono<AppEnv>()
     addNoDeadlines(rows, reviewedTasks, { callId, confirmedKeys, noDeadline });
     addWorkDetails(rows, open, { callId, workOf });
     if (checkpoint) rows.push(checkpoint);
+    const summary = "summary" in result ? own.summary(result.summary) : "";
     const summaryFromApproval = approvalOnly || checkedCall || starts.length > 0 || rows.some(row => row.detail.intake || row.detail.noDeadline)
       || !!checkpoint || revised || !!question || checkEstimates || correctedTask
       || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
       || rows.some(row => row.detail.invalidDue || (row.item_group === "plan" && !row.detail.taskId && row.detail.dueAt))
-      || ("summary" in result && !suitableMemory(result.summary))
+      || ("summary" in result && (!suitableMemory(result.summary) || (!summary && !!result.summary.trim())))
       || noted.some((item) => item.group === "memory" && mentionsPlacement(item.title))
       || restItems.length > 0 || restNotes.length > 0 || ("summary" in result && result.summary.includes("休息"));
     if (summaryFromApproval) {
@@ -456,7 +461,7 @@ export const callReview = new Hono<AppEnv>()
         return item.group === "memory" && !item.callRule && !item.weight && !item.oneOff && !item.placementRule && !isRest(item)
           && /^本人:.+/u.test(line) && suitableMemory(line) && !mentionsDatedTime(line)
           && item.title.trim() && !/[\p{Cc}\p{Cs}]|(?:本人|相手)[:：]/u.test(item.title)
-          && !privateText(item.title) && !missedNote(item.title) && suitableMemory(item.title) && !mentionsPlacement(item.title)
+          && !privateText(item.title) && !own.borrowed(item.title) && !missedNote(item.title) && suitableMemory(item.title) && !mentionsPlacement(item.title)
           && !confirmedKeys.has(itemKey("memory", item.title)) && !known.memories.some(m => titleKey(m.body) === titleKey(item.title));
       });
       if (reason) review.push({ call_id: callId, item_group: "memory", title: reason.title.trim().slice(0, 200), detail: itemDetail.parse({ lasting: false }) });
@@ -474,7 +479,7 @@ export const callReview = new Hono<AppEnv>()
     }
     const { call, items } = await saveReview(db, started, input.conversationId, review, "summary" in result || plans.length || review.some(row => row.detail.noDeadline) ? {
       ...(question ? { missed_call: null } : {}),
-      summary: summaryFromApproval || !("summary" in result) ? "" : result.summary.slice(0, 400),
+      summary: summaryFromApproval ? "" : summary.slice(0, 400),
     } : undefined);
     if (call.ended_at) await closeBrain();
     if (input.supportsPlacementRules) items.push(...placementItems);
