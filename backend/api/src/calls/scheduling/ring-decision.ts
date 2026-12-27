@@ -46,6 +46,7 @@ export interface StartRecord {
   started: boolean;
   startedAt?: number;
   focusUntil?: number;
+  consultedStart?: number;
   declined?: true;
   declinedAt?: number;
   taskId?: string;
@@ -133,8 +134,11 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
   const subject = call.subject;
   const plan = rules.ladder?.plan;
   const date = call.date ?? plan?.date;
-  if (subject?.type === "action" && starts.some(item => item.actionId === subject.actionId && (item.started || item.declined)
-    && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)) return true;
+  if (subject?.type === "action" && date) {
+    const record = startFor(starts, subject.actionId, date, rules.timeZone);
+    if (record?.started || record?.declined) return true;
+    if (record?.consultedStart !== undefined && record.consultedStart === subject.start) return true;
+  }
   if (subject?.type === "at_risk" && call.notifyOnly) {
     const needed = plan?.outlooks.some(row => isAtRisk(row) && row.dueAt > now && row.todayMinutes > 0
       && !plan.blocks.some(block => block.taskId === row.taskId && startFor(starts, block.actionId, plan.date, rules.timeZone)?.started));

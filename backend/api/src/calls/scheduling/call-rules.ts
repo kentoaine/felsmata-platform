@@ -90,7 +90,7 @@ export interface CallRules {
 
 export type Subject =
   | { type: "before_event"; start: number; covered: boolean }
-  | { type: "action"; actionId: string; taskId?: string; dueAt: number; mustToday?: boolean; agreed?: boolean }
+  | { type: "action"; actionId: string; taskId?: string; start?: number; dueAt: number; mustToday?: boolean; agreed?: boolean }
   | { type: "at_risk"; date: string; taskId?: string }
   | { type: "on_track"; date: string };
 
@@ -393,7 +393,7 @@ export function placeNudges(
       const releasedEarly = earlyEnd !== undefined && timing.at === earlyEnd + delay;
       if (timing.at <= now && !pendingNudge && !releasedEarly) continue;
       placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly, queuedFrom: deferred?.queuedFrom,
-        subject: { type: "action", actionId, taskId: block.taskId, dueAt, mustToday: block.mustToday, agreed: block.agreed } });
+        subject: { type: "action", actionId, taskId: block.taskId, start, dueAt, mustToday: block.mustToday, agreed: block.agreed } });
     }
     return placed;
   }

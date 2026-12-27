@@ -115,6 +115,68 @@ describe("合意を取り消していない開始の声かけ", () => {
     });
 });
 
+it.each([[true, true], [true, false], [false, true], [false, false]])(
+  "電話 %s、詳細計画 %s で本人が相談した開始だけを再同期後も止め、時刻を変えたら改めて確認する", async (ringForCalls, ladder) => {
+    const { object } = scheduler(await env("CONSULT"));
+    await object.setDevice(token, "production");
+    await object.setDevice(token, "production", "push");
+    const sync = async (time: number) => {
+      const agreedPlan = { ...plan, blocks: [{ ...block, start: time }] };
+      const source = ladder ? { ladder: { plan: agreedPlan } } : { agreedPlan };
+      await object.setRules({ ...rules({ morningMinutes: null }), ringForCalls, ...source });
+      await object.setAgreed([time]);
+    };
+    await sync(block.start);
+    vi.setSystemTime(block.start);
+    await object.answered("nudge");
+    await object.answered("nudge", { actionId: crypto.randomUUID() });
+    expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }]);
+    await object.answered("nudge", { actionId: block.actionId });
+    expect(await object.scheduled()).toEqual([]);
+    await sync(block.start);
+    expect(await object.scheduled()).toEqual([]);
+    const sends = apns(200);
+    vi.setSystemTime(at(35));
+    await object.alarm();
+    expect(sends).not.toHaveBeenCalled();
+    await sync(at(45));
+    expect(await object.scheduled()).toEqual([{ at: iso(50), kind: "nudge" }]);
+    vi.setSystemTime(at(50));
+    await object.alarm();
+    expect(sends.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")))
+      .toEqual([ringForCalls ? "voip" : "alert"]);
+  });
+
+it("同じ時刻の別の行動の声かけは、相談しても消さない", async () => {
+  const { object } = scheduler(await env("CONSULTOTHER"));
+  const other = { ...block, actionId: crypto.randomUUID(), taskId: crypto.randomUUID() };
+  await object.setDevice(token, "production", "push");
+  await object.setRules({ ...settings, ringForCalls: false, ladder: { plan: { ...plan, blocks: [block, other] } } });
+  await object.setAgreed([block.start]);
+  vi.setSystemTime(at(34));
+  await object.answered("nudge", { actionId: block.actionId });
+  const sends = apns(200);
+  vi.setSystemTime(at(35));
+  await object.alarm();
+  expect(sends).toHaveBeenCalledOnce();
+  expect(sends.mock.calls[0]?.[1].body).toContain(other.actionId);
+  expect(await object.scheduled()).toEqual([]);
+});
+
+it("別の行動の相談で直前の着信に応答したことにしない", async () => {
+  const { object, values } = scheduler(await env("CONSULTRESPONSE"));
+  await object.setDevice(token, "production");
+  await object.setRules(settings);
+  await object.setAgreed([block.start]);
+  apns(200);
+  vi.setSystemTime(at(35));
+  await object.alarm();
+  await object.answered("nudge", { actionId: crypto.randomUUID() });
+  expect(values.get("contacts")).not.toMatchObject([{ response: "answered" }]);
+  await object.answered("nudge", { actionId: block.actionId });
+  expect(values.get("contacts")).toMatchObject([{ response: "answered" }]);
+});
+
 it.each(["始める", "今はしない"])("電話が切でも開始の通知で「%s」を選んだら、再同期しても声をかけない", async choice => {
   const task = taskRow({ id: block.taskId, planned_at: iso(30) });
   fakeNode(task, "確認", { id: block.actionId });

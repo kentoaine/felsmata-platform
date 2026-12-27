@@ -380,22 +380,28 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(await this.kept(now), now, changed);
   }
 
+  private async startRecord(txn: DurableObjectTransaction, actionId: string, at: number) {
+    const rules = await txn.get<CallRules>("rules");
+    if (!rules) return;
+    const date = planDateFor(new Date(at).toISOString(), rules.timeZone);
+    const plan = actionRules(rules).ladder?.plan;
+    const block = plan?.date === date ? plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === actionId) : undefined;
+    const starts = await txn.get<StartRecord[]>("starts") ?? [];
+    let entry = startFor(starts, actionId, date, rules.timeZone);
+    if (!entry && block) {
+      entry = { actionId, at: block.start, started: false };
+      starts.push(entry);
+    }
+    if (entry) return { starts, entry, block };
+  }
+
   async notStarted({ actionId, reason, ...input }: NotStarted) {
     const now = Date.now();
     const declinedAt = input.declinedAt ?? now;
     const result = await this.ctx.storage.transaction(async txn => {
-      const rules = await txn.get<CallRules>("rules");
-      if (!rules) return;
-      const date = planDateFor(new Date(declinedAt).toISOString(), rules.timeZone);
-      const plan = actionRules(rules).ladder?.plan;
-      const block = plan?.date === date ? plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === actionId) : undefined;
-      const starts = await txn.get<StartRecord[]>("starts") ?? [];
-      let entry = startFor(starts, actionId, date, rules.timeZone);
-      if (!entry && block) {
-        entry = { actionId, at: block.start, started: false };
-        starts.push(entry);
-      }
-      if (!entry || (!block && !entry.declined)) return;
+      const record = await this.startRecord(txn, actionId, declinedAt);
+      if (!record || (!record.block && !record.entry.declined)) return;
+      const { starts, entry, block } = record;
       const first = !entry.declined;
       if (first || (reason && !entry.reason)) {
         entry.declined = true;
@@ -416,12 +422,13 @@ export class CallScheduler extends DurableObject<Env> {
     return this.saveResponse({ callId }, response);
   }
 
-  private async saveResponse(target: { callId: string } | { kind: CallKind }, response: RingResponse) {
+  private async saveResponse(target: { callId: string } | { kind: CallKind; actionId?: string }, response: RingResponse) {
     return this.ctx.storage.transaction(async txn => {
       const contacts = await txn.get<ContactRecord[]>("contacts");
       const now = Date.now();
       const item = contacts?.slice().reverse().find(row => row.mode === "ring" && row.state !== "failed"
-        && ("callId" in target ? row.callId === target.callId : row.kind === target.kind && now < row.at + ringPolicy.ringSpan));
+        && ("callId" in target ? row.callId === target.callId : row.kind === target.kind && now < row.at + ringPolicy.ringSpan
+          && (!target.actionId || row.key.endsWith(`:${target.actionId}`))));
       if (!item) return false;
       const correctMiss = item.response === "missed" && response === "declined";
       if (item.response && !correctMiss) return true;
@@ -481,8 +488,20 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /** 鳴らし直しを取り消し、質問する未応答を一つの通話にだけ渡す。 */
-  async answered(kind: CallKind): Promise<MissedCall | undefined> {
-    if (kind !== "manual") await this.saveResponse({ kind }, "answered");
+  async answered(kind: CallKind, subject?: { actionId: string }): Promise<MissedCall | undefined> {
+    const actionId = kind === "nudge" ? subject?.actionId : undefined;
+    if (kind !== "manual") await this.saveResponse({ kind, actionId }, "answered");
+    if (actionId) {
+      const now = Date.now();
+      const changed = await this.ctx.storage.transaction(async txn => {
+        const record = await this.startRecord(txn, actionId, now);
+        if (!record?.block || record.entry.consultedStart === record.block.start) return false;
+        record.entry.consultedStart = record.block.start;
+        await txn.put("starts", recentStarts(record.starts, now));
+        return true;
+      });
+      if (changed) await this.replan(await this.kept(now), now);
+    }
     const missed = await this.ctx.storage.transaction(async (txn) => {
       const sending = await txn.get<MissedCall>("delivering");
       const saved = await txn.get<RingHistory>("history");
