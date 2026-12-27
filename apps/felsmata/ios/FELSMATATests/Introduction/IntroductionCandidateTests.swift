@@ -92,6 +92,41 @@ struct IntroductionCandidateTests {
         #expect(dropped == [items[0].id])
     }
 
+    @Test func tasksOverTheLimitAreSetApartFromTheOnesTheCallCovers() async throws {
+        let fixture = try TalkFixture()
+        let store = fixture.store()
+        let talk = store.introduction
+        await talk.connect(.codex)
+        await fixture.server.answer(.tasks, ["図の配色をそろえる", "資料を印刷する", "字幕を入れる", "写真を選ぶ"], then: .review, candidates: 2)
+        await talk.refresh()
+        let introduction = try #require(talk.introduction)
+        let (window, host) = try mounted(TalkView(talk: talk, introduction: introduction, shown: introduction.lines.count, active: true,
+                                                  api: store.api) { _ in })
+        defer { window.isHidden = true }
+        func labels() -> [String] { descendantAccessibilityElements(in: host.view).compactMap(\.accessibilityLabel) }
+        try await waitUntil { labels().contains("通話で確かめる　2") }
+        #expect(labels().filter { $0.hasPrefix("見送る、") } == ["見送る、図の配色をそろえる", "見送る、資料を印刷する"])
+        let heading = try #require(labels().firstIndex(of: "候補に入らなかった　2"))
+        #expect(labels()[heading...].dropFirst().prefix(2) == ["字幕を入れる", "写真を選ぶ"])
+    }
+
+    @Test func whenNothingBecameACandidateTheListSaysSoAndNoCallIsOffered() async throws {
+        let fixture = try TalkFixture()
+        let store = fixture.store()
+        let talk = store.introduction
+        await talk.connect(.codex)
+        await fixture.server.answer(.tasks, ["字幕を入れる"], then: .review, candidates: 0)
+        await talk.refresh()
+        let introduction = try #require(talk.introduction)
+        let (window, host) = try mounted(TalkView(talk: talk, introduction: introduction, shown: introduction.lines.count, active: true,
+                                                  api: store.api) { _ in })
+        defer { window.isHidden = true }
+        func labels() -> [String] { descendantAccessibilityElements(in: host.view).compactMap(\.accessibilityLabel) }
+        try await waitUntil { labels().contains("完了") }
+        #expect(labels().contains("候補に入らなかった　1"))
+        #expect(!labels().contains { $0.contains("通話で確かめる") || $0.hasPrefix("見送る、") })
+    }
+
     @Test func theCallTakesTheRestOfTheBackgroundAlongAndWaitsWhenItCannot() async throws {
         let fixture = try TalkFixture()
         let store = fixture.store()

@@ -20,6 +20,7 @@ open FELSMATA.xcodeproj
 
 - 「AIと始める」で Claude のアプリ、Muse、Dot、Grok Bot を選ぶと、依頼文をコピーして相手のアプリを開けます。Claude Code、Codex、Grok Build は Mac のターミナルでつなぎます。画面に手順が出て、相手が最初の問いを受け取るとフクロウ猫との対話に切り替わります。✓ を押した基礎情報と、見送らずに通話へ進んだときの残りは、この iPhone に置き、「設定」の「あなたのこと」で見て消せます。「AI の利用」に同意しているあいだは、通話を始めるときに通話の相手の AI へ渡します。接続しなくても初回設定を終えられます。初回の自動着信は明示的に選ぶまでオフです。
 - 答えの文に出てくる人の名前は、[NameMask](ios/FELSMATA/Introduction/NameMask.swift) が画面と声に出す前に端末の中で伏せます。読み上げにも伏せた文だけを渡します。漏れと誤りは `NameMaskTests` で確認します。
+- 用件は、対話の最後にプロジェクトごとの一覧で見せます。サーバーが受け取れる件数を超えて候補に入らなかった用件は、破線で囲んで分け、「通話で確かめる」の件数に含めません。`IntroductionCandidateTests` で確認します。
 - 対話の進み具合は端末に残り、アプリを閉じても終了しても同じ対話に戻ります。中断後の再開と回答の反映は `IntroductionTalkTests`、読み上げの順番、消音、音声の再取得と通話との切り替えは `TalkPlaybackTests`、AI ごとのリンク、コピー文と手順は `AgentHandoffTests` で確認します。[接続先と対話の契約](../../backend/README.md#felstuning-と接続先-ai-の対話)も参照してください。
 - 題名だけの追加では開始・締切とも未指定です。日付だけの締切、固定した開始の解除、週をまたぐ配分、途中の申告と今日の見送りは `QuickTaskDraftTests`、`TaskSchedulingUITests`、`TaskPlanningTests`、`ActionCheckpointTests`、`DayRepliesTests` で確認します。計画日は日本時間の午前4時に切り替わります。
 - タスクを開くと締切までの行動を日別に読めます。先の時間帯は最長42日、500区間までです。欠ける日は配分の対象にしません。旧APIでは受け取れた範囲までを表示し、進捗欄のない行動に途中の申告は出しません。配分と表示は `TaskDayPlanTests.swift` と `TaskDayPlanUITests.swift` で確認します。

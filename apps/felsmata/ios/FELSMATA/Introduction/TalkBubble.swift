@@ -13,7 +13,13 @@ struct TalkBubble: View {
         switch line.content {
         case .ask(let text), .followUp(_, let text): ask(text)
         case .answers(let items): reply(items)
-        case .tasks(let items): ProjectList(items, project: \.project, row: row).dimmedWhenDisabled(!canAnswer)
+        case .tasks(let items):
+            let listed = items.filter { !$0.leftOut }
+            let leftOut = items.filter(\.leftOut)
+            VStack(spacing: 16) {
+                if !listed.isEmpty { ProjectList(listed, project: \.project, row: row).dimmedWhenDisabled(!canAnswer) }
+                if !leftOut.isEmpty { LeftOutTasks(items: leftOut) }
+            }
         }
     }
 
@@ -66,6 +72,29 @@ struct TalkBubble: View {
 
     private func row(_ item: Introduction.Item) -> TalkItemRow {
         TalkItemRow(item: item, isTask: line.question == .tasks, choice: choices[item.id]) { answer(item, $0) }
+    }
+}
+
+/// 件数の上限を超えて、候補に入らなかった用件。通話で確かめる件数に含めないので、破線で囲んで分ける。
+private struct LeftOutTasks: View {
+    let items: [Introduction.Item]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("候補に入らなかった　\(items.count)", systemImage: "circle.dashed")
+                .font(.footnote.weight(.semibold)).monospacedDigit()
+                .accessibilityAddTraits(.isHeader)
+            ForEach(items) { item in
+                Text(verbatim: item.text)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .foregroundStyle(Theme.text2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.track, style: StrokeStyle(lineWidth: 1, dash: [5])))
+        .accessibilityIdentifier("introduction-left-out")
     }
 }
 

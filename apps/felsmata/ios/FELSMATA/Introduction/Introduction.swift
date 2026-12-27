@@ -27,6 +27,9 @@ struct Introduction: Codable, Equatable, Identifiable {
         let createdTask: UUID?
         /// 用件が属するプロジェクトの呼び名。
         var project: String?
+
+        /// 相手が話し終えても候補の ID が無い用件。サーバーの受け取れる件数を超えて、候補に入らなかった。
+        var leftOut: Bool { answer == .pending && createdTask == nil }
     }
 
     /// 答えの抜けから、サーバーが足した問い。答えは同じ欄の `items` に入る。
@@ -61,7 +64,7 @@ struct Introduction: Codable, Equatable, Identifiable {
     /// 本人が ✓ か ✗ を選ぶ答え。用件は 1 件ずつ受け入れず、候補のまま確かめるので含めない。
     var pending: [Item] { turns.filter { $0.question != .tasks }.flatMap(\.items).filter { $0.answer == .pending } }
     /// サーバーが候補にした用件のうち、見送っていないもの。
-    var candidates: [Item] { tasks.filter { $0.answer == .pending && $0.createdTask != nil } }
+    var candidates: [Item] { tasks.filter { $0.answer == .pending && !$0.leftOut } }
     var awaitsAgent: Bool { phase == .waiting || phase == .talking }
 
     /// サーバーの文を、端末で伏せた文に置き換える。元の文は手元に残さない。
