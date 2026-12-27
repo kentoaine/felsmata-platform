@@ -14,7 +14,7 @@ interface Decision {
 }
 
 const clock = /(?:(?:午[前後]|朝|夜|深夜)の?)?\d{1,2}(?:時(?!間)(?:半|\d{1,2}分)?|:\d{2})/u;
-const datePattern = dateWord.source + String.raw`|(?<!\d)\d{1,2}日(?!間|前|後)`;
+const datePattern = String.raw`[今来]?月末|来月\d{1,2}日|` + dateWord.source + String.raw`|(?<!\d)\d{1,2}日(?!間|前|後)`;
 const moment = new RegExp("(" + datePattern + ")(?:(?<=曜)日)?(?:の?(" + clock.source + "))?|(" + clock.source + ")", "gu");
 const correction = /^(?:いや|違う|ちがう|やっぱり?|やはり|訂正|(?:じゃ|では)なく(?:て)?)+/u;
 const cancel = /やめ(?:る|た|て|とく|ます|よう)|中止|キャンセル|取り消|取消|撤回|今の(?:は)?なし|なしに(?:する|して)/u;
@@ -24,11 +24,29 @@ const event = /会議|講義|授業|打ち合わせ|打合せ|予定|約束|イ�
 const endOfDay = 23 * 60 + 59;
 
 function dateFor(word: string, today: string) {
-  const day = /^(\d{1,2})日$/u.exec(word)?.[1];
-  if (!day) return spokenDate(word, today);
+  const next = word.startsWith("来月");
+  const day = /^(?:来月)?(\d{1,2})日$/u.exec(word)?.[1];
+  const last = /^[今来]?月末$/u.test(word);
+  if (!day && !last) return spokenDate(word, today);
   const month = new Date(today);
-  if (Number(day) < month.getUTCDate()) month.setUTCMonth(month.getUTCMonth() + 1, 1);
-  return month.toISOString().slice(0, 8) + day.padStart(2, "0");
+  if (next || (day && Number(day) < month.getUTCDate())) month.setUTCMonth(month.getUTCMonth() + 1, 1);
+  if (last) return new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+  return month.toISOString().slice(0, 8) + String(day).padStart(2, "0");
+}
+
+function plain(text: string) {
+  return compact(text).replace(/(今週|来週|来月)の/gu, "$1")
+    .replace(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/gu, "$1年$2月$3日");
+}
+
+/** 「月末」「来月の5日」を年月日に直す。ほかの日付の言い方はそのまま残す。 */
+export function monthDates(text: string, today: string) {
+  return plain(text).replace(/[今来]?月末|来月\d{1,2}日/gu, word => dateFor(word, today) ?? word);
+}
+
+/** 「来週の金曜の17時」のような日付のある言い方をそのままの語で返す。時刻だけのものは入らない。 */
+export function datedWords(text: string) {
+  return [...plain(text).matchAll(moment)].flatMap(match => match[1] ? [match[0]] : []);
 }
 
 function fieldAt(before: string, after: string): Field | undefined {
@@ -85,15 +103,17 @@ export function taskSpeech(replies: string[], titles: string[], today: string, z
   const pending = new Set<string>();
   for (const reply of replies) {
     let day: string | undefined;
-    const clauses = compact(reply).replace(/(今週|来週)の/gu, "$1")
-      .replace(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/gu, "$1年$2月$3日")
+    const clauses = plain(reply)
       .replace(/(いや|やっぱり?|(?:じゃ|では)なく(?:て)?)[、,]/gu, "$1")
       .split(/[。!、,]|(?<=ので)|(?=(?:じゃ|では)なく)/u);
     for (const part of clauses) {
       if (!part) continue;
       const text = part.replace(correction, "");
       const corrected = text !== part;
-      const named = names.filter(name => mentions(name, text));
+      const heard = names.filter(name => mentions(name, text));
+      // 「英語レポート」の話で「レポート」まで名指しされたことにしない。
+      const named = heard.filter(name => mentions(name, heard.filter(other => other !== name && other.includes(name))
+        .reduce((rest, other) => rest.replaceAll(other, ""), text)));
       if (named.length) {
         if (current && current !== named[0]) day = undefined;
         current = named.length === 1 ? named[0] : undefined;

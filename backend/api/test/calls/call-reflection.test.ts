@@ -686,8 +686,8 @@ describe("通話の内容をタスクと計画に反映する", () => {
     stubModel({ call_outcome: { summary: "s", items: [reworded] } });
     const { db } = fakeDb();
     const response = await post(db, `/calls/${callId}/finish`, { transcript, noted: [{ group: "task", title: "水理学レポート" }] });
-    const body = z.object({ items: z.object({ title: z.string() }).array() }).parse(await response.json());
-    expect(body.items.map((item) => item.title)).toEqual(["水理学のレポートを仕上げる"]);
+    const body = z.object({ items: z.object({ item_group: z.string(), title: z.string() }).array() }).parse(await response.json());
+    expect(body.items.filter(item => item.item_group === "task").map((item) => item.title)).toEqual(["水理学のレポートを仕上げる"]);
   });
 
   it("最初に分けられなかったタスクだけが失敗として残り、成功した分を数える", async () => {

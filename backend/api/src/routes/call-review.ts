@@ -1,4 +1,4 @@
-import { localDate } from "@felsmata/rhythm";
+import { localDate, localIso } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
@@ -45,6 +45,7 @@ import {
   MAX_EXTRACTED_ITEMS, notedItem, confirmedItem, extraction, type Extracted, withMissedAnswer, extractionPrompt,
 } from "../calls/review/extraction";
 import { itemKey, type ReviewRow, itemDetail, isRestNote, localRest, mergeReviewItems } from "../calls/review/items";
+import { deadlineReplies, spokenDeadlines } from "../calls/review/spoken-deadlines";
 import { spokenStarts } from "../calls/review/spoken-starts";
 import { summarizeApprovedTasks, saveReview, applyChanges, planCreated } from "../calls/review/persistence";
 
@@ -173,7 +174,11 @@ export const callReview = new Hono<AppEnv>()
     const starts = checkedCall ? [] : spokenStarts(lines, offers, { startedAt: at, timeZone: c.env.TIME_ZONE, tasks: open });
     const quietOnly = quiet.only && !noted.length;
     const nothingSaid = caller?.hasContent === false && !(caller.nods && noted.length);
-    const nothingToRead = !starts.length && (nothingSaid || quietOnly || (progress?.only && !noted.length) || repeated);
+    const openWorks = open.map(task => ({ key: task.id, name: task.title }));
+    const day = localDate(at, c.env.TIME_ZONE);
+    const openDue = spokenDeadlines(deadlineReplies(lines, openWorks), openWorks, day, c.env.TIME_ZONE);
+    const settled = starts.length > 0 || (!!caller && !checkedCall && openWorks.some(openDue));
+    const nothingToRead = !settled && (nothingSaid || quietOnly || (progress?.only && !noted.length) || repeated);
     if (prompt?.options || previous || nothingToRead) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [...plans];
@@ -229,7 +234,7 @@ export const callReview = new Hono<AppEnv>()
         user: transcript || "（文字起こしなし）",
       }) : Promise.reject(new HttpError(502, "model_error"))).catch((error: unknown) => {
         if (plans.length) return { degradedReason: "model_error", items: [] };
-        if ((noted.length > 0 || checkpoint || starts.length > 0) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
+        if ((noted.length > 0 || checkpoint || settled) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
           return { degradedReason: error.code, items: [] };
         }
         throw error;
@@ -292,7 +297,14 @@ export const callReview = new Hono<AppEnv>()
       hideNote: item => !!privateText(item.title) || (item.group === "memory" && missedNote(item.title)),
     });
     const titles = linked.filter(row => row.item_group !== "memory").map(row => row.title);
-    const decision = caller && taskSpeech(caller.replies, titles, localDate(at, c.env.TIME_ZONE), c.env.TIME_ZONE);
+    const works = [...openWorks, ...linked.flatMap(row => row.item_group === "task" ? [{ key: titleKey(row.title), name: row.title }] : [])];
+    const replies = deadlineReplies(lines, works);
+    const decision = caller && taskSpeech(replies, titles, day, c.env.TIME_ZONE);
+    const deadlineOf = spokenDeadlines(replies, works, day, c.env.TIME_ZONE);
+    const saidDue = (key: string, name: string, previous?: string | null) => {
+      const due = caller && deadlineOf({ key, name });
+      return due && due > at && due !== Date.parse(previous ?? "") ? localIso(due, c.env.TIME_ZONE) : null;
+    };
     let revised = caller?.revised ?? false;
     const rows: typeof linked = [...plans];
     for (const row of linked) {
@@ -310,7 +322,9 @@ export const callReview = new Hono<AppEnv>()
         const { startAt, dueAt } = row.detail;
         const task = row.detail.taskId ? open.find(task => task.id === row.detail.taskId) : undefined;
         row.detail.startAt = confirmedTime(startAt, spoken?.startAt, c.env.TIME_ZONE, "startAt", task?.planned_at);
-        row.detail.dueAt = confirmedTime(dueAt, spoken?.dueAt, c.env.TIME_ZONE, "dueAt", task?.due_at);
+        row.detail.dueAt = confirmedTime(dueAt, spoken?.dueAt, c.env.TIME_ZONE, "dueAt", task?.due_at)
+          ?? saidDue(task?.id ?? titleKey(row.title), task?.title ?? row.title, task?.due_at);
+        if (row.detail.dueAt) delete row.detail.invalidDue;
         if (startAt !== row.detail.startAt || dueAt !== row.detail.dueAt) {
           revised = true;
           if (row.item_group === "plan" && !row.detail.startAt && !row.detail.dueAt && !row.detail.invalidDue && !row.detail.actionCount) continue;
@@ -323,6 +337,13 @@ export const callReview = new Hono<AppEnv>()
         row.detail = itemDetail.parse({ dueAt, invalidDue });
       }
       rows.push(row);
+    }
+    for (const task of checkedCall ? [] : open) {
+      const dueAt = existing.get(titleKey(task.title)) ? saidDue(task.id, task.title, task.due_at) : null;
+      if (!dueAt || confirmedKeys.has(itemKey("plan", task.title)) || rows.some(row => row.detail.taskId === task.id && row.item_group === "plan")) continue;
+      revised = true;
+      rows.push({ call_id: callId, item_group: "plan", title: task.title,
+        detail: itemDetail.parse({ taskId: task.id, taskTitle: task.title, dueAt }) });
     }
     addSpokenStarts(rows, starts, { callId, open, confirmedKeys });
     if (checkpoint) rows.push(checkpoint);

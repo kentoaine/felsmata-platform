@@ -3,6 +3,7 @@ import { z } from "zod";
 import { deadlineFrom, deadlineLabel } from "../planning/answer-deadline";
 import { answerRecord, optionHash, recordFor, type TaskChange } from "../planning/answer-record";
 import { settledReply } from "./call-speech";
+import { monthDates } from "./call-task-speech";
 import type { Selection } from "../planning/day-questions";
 import { dateWord } from "../planning/one-off-plan";
 import { compact, spokenWindow } from "../planning/placement-rule";
@@ -73,7 +74,7 @@ interface Deadline {
 
 function decidedDeadline(speech: string, questionId: string | undefined, now: number, zone: string) {
   if (!questionId && !/締め?切|期限|納期|決まった|変更|確定|決定/u.test(speech)) return;
-  const answer = speech.replace(/^締め?切り?を相談して[、,]?/u, "").replace(/までに$/u, "まで");
+  const answer = monthDates(speech.replace(/^締め?切り?を相談して[、,]?/u, "").replace(/までに$/u, "まで"), localDate(now, zone));
   return deadlineFrom(answer, now, zone, "dayOrTime");
 }
 

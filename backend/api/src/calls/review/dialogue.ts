@@ -1,7 +1,7 @@
 import { compact } from "../../planning/placement-rule";
 import { agreement, asksAgain, availability, completed, shortReply } from "../brain/call-brain-intent";
 
-export interface Turn { speaker: "caller" | "character"; text: string }
+export interface Turn { speaker: "caller" | "character"; text: string; lines: string[] }
 
 /** 音声認識が割った行をつなぎ、話し手が替わるまでを 1 回の発話にする。話し手の無い行は前の続き。 */
 export function dialogueTurns(lines: readonly string[]): Turn[] {
@@ -11,8 +11,10 @@ export function dialogueTurns(lines: readonly string[]): Turn[] {
     const last = turns.at(-1);
     const speaker = name ? (name === "本人" ? "caller" : "character") : last?.speaker;
     if (!speaker || !said) continue;
-    if (last?.speaker === speaker) last.text += (/[。!?、,]$/u.test(last.text) ? "" : "。") + said;
-    else turns.push({ speaker, text: said });
+    if (last?.speaker === speaker) {
+      last.text += (/[。!?、,]$/u.test(last.text) ? "" : "。") + said;
+      last.lines.push(said);
+    } else turns.push({ speaker, text: said, lines: [said] });
   }
   return turns;
 }
