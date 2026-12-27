@@ -56,7 +56,7 @@ export interface RingStatus {
 
 type Contact = { until: number; updatedAt: number };
 type AgreedUpdate = { plan: LadderPlan; taskId?: string; removed?: boolean };
-type RingSetting = { onboarded: boolean; enabled: boolean; updatedAt: number };
+type RingSetting = { onboarded?: boolean; enabled: boolean; updatedAt: number };
 
 type Done = Partial<Record<AnchorKind, string>>;
 type QuietRequest = { callId: string; startedAt: number };
@@ -189,9 +189,10 @@ export class CallScheduler extends DurableObject<Env> {
   private async saveRingSetting(enabled: boolean, updatedAt: number, onboarded?: boolean): Promise<void> {
     await this.ctx.storage.transaction(async txn => {
       const current = await txn.get<RingSetting>("ringSetting");
-      if (current && (current.updatedAt > updatedAt
+      const migrating = current?.onboarded === undefined && onboarded !== undefined;
+      if (current && !migrating && (current.updatedAt > updatedAt
         || (current.updatedAt === updatedAt && current.onboarded && !current.enabled && enabled))) return;
-      await txn.put("ringSetting", { onboarded: onboarded ?? current?.onboarded ?? false, enabled, updatedAt });
+      await txn.put("ringSetting", { onboarded: onboarded ?? current?.onboarded ?? enabled, enabled, updatedAt });
     });
   }
 
@@ -313,8 +314,8 @@ export class CallScheduler extends DurableObject<Env> {
       this.ctx.storage.get<RingSetting>("ringSetting"), this.ctx.storage.get<Contact>("contact"),
       this.ctx.storage.get<Contact>("taskContact"),
     ]);
-    const onboarded = permission?.onboarded === true;
-    const enabled = onboarded && permission.enabled;
+    const onboarded = permission?.onboarded ?? permission?.enabled === true;
+    const enabled = onboarded && permission?.enabled === true;
     const now = Date.now();
     const until = enabled && contact && contact.until > now ? contact.until : 0;
     const taskUntil = onboarded && tasks && tasks.until > now ? tasks.until : 0;
