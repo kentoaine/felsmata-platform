@@ -23,6 +23,24 @@ describe("合意を取り消していない開始の声かけ", () => {
     expect(calls.map(row => row.at)).toEqual(Math.abs(drift) <= minute ? [at(35)] : []);
   });
 
+  it.each([true, false])("電話 %s でも、3時57分の合意の声かけを翌計画日の4時2分に持ち越さない", async ringForCalls => {
+    vi.setSystemTime(Date.parse("2026-12-09T03:42:00+09:00"));
+    const task = taskRow({ id: block.taskId, planned_at: "2026-12-09T03:57:00+09:00" });
+    fakeNode(task, "確認", { id: block.actionId });
+    const profile = { onboarded_at: iso(-1), ring_for_calls: ringForCalls, wake_minutes: 420, evening_call_minutes: null };
+    fakeDb(new Map<string, unknown>([["fm_profiles", [profile]], ["fm_tasks", [task]]]));
+    const { object } = scheduler({ ...await env("DAYEND"), TIME_ZONE: "Asia/Tokyo" });
+    const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+    await object.setDevice(token, "production");
+    await object.setDevice(token, "production", "push");
+    const response = await request("PUT", "/v1/calls/schedule", rules({ morningMinutes: null }), { bindings });
+    expect(await response.json()).toEqual({ calls: [] });
+    const sends = apns(200);
+    vi.setSystemTime(Date.parse("2026-12-09T04:02:00+09:00"));
+    await object.alarm();
+    expect(sends).not.toHaveBeenCalled();
+  });
+
   it.each([["proactive", 5], ["normal", 5], ["gentle", 10]] as const)(
     "余裕や見通しの有無によらず %s で %i 分後。集中済みと合意の取り消しでは出さない", (intensity, delay) => {
       for (const outlook of ["ok", "tight", "unknown"] as const) {

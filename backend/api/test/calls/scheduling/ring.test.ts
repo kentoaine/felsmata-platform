@@ -106,7 +106,6 @@ it("通知からのタスク追加を再送しても同じ行を返す", async (
 });
 
 it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻順に返す", async () => {
-  vi.useRealTimers();
   const now = Date.now();
   const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
   const task = taskRow({ planned_at: at(15) });
