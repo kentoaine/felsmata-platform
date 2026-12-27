@@ -56,7 +56,12 @@ VOICE_ID = "EbuvaInXUGWtpYRUnKLQ"
 TTS_MODEL = "eleven_v4_turbo"
 AGENT_LLMS = ("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna")
 
+CALL_TOOLS = "https://felsmata-api.felsmata.workers.dev/v1/call-tools"
+TOOL_HEADERS = {"Authorization": {"variable_name": "secret__call_token"}, "X-Call-Id": {"variable_name": "secret__call_id"}}
+TOOL_VARIABLES = {value["variable_name"]: "" for value in TOOL_HEADERS.values()}
+
 PLACEHOLDERS = {
+    **TOOL_VARIABLES,
     "call_kind": "manual",
     "call_goal": "",
     "call_brief": "",
@@ -140,32 +145,48 @@ NOTE_TOOL = {
 }
 
 
-def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
+def webhook(name: str, description: str, fields: dict, *required: str) -> dict:
     return {
-        "type": "client",
-        "name": name,
-        "description": description,
-        "expects_response": True,
-        "response_timeout_secs": 6,
-        "pre_tool_speech": "off",
-        "tool_error_handling_mode": "passthrough",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                argument: {"type": "string", "description": when + "「2026-12-12 19:00」の形。"},
-                "minutes": {"type": "integer", "description": "案にある行動の分数。分割しているときはその一片だけ。変数で渡された値だけを使う。"},
+        "type": "webhook", "name": name, "description": description,
+        "pre_tool_speech": "off", "response_timeout_secs": 5, "tool_error_handling_mode": "hide",
+        "dynamic_variables": {"dynamic_variable_placeholders": TOOL_VARIABLES},
+        "api_schema": {
+            "url": f"{CALL_TOOLS}/{name}", "method": "POST", "content_type": "application/json",
+            "request_headers": TOOL_HEADERS,
+            "request_body_schema": {
+                "type": "object",
+                "properties": {"task": {"type": "string", "description": "用件書の作業の参照名。t1 のような値だけ。"}, **fields},
+                "required": ["task", *required],
             },
-            "required": ["start", "minutes"] if argument == "start" else ["minutes"],
         },
     }
 
 
+INSTANT = "現在のオフセットを付けた ISO 8601 の日時。"
+BUSY = {
+    "type": "array", "description": "本人が新たに伝えた予定の開始と終了。題名と場所は入れない。12件まで。",
+    "items": {"type": "object", "required": ["start", "end"], "properties": {
+        "start": {"type": "string", "description": "予定の開始。" + INSTANT},
+        "end": {"type": "string", "description": "予定の終了。" + INSTANT},
+    }},
+}
+OLD_SLOTS = {"check_slot", "find_slots"}
 TOOLS = {tool["name"]: tool for tool in (
     NOTE_TOOL,
-    slot_tool("check_slot", "指定時刻から指定した分数の集中が1回取れるかを確かめる。置けないときは理由と近い候補を最大3つ返す。",
-              "start", "確かめたい開始日時。"),
-    slot_tool("find_slots", "指定時刻以降に指定した分数の集中が1回取れる開始候補を時刻順に最大3つ返す。",
-              "after", "この日時以降で探す。省略時はいまから。"),
+    webhook("find_times", "本人の予定を避けた案を三つまで返す。spoken のとおり一案だけ聞く。夜は明日を指定する。", {
+        "day": {"type": "string", "enum": ["today", "tomorrow"], "description": "今日か明日。省略すると今日。"},
+        "period": {"type": "string", "enum": ["any", "morning", "afternoon", "evening"],
+                   "description": "指定なし、午前、午後、夜のいずれか。"},
+        "after": {"type": "string", "description": "本人が希望した開始の下限。" + INSTANT},
+        "smallStep": {"type": "boolean", "description": "15〜25分で始める小さい一歩を探すときだけ true。"},
+        "busy": BUSY,
+    }),
+    webhook("check_change", "一件だけ先送りするか、今日はやめる場合に締切に間に合うか試算する。fits が null なら未確認。", {
+        "change": {"type": "string", "enum": ["postpone", "stop_today"], "description": "先送りか、今日はここまで。"},
+        "until": {"type": "string", "description": "postpone の場合だけ必須。この時刻までは始めない。" + INSTANT},
+        "busy": BUSY,
+    }, "change"),
+    webhook("task_detail", "一件のプロジェクト、ゴール、終わりの形、手順、下準備の要約と締切を確かめる。", {}),
 )}
 
 
@@ -296,27 +317,50 @@ def agent_prompt(agent: dict) -> dict:
     return ((agent.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}
 
 
-def connected_tools(agent: dict, key: str) -> dict[str, str]:
+def check_webhook(name: str, config: dict, *, headers: bool) -> None:
+    api = config.get("api_schema") or {}
+    if api.get("url") != TOOLS[name]["api_schema"]["url"] or api.get("method") != "POST" or api.get("auth_connection"):
+        sys.exit(f"{name} の宛先か認証設定が異なります。")
+    if headers:
+        values = {key.lower(): value for key, value in (api.get("request_headers") or {}).items()}
+        if any(values.get(key.lower()) != expected for key, expected in TOOL_HEADERS.items()):
+            sys.exit(f"{name} の通話ごとの認証ヘッダーが一致しません。")
+        body = api.get("request_body_schema") or {}
+        expected = TOOLS[name]["api_schema"]["request_body_schema"]
+        if set(body.get("required") or []) != set(expected["required"]) or set(body.get("properties") or {}) != set(expected["properties"]):
+            sys.exit(f"{name} の入力項目が一致しません。")
+
+
+def connected_tools(agent: dict, key: str, *, check_headers: bool = True, custom: bool = False) -> dict[str, str]:
     connected = {}
     for tool_id in agent_prompt(agent).get("tool_ids") or []:
         config = send("GET", f"tools/{tool_id}", None, key).get("tool_config") or {}
         name = config.get("name")
-        if name not in TOOLS:
+        if name not in TOOLS and name not in OLD_SLOTS:
             continue
-        if config.get("type") != "client" or name in connected:
-            sys.exit(f"{name} の接続先を一意の client tool に特定できない。")
+        kind = "client" if name in OLD_SLOTS else TOOLS[name]["type"]
+        if config.get("type") != kind or name in connected:
+            sys.exit(f"{name} の接続先を一意の {kind} tool に特定できません。")
+        if kind == "webhook":
+            check_webhook(name, config, headers=check_headers)
+        if name == "note_item" and not custom and "candidateId" in (config.get("parameters") or {}).get("properties", {}):
+            sys.exit("Custom LLM 専用の note_item を通常の通話用には変更できません。")
         connected[name] = tool_id
     return connected
 
 
-def workspace_tool_id(name: str, key: str, checked: bool = False) -> str | None:
+def workspace_tool_id(name: str, key: str, checked: bool = False, *, check_headers: bool = True) -> str | None:
+    kind = TOOLS[name]["type"]
     matches = set()
-    for tool in listed("tools", key, types="client", search=name):
+    for tool in listed("tools", key, types=kind, search=name):
         config = tool.get("tool_config") or {}
+        if config.get("name") != name or config.get("type") != kind:
+            continue
         if name == "note_item" and ("candidateId" in (config.get("parameters") or {}).get("properties", {})) != checked:
             continue
-        if config.get("name") == name and config.get("type") == "client":
-            matches.add(tool["id"])
+        if kind == "webhook":
+            check_webhook(name, config, headers=check_headers)
+        matches.add(tool["id"])
     return only(matches, name)
 
 
@@ -338,13 +382,15 @@ def sync_tools(key: str, mode: Mode, *, update_agent: dict | None = None) -> lis
             sys.exit("道具の登録状況が指定と違います。--brain-plan で確かめてください。")
         return [mode.note]
     agent = update_agent or {}
-    ids = list(agent_prompt(agent).get("tool_ids") or [])
-    connected = connected_tools(agent, key)
-    targets = {name: connected.get(name) or workspace_tool_id(name, key) for name in TOOLS}
+    rewrite = update_agent is not None and not mode.summary
+    connected = connected_tools(agent, key, check_headers=not rewrite)
+    retired = {connected[name] for name in OLD_SLOTS if name in connected}
+    ids = [tool_id for tool_id in agent_prompt(agent).get("tool_ids") or [] if tool_id not in retired]
+    targets = {name: connected.get(name) or workspace_tool_id(name, key, check_headers=not rewrite) for name in TOOLS}
     for name, tool_id in targets.items():
         tool = TOOLS[name]
         if tool_id:
-            if update_agent is not None and not mode.summary:
+            if rewrite:
                 send("PATCH", f"tools/{tool_id}", {"tool_config": tool}, key)
         else:
             tool_id = post("tools", {"tool_config": tool}, key).get("id")
@@ -384,7 +430,9 @@ def check_settings(agent: dict, *, tools_key: str | None = None, mode: Mode = Mo
         if config.get("conversation", {}).get("max_duration_seconds") != (45 if mode.short else 600):
             sys.exit("通話の上限が一致しない。")
     if tools_key is not None:
-        connected = connected_tools(agent, tools_key)
+        connected = connected_tools(agent, tools_key, custom=bool(mode.custom))
+        if OLD_SLOTS.intersection(connected):
+            sys.exit("古い空き時間の道具が接続されたままです。")
         missing = [name for name in (["note_item"] if mode.custom else TOOLS) if name not in connected]
         if missing:
             sys.exit("エージェントにつながっていない道具: " + "、".join(missing))
@@ -392,12 +440,22 @@ def check_settings(agent: dict, *, tools_key: str | None = None, mode: Mode = Mo
             note = send("GET", f'tools/{connected["note_item"]}', None, tools_key)["tool_config"]
             if "candidateId" not in note.get("parameters", {}).get("properties", {}):
                 sys.exit("note_item に candidateId がありません。")
+        else:
+            config = agent["conversation_config"]["agent"]
+            defaults = (config.get("dynamic_variables") or {}).get("dynamic_variable_placeholders") or {}
+            if any(defaults.get(key) != "" for key in (*TOOL_VARIABLES, "call_brief")):
+                sys.exit("通話の認証と用件書の変数が空の初期値になっていません。")
+            if config.get("first_message") != "{{opening_line}}" or prompt.get("prompt") != prompt_settings(True, mode)["prompt"]:
+                sys.exit("通話の最初のひと言か台本が一致しません。")
 
 
 def update(agent_id: str, key: str, with_prompt: bool, mode: Mode = Mode()) -> None:
     config = speech_config(mode) if with_prompt else {"agent": {"prompt": prompt_settings(False)}}
     if with_prompt:
         agent = send("GET", f"agents/{agent_id}", None, key)
+        current_voice = (agent.get("conversation_config", {}).get("tts") or {}).get("voice_id")
+        if current_voice and not os.environ.get("FELSMATA_VOICE_ID"):
+            config["tts"]["voice_id"] = current_voice
         config["agent"]["prompt"]["tool_ids"] = sync_tools(key, mode, update_agent=agent)
     body = {"platform_settings": mode.platform(), "conversation_config": config}
     send("PATCH", f"agents/{agent_id}", body, key)
