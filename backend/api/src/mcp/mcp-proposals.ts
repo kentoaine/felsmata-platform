@@ -47,20 +47,20 @@ const contextRow = profileRow.pick({ ai_consent_version: true, ai_consent_at: tr
   titles: z.string().array(), cached: cacheRow.array(),
 });
 
-async function proposalQueries({ db, tokenHash, env, reserveQueries }: McpContext, inputs: string[]) {
+export async function proposalQueries({ db, tokenHash, env, reserveQueries }: McpContext, inputs: string[]) {
   if (!env.SARASHINA_API_KEY?.trim()) return;
   const titles = new Set(inputs.map(titleKey).filter(taskContent));
   if (!titles.size) return;
   return withinDeadline(5000, async signal => {
     const context = await db.rpc("fm_mcp_proposal_context", {
-      p_token_hash: tokenHash, p_model: EMBEDDING_MODEL, p_titles: [...titles],
+      p_token_hash: tokenHash, p_model: EMBEDDING_MODEL, p_titles: [...titles].slice(0, 10),
     }, contextRow.nullable(), signal);
     if (!context || !hasAIConsent(context)) return;
     for (const text of context.titles) {
       const title = titleKey(text);
       if (taskContent(title)) titles.add(title);
     }
-    const queries = await hashQueries([...titles]);
+    const queries = await hashQueries([...titles].slice(0, 128));
     const authorized = MCP_PROPOSAL_EMBEDDING_VERSIONS.includes(context.ai_consent_version ?? "");
     const values = authorized ? await embedMissingQueries(env, queries, context.cached, signal, reserveQueries) : [];
     return { model: EMBEDDING_MODEL, hashes: queries.map(q => q.hash), values };

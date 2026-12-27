@@ -1,42 +1,43 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { questionKey } from "../mcp/agent-introduction";
 import { hasStoredAIConsent } from "../ai/ai-consent";
 import { isMaskedText } from "../ai/personal-data";
 import type { AppEnv } from "../auth";
 import { contextBasis, routine } from "../memory/context-items";
 import { noStore, validate } from "../groups/group-http";
 import { HttpError } from "../http";
+import { introductionField } from "../mcp/introduction-items";
+import { questionKey } from "../mcp/introduction-reading";
 import { introductionSpeech } from "../mcp/introduction-speech";
 import { linkClient } from "../mcp/oauth";
-import { indexAfterSave } from "../memory/memory-background";
 import { localPreference } from "../memory/memory-intake";
 import { compact, spokenDays, spokenWindow, unclear } from "../planning/placement-rule";
-import { oneTask } from "../tasks/task-data";
-import { decomposeTaskTree } from "../tasks/task-decomposition";
 
 const path = "/mcp/introductions";
 const param = z.object({ id: z.uuid() });
 const start = z.strictObject({
   connectionId: z.uuid(),
-  questions: questionKey.array().min(1).max(5).refine(keys => new Set(keys).size === keys.length),
+  questions: questionKey.array().min(1).max(8).refine(keys => new Set(keys).size === keys.length),
   followUp: z.boolean().optional(),
 });
-const text = z.string().min(1).max(240).refine(value => !/\p{Cs}/u.test(value) && Array.from(value).length <= 120);
+const text = introductionField(120).min(1);
 const selection = z.strictObject({ item: z.uuid(), text: text.optional() });
 const decision = selection.extend({ accept: z.boolean() });
 const speech = z.union([z.strictObject({ question: questionKey }), selection]);
 const failure = z.object({ error: z.enum(["inactive", "conflict", "invalid", "insufficient_scope"]) });
 const entry = z.object({
   id: z.uuid(), text, basis: contextBasis, evidence: z.string().nullable(), due_on: z.iso.date().nullable(),
+  project: introductionField(60).min(1).nullish(),
   answer: z.enum(["pending", "accepted", "declined", "exists"]), masked: z.boolean(), created_task: z.uuid().nullable(),
 });
+const turnState = z.enum(["asked", "answered"]);
 const conversation = z.object({
   id: z.uuid(), phase: z.enum(["waiting", "talking", "review", "done"]), expires_at: z.iso.datetime({ offset: true }),
   client: linkClient, source_label: z.string().min(1),
   turns: z.object({
-    question: questionKey, ask: z.string().min(1), state: z.enum(["asked", "answered"]), items: entry.array().max(3),
-  }).array().max(5),
+    question: questionKey, ask: z.string().min(1), state: turnState, items: entry.array().max(12),
+    follow_ups: z.object({ ask: z.string().min(1), state: turnState }).array().max(3).optional(),
+  }).array().max(8),
 });
 const result = z.union([failure, conversation]).nullable();
 type Conversation = z.infer<typeof conversation>;
@@ -129,23 +130,7 @@ async function decide(c: Context<AppEnv>, id: string, input: z.infer<typeof deci
   if (changed.text !== value || changed.answer === "pending" || (changed.answer === "declined") === input.accept) {
     throw new HttpError(409, "introduction_changed");
   }
-  if (question !== "tasks" || changed.answer !== "accepted" || !changed.created_task) {
-    return showConversation(c, data);
-  }
-  const approved = (current: Conversation) => current.turns.some(turn => turn.question === "tasks" && turn.items.some(row =>
-    row.id === item.id && row.answer === "accepted" && row.created_task === changed.created_task && row.text === value));
-  const task = await consent(c) ? await oneTask(c.var.db, changed.created_task).catch(() => null) : null;
-  if (task?.status === "open" && task.source === "mcp" && task.decompose_failed && task.title === value) {
-    const allowGeneration = async () => {
-      const current = await readConversation(c, id).catch(() => null);
-      return !!current && approved(current) && await consent(c);
-    };
-    indexAfterSave(c, task.id);
-    await decomposeTaskTree(c.var.db, c.env, task, { allowGeneration }).catch(() => false);
-  }
-  const current = await readConversation(c, id);
-  if (!approved(current)) throw new HttpError(409, "introduction_changed");
-  return showConversation(c, current);
+  return showConversation(c, data);
 }
 
 export const agentIntroductions = new Hono<AppEnv>()
