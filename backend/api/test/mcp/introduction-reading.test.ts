@@ -114,6 +114,14 @@ it("締切の不一致は照合結果だけに使い、接続したAIから直�
   expect(writes[0]?.p_items).toEqual([{ ...user, text: "見本を配る", masked: false }]);
 });
 
+it("1文字の呼び名を含む用件は本文も所属も変えない", async () => {
+  const { answer, writes } = conversation({ ...prepared, display_name: "の" });
+  await answer("tasks", "星の図：教材の表紙の色を決める", user);
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "教材の表紙の色を決める", project: "星の図", masked: false },
+  ]);
+});
+
 it("本人が明言した日だけを使い、複数の用件、進み具合、プロジェクトを保つ", async () => {
   const shared = { ...user, progress: null, project: "星図", due_on: "2028-03-04" };
   const { answer, model, writes } = conversation({ ...prepared, ...consent }, [

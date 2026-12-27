@@ -1,5 +1,14 @@
 import { expect, it } from "vitest";
-import { containsPersonalData, isMaskedText, maskPersonalData } from "../../src/ai/personal-data";
+import { containsPersonalData, isMaskedText, maskDisplayName, maskPersonalData } from "../../src/ai/personal-data";
+
+it.each(["の", "K", "　の ", "の\u200b", "🌱", "👩‍💻", "㌔"])("呼び名が1文字なら同じ文字を本文に残す %#", name => {
+  const text = "Kの資料の表紙に🌱と👩‍💻と㌔を使う";
+  expect(maskDisplayName(text, name)).toBe(text);
+});
+
+it("2文字以上の呼び名は間に空白があっても伏せる", () => {
+  expect(maskDisplayName("図 版の資料を直す", "図版")).toBe("[伏字]の資料を直す");
+});
 
 it.each(["先生", "教授", "准教授", "助教", "講師", "部長", "課長", "社長", "係長", "先輩", "店長"])(
   "敬称の付いた宛先は氏名だけを伏せる %#", title => {

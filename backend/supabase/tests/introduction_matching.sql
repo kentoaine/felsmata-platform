@@ -60,9 +60,61 @@ begin
   if items#>>'{0,created_task}' is distinct from candidate::text or items#>'{0,due_on}' is distinct from 'null'::jsonb
     or items#>'{1,due_on}' is distinct from 'null'::jsonb or items#>>'{2,due_on}' is distinct from '2028-03-08'
     or (select count(*) from public.fm_tasks) <> 4 then raise exception '対話を閉じた後に締切が復活したか、所属が混ざった'; end if;
+  perform public.fm_close_introduction(sid);
   reset role;
   if (select count(*) from fm_private.dialogue_candidates where due_conflict) <> 2
     then raise exception '不一致を候補に残さなかった'; end if;
+end $$;
+
+do $$
+declare
+  k text := md5('matching');
+  sid uuid;
+  items jsonb;
+  reply jsonb;
+  dropped jsonb := '{"invalid":0,"duplicate":0}';
+begin
+  set local role authenticated;
+  sid := (public.fm_begin_introduction(k::uuid,array['projects','people','tasks'],false)->>'id')::uuid;
+  set local role anon;
+  perform public.fm_mcp_get_introduction(k);
+  set local role service_role;
+  items := '[{"text":"教材制作","basis":"user_said","masked":false,"project":"星図"},
+    {"text":"作図を担当","basis":"user_said","masked":false,"project":"星 図"},
+    {"text":"広報を担当","basis":"user_said","masked":false,"project":"展示"}]';
+  perform public.fm_mcp_answer_introduction(k,sid,'projects',items,dropped);
+  perform public.fm_mcp_answer_introduction(k,sid,'people','[]',dropped);
+  items := '[{"text":"表紙を描く","project":"図録","basis":"user_said","masked":false,"due_conflict":true}]';
+  reply := public.fm_mcp_answer_introduction(k,sid,'tasks',items,dropped);
+  for n in 1..3 loop
+    if (reply#>>'{next,follow_up}')::int is distinct from n
+      or coalesce(position((array['「星図」','ここまでに出ていない','「展示」'])[n] in reply#>>'{next,text}'),0) = 0
+      then raise exception '深掘りが所属ごとに1回になっていないか、通話で聞く締切を再度聞いた %',n; end if;
+    reply := public.fm_mcp_answer_introduction(k,sid,'tasks','[]',dropped,n,repeat(md5('answer-'||n),2),null);
+  end loop;
+  if reply->>'remaining' is distinct from '0' then raise exception '3問以内に深掘りが終わらなかった'; end if;
+  set local role authenticated;
+  perform public.fm_close_introduction(sid);
+  sid := (public.fm_begin_introduction(k::uuid,array['people','tasks'],false)->>'id')::uuid;
+  set local role anon;
+  perform public.fm_mcp_get_introduction(k);
+  set local role service_role;
+  perform public.fm_mcp_answer_introduction(k,sid,'people','[]',dropped);
+  items := '[{"text":"原稿を書く","project":"星図","basis":"user_said","masked":false},
+    {"text":"原稿を書く","project":"展示","basis":"user_said","masked":false},
+    {"text":"便箋を買う","basis":"user_said","masked":false,"due_on":"2028-03-03"}]';
+  reply := public.fm_mcp_answer_introduction(k,sid,'tasks',items,dropped);
+  for n in 1..2 loop
+    if coalesce(position((array['星図','展示'])[n] in reply#>>'{next,text}'),0) = 0
+      then raise exception '同じ題名の締切の問いを所属で区別できない'; end if;
+    items := jsonb_build_array(jsonb_build_object('text','原稿を書く','basis','user_said','masked',false,'due_on','2028-03-0'||n));
+    reply := public.fm_mcp_answer_introduction(k,sid,'tasks',items,dropped,n,repeat(md5('due-'||n),2),null);
+  end loop;
+  set local role authenticated;
+  items := public.fm_read_introduction(sid)#>'{turns,1,items}';
+  if items#>>'{0,due_on}' is distinct from '2028-03-01' or items#>>'{1,due_on}' is distinct from '2028-03-02'
+    then raise exception '同じ題名の締切の答えが所属とずれた'; end if;
+  reset role;
 end $$;
 
 do $$

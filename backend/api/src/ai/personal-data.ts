@@ -277,9 +277,11 @@ export function privateValueCheckFor(...inputs: string[]) {
   return (value: string) => inspect(value, (text, compact) => hasPrivateValue(text, compact) || copied.test(text));
 }
 
+const displayCharacters = new Intl.Segmenter("ja", { granularity: "grapheme" });
+
 export function maskDisplayName(input: string, displayName: string) {
   const name = displayName.normalize("NFKC").replace(invisible, "").replace(/\s+/gu, "");
-  if (!name) return input;
+  if (Array.from(name).length < 2 || Array.from(displayCharacters.segment(displayName.trim())).length < 2) return input;
   const normalized = input.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "");
   const literal = Array.from(name, regexLiteral).join("\\s*");
   const masked = normalized.replace(new RegExp(literal, "giu"), "[伏字]");

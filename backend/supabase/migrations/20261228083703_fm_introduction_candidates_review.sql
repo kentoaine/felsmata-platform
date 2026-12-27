@@ -251,6 +251,35 @@ begin
 end
 $$;
 
+create or replace function fm_private.dialogue_follow_ups(d fm_private.dialogues) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  with items as (
+    select * from fm_private.dialogue_items where dialogue_id = d.id and answer <> 'declined'
+  ), tasks as (select * from items where question = 'tasks'),
+  projects as (
+    select distinct on (fm_private.mcp_title_key(project)) project,position
+      from items where question = 'projects' and project is not null
+      order by fm_private.mcp_title_key(project),position
+  ), gaps as (
+    select 1 priority, position, jsonb_build_object('task',id,'ask',coalesce('「' || project || '」で','')
+      || '「' || statement || '」の締切は分かる？ 本人が明言した年月日だけ教えて。') prompt
+      from tasks where due_on is null and not due_conflict
+    union all
+    select 2, position, jsonb_build_object('project',project,'ask','「' || project || '」で本人がやることは？ 締切や進み具合は？')
+      from projects p where not exists (
+        select from tasks t where fm_private.mcp_title_key(t.project) = fm_private.mcp_title_key(p.project))
+    union all
+    select 3, 1, jsonb_build_object('ask','ここまでに出ていない用件は？ プロジェクトに属さないものも教えて。')
+      where not exists (select from tasks where project is null)
+  )
+  select coalesce(jsonb_agg(prompt order by n,priority),'[]') from (
+    select prompt, priority, row_number() over (partition by priority order by position) n from gaps
+      where fm_private.dialogue_limit(d.questions) = 12 and 'tasks' = any(d.questions)
+        and (priority = 1 or (select count(*) from tasks) < 12)
+      order by n,priority limit 3
+  ) ranked
+$$;
+
 create or replace function public.fm_mcp_answer_introduction(
   p_token_hash text,p_id uuid,p_question text,p_items jsonb,p_dropped jsonb,p_follow_up int,p_digest text,p_queries jsonb
 ) returns jsonb
