@@ -80,6 +80,7 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
       deliverable: clean(detail?.brief?.deliverable), dueAt: task.due_at ?? undefined,
       plannedAt: "planned_at" in task ? task.planned_at ?? undefined : undefined, preparation: prep(null), actions, paused,
       started: first ? input.started?.has(first) : undefined,
+      needsOutline: task.status === "open" && "fm_task_steps" in task && !task.fm_task_nodes?.length && !task.fm_task_steps.length,
     });
   }
   return result;

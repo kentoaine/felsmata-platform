@@ -34,6 +34,7 @@ export interface BriefTask {
   plannedAt?: string;
   paused?: boolean;
   started?: boolean;
+  needsOutline?: boolean;
   actions: { id: string; title: string; parent?: string; doneWhen?: string; preparation?: string; progress?: number }[];
 }
 
