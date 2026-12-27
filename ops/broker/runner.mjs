@@ -28,7 +28,7 @@ const summaries = {
   "db:migrate-apply": "ローカル DB テスト後に未適用の SQL を順に実行する",
   "worker:deploy-api": "検査と dry-run 後に API を更新し、health と未認証通話を検証する。失敗時は前版を復旧する",
   "worker:deploy-web": "公開設定でビルドし CSP を検証して WEB を更新する。失敗時は前版を復旧する",
-  "agent:sync-elevenlabs": "設定済みエージェントの通話モデルと認証・記録の設定を同期し、withPrompt 指定時は指示文と note_item、check_slot、find_slots を同期する。同名の道具は更新し、不足分は作成して接続する",
+  "agent:sync-elevenlabs": "設定済みエージェントの通話モデルと認証・記録の設定を同期する。withPrompt 指定時は、指示文、最初のひと言、動的変数の初期値、読み上げ（モデル・安定度・速さ）と応答の間の設定を上書きし、道具の note_item（client）と find_times、check_change、task_detail（webhook）を同期する。webhook の宛先は、このリポジトリの backend/api を配信している自前の Cloudflare Worker（felsmata-api）の /v1/call-tools で、通話ごとの印を動的変数からヘッダーに入れる。同名の道具は更新し、不足分は作成して接続する。古い check_slot と find_slots はエージェントから外すだけで、削除しない。声の ID は今の値を保つ",
   "agent:sync-call-brain": "ElevenLabs への書き込みは、plan の各行の request がすべて。request が null の行には書かない。plan に無い秘密・道具・エージェントには書かず、削除もしない。秘密の値は Keychain の CALL_BRAIN_SECRET。道具は、通話中の合意を受け取る client tool。エージェントの Custom LLM の宛先は brainUrl で、応答が無いときの予備は ElevenLabs が提供するモデル。brainUrl は、このリポジトリの backend/api を配信している自前の Cloudflare Worker（felsmata-api）の /v1。各書き込みの直前に ElevenLabs の一覧を読み直し、対象の状況が plan の id と違えば、その書き込みをせずに止まる。エージェントは書いたあと GET で読み返し、設定が違えば失敗で終わる。既存の通話エージェント（ELEVENLABS_AGENT_ID）は対象外。鍵の値は子プロセスの標準入力だけで渡す"
 };
 const brainPlanSummary = "ElevenLabs の秘密・道具・エージェントの一覧を読み取り、決まった名前に一致するものの ID を調べる。読み取りのみで、何も変更しない";
