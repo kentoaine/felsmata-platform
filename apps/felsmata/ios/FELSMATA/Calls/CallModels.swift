@@ -16,13 +16,15 @@ struct CallStartInput: Encodable {
     var invitation: CallInvitation?
 
     private enum CodingKeys: String, CodingKey {
-        case kind, localMemories, personalFacts, eventTitles, supportsCallBrain, shortCallKind, actionId, taskId
+        case kind, localMemories, personalFacts, eventTitles, supportsCallBrain, supportsTaskDecisions, shortCallKind, actionId, taskId
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(kind, forKey: .kind)
         try container.encode(true, forKey: .supportsCallBrain)
+        // 確認画面が候補の採否を出せる端末だけに、サーバーは候補を確かめる通話をさせる。
+        try container.encode(true, forKey: .supportsTaskDecisions)
         if let invitation, invitation.shortCall != .unknown {
             try container.encodeIfPresent(invitation.shortCall, forKey: .shortCallKind)
             try container.encodeIfPresent(invitation.actionID, forKey: .actionId)
