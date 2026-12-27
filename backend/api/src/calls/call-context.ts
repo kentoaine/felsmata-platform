@@ -260,14 +260,13 @@ export function buildCallVariables(input: CallContextInput, prepared?: { brief: 
   const questionText = material.singleQuestion;
   const options = question && questionText ? question.options.filter(({ label, outcome }) => text.canShare(label) && text.canShare(outcome)) : [];
   const { next } = plan.decision;
-  const evening = prepared && input.kind === "evening";
-  const block = !evening && !questionText && "block" in next && !declined.has(next.block.actionId) && !input.pausedTasks?.has(next.block.taskId)
+  const block = !prepared && !questionText && "block" in next && !declined.has(next.block.actionId) && !input.pausedTasks?.has(next.block.taskId)
     ? next.block : undefined;
   let nextAction = "なし";
   let proposed = "なし";
-  const tomorrow = evening && brief.offers[0];
-  if (tomorrow) {
-    proposed = nextAction = text.subject(tomorrow.title) + "、" + tomorrow.spoken;
+  const offer = brief.offers[0];
+  if (offer) {
+    proposed = nextAction = text.subject(offer.title) + "、" + offer.spoken;
   } else if (block) {
     const minutes = String((block.end - block.start) / 60_000) + "分";
     const title = text.subject(block.title);
@@ -319,7 +318,7 @@ export function buildCallVariables(input: CallContextInput, prepared?: { brief: 
         const count = knownActionCount(task, actions) ? `残り${String(actions.length)}個` : "量は未確認";
         const note = actionNote(task, action.id, hasAIConsent(input.profile));
         const goal = task.goal && text.canShare(task.goal) ? `、ゴール: ${task.goal}` : "";
-        const step = block?.actionId === action.id ? "次は" : "未完了の作業";
+        const step = (offer?.actionId ?? block?.actionId) === action.id ? "次は" : "未完了の作業";
         return `${title}（${agreed}${due}、${count}、${step}${text.subject(action.title)}${note}${forecast}${goal}）`;
       }).join(" / ")
       : "登録されたタスクはない",

@@ -3,6 +3,7 @@ import { AI_CONSENT_VERSION, hasAIConsent } from "../../ai/ai-consent";
 import type { CallContextInput, CallVariables } from "../call-context";
 import { buildCallBrief, type BriefInput, type CallBrief } from "../brief/call-brief";
 import { briefMaterial, safeForCall } from "../brief/material";
+import { verifiedProjection } from "../brief/offers";
 import { beforeEvent, type EarlierPlacement, type ShortCallKind, summarizeCall } from "./call-brain-context";
 import { checkedPlan, type CallTarget, type CheckedPlan } from "./call-brain-plan";
 import type { CallProjection } from "../../planning/day-plan";
@@ -92,7 +93,8 @@ export function prepareCall(input: CallContextInput, args: {
   const safe = safeForCall(input);
   const title = (text: string) => safe(text) ? text : "作業";
   const history = args.history?.map(row => ({ ...row, step: row.step && { title: title(row.step.title) } }));
-  const projection = source && safeProjection(source, title);
+  const clean = source && safeProjection(source, title);
+  const projection = kind === "evening" ? verifiedProjection(clean, true) : clean;
   const checked = projection && (custom || args.short === "at_risk" || target) ? checkedPlan(projection, target) : undefined;
   const short = checked?.target && "taskId" in checked.target ? "at_risk" : args.short;
   const topic = topicFor(input, target, checked);

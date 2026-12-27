@@ -104,7 +104,24 @@ it.each([true, false])("開始時に全案の作業と行動を通話に記録�
   expect(brief.offers).toEqual(offers.map(({ id, spoken }) => ({ task: "t1", id, spoken })));
   expect(variables.call_brief).not.toContain(task.id);
   expect(variables.call_brief).not.toContain(node.id);
+  expect(variables.proposed_plan).toContain(offers[0]?.spoken);
+  expect(variables.next_action).toContain(offers[0]?.spoken);
   expect(variables).toMatchObject({ question_options: "[]", user_name: "", call_kind: "manual" });
+});
+
+it("今夜に空きがあっても、画面の要約と従来の台本に明日以降の案だけを渡す", async () => {
+  const { task } = server();
+  task.due_at = "2026-12-08T18:00:00+09:00";
+  const { brief, variables } = await read({ kind: "evening", now: instant("18:00"),
+    future: { through: "2026-12-09", calendarChecked: true, busy: [] } });
+  expect(brief.offers[0]?.spoken).toMatch(/^明日/u);
+  expect(variables.verified_plan_summary).toMatch(/明日以降.*下書き/u);
+  expect(variables.verified_plan_summary).not.toContain("今日の案");
+  expect(variables.next_action).toContain(brief.offers[0]?.spoken);
+  const unchecked = await read({ kind: "evening", now: instant("18:00") });
+  expect(unchecked.brief.offers).toEqual([]);
+  expect(unchecked.variables.verified_plan_summary).not.toContain("下書き");
+  expect(unchecked.variables.proposed_plan).toBe("なし");
 });
 
 it("project 列をまだ読めない DB でも候補、締切とゴールを使える", async () => {

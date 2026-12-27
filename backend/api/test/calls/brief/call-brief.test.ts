@@ -98,6 +98,31 @@ it("夜は今夜の空きがあっても明日以降に置き直し、各日の�
   expect(buildCallBrief({ ...input, kind: "evening" }).offers).toEqual([]);
 });
 
+it("夜に進み具合を聞くのは今日の予定で記録のない行動だけ。分割や取り下げは件数に足さない", async () => {
+  const { input, work } = await scene("18:00");
+  const recorded = work.actions[0];
+  assert(recorded);
+  recorded.progress = 50;
+  const unknown = { id: crypto.randomUUID(), title: "案内を印刷する" };
+  work.actions.push(unknown);
+  const history = [recorded, unknown, unknown].map(a => ({
+    task_id: work.id, step_id: a.id, outcome: "pending" as const, done_at: null,
+  }));
+  const brief = buildCallBrief({ ...input, kind: "evening", history: [
+    ...history, { task_id: work.id, step_id: crypto.randomUUID(), outcome: "dropped", done_at: null },
+  ] });
+  expect(brief.opening).toMatch(/予定2件.*案内を印刷する.*どこまで進んだ/u);
+  expect(brief.unknowns.join(" ")).not.toContain(recorded.title);
+  expect(brief.background.join(" ")).toContain("記録50%");
+});
+
+it("予定の延長は開始の遅い予定ではなく、最後に終わった一件だけを確かめる", async () => {
+  const { input } = await scene("12:05");
+  const events = [...input.events, { start: Date.parse(instant("11:20")), end: Date.parse(instant("11:45")), title: "設営" }];
+  const brief = buildCallBrief({ ...input, events, kind: "checkin" });
+  expect(brief.opening).toBe("ひとつ前の予定は12時までやったね。まだ延びとる？");
+});
+
 it("検査に落ちた配置、見送り中の作業、予定の無い日の架空の用件を口にしない", async () => {
   const { input, work, projection } = await scene();
   work.paused = true;
