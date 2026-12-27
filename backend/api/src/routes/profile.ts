@@ -2,7 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { planDateFor } from "@felsmata/rhythm";
-import { AI_CONSENT_VERSION } from "../ai/ai-consent";
+import { aiConsentVersion } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
 import type { Env } from "../env";
 import { HttpError } from "../http";
@@ -15,7 +15,7 @@ import { callSettings, loadProfile } from "../profile-data";
 const source = z.enum(["oura", "apple"]);
 const profilePatch = z.object({
   aiConsent: z.discriminatedUnion("enabled", [
-    z.strictObject({ enabled: z.literal(true), version: z.literal(AI_CONSENT_VERSION) }),
+    z.strictObject({ enabled: z.literal(true), version: aiConsentVersion }),
     z.object({ enabled: z.literal(false) }),
   ]).optional(),
   displayName: z.string().trim().max(40).optional(),

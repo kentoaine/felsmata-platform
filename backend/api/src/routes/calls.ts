@@ -1,7 +1,7 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { hasAIConsent } from "../ai/ai-consent";
+import { AI_CONSENT_VERSION, grantedAIVersion } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
 import { callPrompt } from "../calls/call-day-answer";
 import { buildCallVariables, legacyQuestion } from "../calls/call-context";
@@ -54,11 +54,10 @@ export const calls = new Hono<AppEnv>()
     if (!result.success) return c.json({ error: "invalid_input" }, 400);
   }), async (c) => {
     const db = c.var.db;
-    const { personalFacts, eventTitles, ...input } = c.req.valid("json");
+    const { personalFacts: facts, eventTitles: titles, ...input } = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
     const supported = input.supportsCallBrain;
     const short = shortKind(input.kind, input.shortCallKind);
-    const legacyQuestionCall = !supported && input.kind !== "intake" && !personalFacts.length && !eventTitles.length;
     const credential = (agent: string) => elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(agent)}`, z.object({ token: z.string() }));
     const [today, categories, recent, memories, taskWeights, legacy, subjects] = await Promise.all([
       todaysPlan(db, c.env, c.var.user.userId, input, "call"),
@@ -71,7 +70,11 @@ export const calls = new Hono<AppEnv>()
     ]);
     const { slotContext, assignments, profile, selection, callProjection, ...context } = today;
     const { plan, tasks } = context;
-    const voice = callAgent(c.env, supported, !!short, input.kind !== "intake" && hasAIConsent(profile));
+    const version = grantedAIVersion(profile);
+    const personalFacts = version === AI_CONSENT_VERSION ? facts : [];
+    const eventTitles = version === AI_CONSENT_VERSION ? titles : [];
+    const legacyQuestionCall = !supported && input.kind !== "intake" && !personalFacts.length && !eventTitles.length;
+    const voice = callAgent(c.env, supported, !!short, input.kind === "intake" ? undefined : version);
     const checkStarted = input.kind === "manual" && tasks.some(t => t.planned_at && Date.parse(t.planned_at) < Date.parse(nowIso));
     const [token, history, target, started] = await Promise.all([
       legacy ?? credential(voice.agent),
@@ -117,11 +120,11 @@ export const calls = new Hono<AppEnv>()
     const variables = buildCallVariables(contextWithKnown, { brief, material });
     const callBrainToken = voice.custom ? await startBrain(c.env, c.var.user.userId, call.id, prepared) : undefined;
     const toolToken = !callBrainToken && c.env.CALL_BRAIN ? await startBrain(c.env, c.var.user.userId, call.id, prepared, {
-      material: toolMaterial(material), accessToken: c.var.user.accessToken, consent: hasAIConsent(profile),
+      material: toolMaterial(material), accessToken: c.var.user.accessToken, consent: !!version,
     }) : undefined;
     const voiceData = supported ? voiceVariables(variables, prepared, !!callBrainToken) : variables;
     const conversation = voice.custom && !callBrainToken
-      ? await credential(callAgent(c.env, true, !!short, false).agent) : token;
+      ? await credential(callAgent(c.env, true, !!short).agent) : token;
     return c.json({
       callId: call.id,
       conversationToken: conversation.token,

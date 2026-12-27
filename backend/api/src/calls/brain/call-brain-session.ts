@@ -1,5 +1,5 @@
 import type { DayDecision, EngineInput, Placed } from "@felsmata/rhythm";
-import { AI_CONSENT_VERSION, hasAIConsent } from "../../ai/ai-consent";
+import { grantedAIVersion } from "../../ai/ai-consent";
 import type { CallContextInput, CallVariables } from "../call-context";
 import { buildCallBrief, type BriefInput, type CallBrief } from "../brief/call-brief";
 import { briefMaterial, safeForCall } from "../brief/material";
@@ -118,7 +118,7 @@ export function prepareCall(input: CallContextInput, args: {
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
   const prepared: PreparedCall = {
     kind, short, topic, summary, opening: brief.opening, known: [...new Set(approved)].slice(0, 64), plan,
-    consentVersion: custom && hasAIConsent(input.profile) ? AI_CONSENT_VERSION : undefined,
+    consentVersion: custom ? grantedAIVersion(input.profile) : undefined,
     tasks: plan?.engine.tasks.map(({ id }) => {
       const task = tasks.get(id);
       return { id, title: task && (!target || id === plan.focus) ? title(task.title) : "作業", updated: task?.updated_at };

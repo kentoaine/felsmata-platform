@@ -63,13 +63,14 @@ begin
     then raise exception '分解の類似順で場所・時間帯の記憶が枠を占めた'; end if;
   if exists (select from fm_related_task_memories(array[task],'{}',model,2) m where to_jsonb(m) ? 'embedding')
     then raise exception '検索にベクトルが含まれる'; end if;
+  update fm_profiles set ai_consent_version = 'ai-v3';
   insert into fm_query_embeddings(text_hash,model,embedding) values (repeat('b',64),model,y);
   if (select body from fm_related_task_memories('{}',array[repeat('b',64)],model,1)) is distinct from '資料14'
     or exists (select from fm_related_task_memories('{}',array[repeat('b',64)],'previous',5))
     then raise exception '予定名のキャッシュかモデルが違う'; end if;
   set local role service_role;
   job := fm_claim_memory_rank(null,task);
-  if job->>'task_status' is distinct from 'open'
+  if job->>'ai_consent_version' is distinct from 'ai-v3' or job->>'task_status' is distinct from 'open'
     or jsonb_array_length(job->'candidates') is distinct from 12 or job#>>'{candidates,0,body}' <> '資料1'
     or job#>>'{candidates,11,body}' <> '資料12' or fm_claim_memory_rank(u,task) is not null
     then raise exception '1段目の候補・二重取得'; end if;
@@ -133,6 +134,10 @@ begin
   set local role authenticated;
   update fm_profiles set ai_consent_version = null, ai_consent_at = null;
   if exists (select from fm_related_task_memories(array[inbox],'{}',model,5)) then raise exception '同意撤回後の検索'; end if;
+  begin
+    insert into fm_query_embeddings(text_hash,model,embedding) values (repeat('c',64),model,y);
+    raise exception '同意撤回後に検索用キャッシュを書き込めた';
+  exception when insufficient_privilege then null; end;
   set local role service_role;
   if job->>'ticket' is null or fm_finish_memory_rank((job->>'ticket')::uuid,scores)
     or fm_claim_embedding(u,task) is not null then raise exception '同意撤回後の保存と送信'; end if;

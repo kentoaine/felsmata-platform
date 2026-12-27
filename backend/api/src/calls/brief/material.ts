@@ -1,6 +1,6 @@
 import { localIso, localMinuteOfDay } from "@felsmata/rhythm";
 import { z } from "zod";
-import { hasAIConsent } from "../../ai/ai-consent";
+import { AI_CONSENT_VERSION, grantedAIVersion } from "../../ai/ai-consent";
 import { canSendToSarashina } from "../../ai/sarashina";
 import { PLACE_KIND_LABEL } from "./phrases";
 import { canQuoteTask, clockTime } from "../../planning/question-text";
@@ -93,9 +93,10 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
 export function briefMaterial(input: CallContextInput, options: Pick<BriefInput, "projection" | "history" | "short" | "focus" | "actionId" | "inactive" | "singleQuestion"> = {}): BriefInput {
   const { plan, timeZone, kind } = input;
   const now = Date.parse(input.now);
-  const consent = hasAIConsent(input.profile);
+  const version = grantedAIVersion(input.profile);
+  const consent = !!version;
   const safe = safeForCall(input);
-  const events = schedule(input, consent);
+  const events = schedule(input, version === AI_CONSENT_VERSION);
   const tasks = taskMaterials(input, safe, consent).filter(t => options.inactive
     ? typeof options.inactive !== "string" && t.id === options.inactive.taskId : !options.focus || t.id === options.focus);
   const at = (time: string | number) => clockTime(localMinuteOfDay(typeof time === "number" ? time : Date.parse(time), timeZone));
@@ -104,7 +105,9 @@ export function briefMaterial(input: CallContextInput, options: Pick<BriefInput,
     for (const event of events) background.push(eventName(event, timeZone) + "（" + at(event.start) + "〜" + at(event.end) + "）");
   }
   if (consent && !options.inactive) {
-    for (const { topic, text } of input.personalFacts ?? []) if (safe(text)) background.push(topics[topic] + " " + text);
+    if (version === AI_CONSENT_VERSION) {
+      for (const { topic, text } of input.personalFacts ?? []) if (safe(text)) background.push(topics[topic] + " " + text);
+    }
     const place = input.places?.find(p => Date.parse(p.start) <= now && now < Date.parse(p.end))
       ?? plan.events.find(e => e.place && Date.parse(e.start) <= now && now < Date.parse(e.end))?.place;
     if (place && PLACE_KIND_LABEL[place.kind]) background.push("いまいる場所は" + PLACE_KIND_LABEL[place.kind]);

@@ -167,10 +167,10 @@ it.each([{ key: "" }, { key: "fixture", context: null }, { key: "fixture", conte
   if (!options.key) expect(state.calls).toHaveLength(2);
 });
 
-it("ai-v2 の同意があれば、確認前の題名のうち保存済みでないものだけを Sarashina に送り、通院や連絡先を含む題名は送らない", async () => {
+it.each(["ai-v2", "ai-v3"])("%s では未保存の題名だけを Sarashina に送り、通院や連絡先を含む題名は送らない", async version => {
   const existing = "英語プレゼンの資料";
   const state = fixture({ key: "fixture", context: {
-    ...context, titles: [existing, "通院の話", "宛先 test@example.invalid", "ＰＤＦ　を印刷", "PDF を印刷"],
+    ...context, ai_consent_version: version, titles: [existing, "通院の話", "宛先 test@example.invalid", "ＰＤＦ　を印刷", "PDF を印刷"],
     cached: [{ text_hash: hash(existing) }],
   } });
   const response = await state.send([candidate, { ...candidate, title: "英語のスライド", reference: "again" },

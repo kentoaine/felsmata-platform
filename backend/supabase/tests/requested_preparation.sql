@@ -26,6 +26,7 @@ begin
     values (t, n, today, placed, 'light', 5);
   if public.fm_mcp_schedule(token)->'preparations' is distinct from '[]'::jsonb
     then raise exception '依頼していない開始後の作業を渡した'; end if;
+  update public.fm_profiles set ai_consent_version = 'ai-v3' where user_id = auth.uid();
   select updated_at into stamp from public.fm_tasks where id = t;
   perform public.fm_answer_day_question('shortage-' || t, repeat('a', 64), jsonb_build_object(
     'task', jsonb_build_object('id', t, 'updated_at', stamp,
@@ -41,7 +42,7 @@ begin
   update public.fm_profiles set ai_consent_version = null, ai_consent_at = null where user_id = auth.uid();
   if public.fm_mcp_schedule(token)->'preparations' is distinct from '[]'::jsonb
     then raise exception '同意を取り消しても依頼が残った'; end if;
-  update public.fm_profiles set ai_consent_version = 'ai-v2', ai_consent_at = now() where user_id = auth.uid();
+  update public.fm_profiles set ai_consent_version = 'ai-v3', ai_consent_at = now() where user_id = auth.uid();
   if public.fm_mcp_attach_preparation(token, t, n, '出典の要点', array['https://example.invalid/reference'])->>'status' is distinct from 'saved'
     or public.fm_mcp_schedule(token)->'preparations' is distinct from '[]'::jsonb
     or not exists (select from public.fm_task_nodes where id = n and done_at is null and minutes = 30)

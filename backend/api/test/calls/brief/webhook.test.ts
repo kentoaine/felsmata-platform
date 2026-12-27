@@ -63,6 +63,23 @@ async function setup() {
   return { ...db, start, bindings };
 }
 
+it("ai-v2 では題名なしで道具を使え、ai-v3 の同意を戻したら題名を持つ通話の道具を止める", async () => {
+  const { start, profile } = await setup();
+  const input = { events: busy, eventTitles: [{ start: instant("13:00"), title: "原稿の相談会" }] };
+  Object.assign(profile, { ai_consent_version: "ai-v2" });
+  const previous = await start(input);
+  expect(previous.variables.call_brief).not.toContain(localFact);
+  expect(previous.variables.call_brief).not.toContain("原稿の相談会");
+  const result = await previous.post("find_times", { ...afternoon, busy: [] });
+  expect(result.status).toBe(200);
+  expect(await result.text()).not.toContain("原稿の相談会");
+  Object.assign(profile, { ai_consent_version: "ai-v3" });
+  const current = await start(input);
+  expect(current.variables.call_brief).toContain("原稿の相談会");
+  Object.assign(profile, { ai_consent_version: "ai-v2" });
+  expect((await current.post("find_times", { ...afternoon, busy: [] })).status).toBe(401);
+});
+
 it("印の無い通話、別の通話、有効期限切れと通話終了後を拒む。道具の印を Custom LLM に流用できない", async () => {
   const { start, calls } = await setup();
   const a = await start(), b = await start();

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { hasStoredAIConsent } from "../ai/ai-consent";
+import { AI_CONSENT_VERSION, hasStoredAIConsent } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
 import { brainFor, callBrainToken } from "../calls/brain/call-brain";
 import { recordedOffers, voiceOffer } from "../calls/brief/offers";
@@ -34,7 +34,7 @@ export const callTools = new Hono<AppEnv>()
       const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY, accessToken);
       const [[call], allowed] = await Promise.all([
         db.select("fm_calls", "select=id,ended_at&id=eq." + callId, activeCall, signal),
-        consent ? hasStoredAIConsent(db, signal) : true,
+        consent ? hasStoredAIConsent(db, signal, material.events.some(event => event.title) ? AI_CONSENT_VERSION : undefined) : true,
       ]);
       if (!call || call.ended_at || call.id !== callId || !allowed || Date.now() >= state.expiresAt) return c.json(denied, 401);
       const subject = material.tasks.find(t => t.ref === request.task);

@@ -48,7 +48,11 @@ begin
     set local role authenticated;
     session := public.fm_begin_introduction(k::uuid,keys,false);
     sid := (session->>'id')::uuid;
-    if client = 1 then first_id := sid; end if;
+    if client = 1 then
+      first_id := sid;
+    else
+      update public.fm_profiles set ai_consent_version = 'ai-v3', ai_consent_at = now() where user_id = auth.uid();
+    end if;
     if session->>'phase' is distinct from 'waiting'
       or public.fm_begin_introduction(k::uuid,array['tasks'],false)->>'error' is distinct from 'conflict'
       then raise exception '全質問を開始できないか、異なる端末の対話を開示した'; end if;
@@ -63,7 +67,8 @@ begin
       set local role service_role;
       digest := repeat(md5(k||i::text),2);
       info := public.fm_mcp_get_introduction(k,sid,keys[i],0,digest);
-      if info->>'ai_consent_version' is distinct from 'ai-v2' or info->>'limit' is distinct from '12'
+      if info->>'ai_consent_version' is distinct from (case when client = 1 then 'ai-v2' else 'ai-v3' end)
+        or info->>'limit' is distinct from '12'
         or public.fm_mcp_get_introduction(md5('intake-three'),sid,keys[i],0,digest)->>'error' is distinct from 'inactive'
         then raise exception '読み取り前に対話の所有接続と同意を確認できない'; end if;
       if info->'titles' is distinct from (case when client = 2 and keys[i] = 'tools'

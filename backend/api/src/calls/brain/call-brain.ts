@@ -1,7 +1,7 @@
 import type { EngineInput } from "@felsmata/rhythm";
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
-import { AI_CONSENT_VERSION } from "../../ai/ai-consent";
+import type { AIConsentVersion } from "../../ai/ai-consent";
 import { recordRequest, sealTools, type ToolSession, type ToolSource } from "../brief/tool-session";
 import type { ToolRequest } from "../brief/tools";
 import type { ToolResponse } from "./call-brain-answer";
@@ -32,7 +32,7 @@ export function sharedSecret(env: Env) {
   return secret && secret.length >= 32 ? secret : undefined;
 }
 
-export function callAgent(env: Env, supported: boolean, short: boolean, consent: boolean) {
+export function callAgent(env: Env, supported: boolean, short: boolean, consent?: AIConsentVersion) {
   const current = { agent: env.ELEVENLABS_AGENT_ID, custom: false };
   if (!supported) return current;
   const summary = env.ELEVENLABS_SUMMARY_AGENT_ID?.trim();
@@ -40,7 +40,7 @@ export function callAgent(env: Env, supported: boolean, short: boolean, consent:
   const brief = env.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID?.trim();
   if (summary && (summary === normal || summary === brief)) return current;
   const agent = normal === brief ? undefined : short ? brief : normal;
-  if (agent && agent !== current.agent && agent !== summary && consent && env.CALL_BRAIN && sharedSecret(env) && providerConfig(env, AI_CONSENT_VERSION)) {
+  if (agent && agent !== current.agent && agent !== summary && consent && env.CALL_BRAIN && sharedSecret(env) && providerConfig(env, consent)) {
     return { agent, custom: true };
   }
   return summary ? { agent: summary, custom: false } : current;

@@ -15,16 +15,16 @@ afterEach(() => {
 it("既存端末は既存のエージェント。上流の鍵・本人の同意・通話ごとの準備のどれも省略しない", async () => {
   const { bindings } = await brainEnv();
   const config = { ...bindings, ELEVENLABS_SUMMARY_AGENT_ID: "summary" };
-  expect(callAgent(config, false, true, true)).toEqual({ agent: "legacy", custom: false });
-  expect(callAgent(config, true, false, false)).toEqual({ agent: "summary", custom: false });
-  expect(callAgent({ ...config, OPENAI_API_KEY: "" }, true, false, true).agent).toBe("summary");
-  expect(callAgent({ ...bindings, CALL_BRAIN_SECRET: "" }, true, true, true).agent).toBe("legacy");
-  expect(callAgent({ ...bindings, CALL_BRAIN: undefined }, true, true, true).agent).toBe("legacy");
-  expect(callAgent(config, true, false, true)).toEqual({ agent: "custom", custom: true });
-  expect(callAgent(config, true, true, true)).toEqual({ agent: "brief", custom: true });
-  expect(callAgent({ ...config, ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID: "custom" }, true, true, true))
+  expect(callAgent(config, false, true, "ai-v2")).toEqual({ agent: "legacy", custom: false });
+  expect(callAgent(config, true, false)).toEqual({ agent: "summary", custom: false });
+  expect(callAgent({ ...config, OPENAI_API_KEY: "" }, true, false, "ai-v3").agent).toBe("summary");
+  expect(callAgent({ ...bindings, CALL_BRAIN_SECRET: "" }, true, true, "ai-v3").agent).toBe("legacy");
+  expect(callAgent({ ...bindings, CALL_BRAIN: undefined }, true, true, "ai-v3").agent).toBe("legacy");
+  expect(callAgent(config, true, false, "ai-v2")).toEqual({ agent: "custom", custom: true });
+  expect(callAgent(config, true, true, "ai-v3")).toEqual({ agent: "brief", custom: true });
+  expect(callAgent({ ...config, ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID: "custom" }, true, true, "ai-v3"))
     .toEqual({ agent: "summary", custom: false });
-  expect(callAgent({ ...config, ELEVENLABS_SUMMARY_AGENT_ID: "custom" }, true, false, false))
+  expect(callAgent({ ...config, ELEVENLABS_SUMMARY_AGENT_ID: "custom" }, true, false))
     .toEqual({ agent: "legacy", custom: false });
 });
 

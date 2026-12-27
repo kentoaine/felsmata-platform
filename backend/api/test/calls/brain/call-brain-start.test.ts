@@ -234,14 +234,14 @@ it("夜は計画を記録し直す前に履歴を読み、済んだ分と残り�
   if (write >= 0) expect(read).toBeLessThan(write);
 });
 
-it("要約版・通常版・短い版のエージェントを選び、印と計算の入力は動的変数に含めない", async () => {
+it.each(["ai-v2", "ai-v3"])("%s の版を保って要約版・通常版・短い版を選び、印と計算の入力は動的変数に含めない", async version => {
   const { profile, db, calls } = server();
   const { bindings, objects } = await brainEnv();
   bindings.ELEVENLABS_SUMMARY_AGENT_ID = "summary";
   const summary = await start(before, bindings);
   expect(summary).not.toHaveProperty("callBrainToken");
   expect(summary.variables.short_call_kind).toBe("before_event");
-  profile.ai_consent_version = AI_CONSENT_VERSION;
+  profile.ai_consent_version = version;
   profile.ai_consent_at = day.now;
   const regular = await start({ kind: "manual", supportsCallBrain: true }, bindings);
   const short = await start(before, bindings);
@@ -258,9 +258,9 @@ it("要約版・通常版・短い版のエージェントを選び、印と計�
     assert(stored);
     expect(stored.callId).toBe(result.callId);
     expect(stored.userId).toBe(profile.user_id);
-    expect(stored.context.consentVersion).toBe(AI_CONSENT_VERSION);
-    expect(preparedContext(stored.context)).not.toContain(AI_CONSENT_VERSION);
-    expect(JSON.stringify(result.variables)).not.toContain(AI_CONSENT_VERSION);
+    expect(stored.context.consentVersion).toBe(version);
+    expect(preparedContext(stored.context)).not.toContain(version);
+    expect(JSON.stringify(result.variables)).not.toContain(version);
     expect(stored.context.plan?.verified).toBe(true);
     expect(JSON.stringify(stored)).not.toMatch(/"engine"|"capacity"|"cognitive"|"uncertainty"|"basis"/u);
     expect(JSON.stringify(stored)).not.toContain(event.title);

@@ -49,6 +49,7 @@ interface Options {
   failFirstAction?: boolean;
   context?: {
     consent?: boolean;
+    consentVersion?: string;
     related?: object[];
     categories?: object[];
     archived?: object[];
@@ -102,7 +103,9 @@ export function setup(options: Options = {}) {
     const context = options.context;
     if (context?.fail === table) return Promise.resolve(new Response(null, { status: 503 }));
     if (context?.slow === table) return new Promise<Response>(() => undefined);
-    if (table === "fm_profiles") return json(context?.consent === false || !context ? [] : [consented]);
+    if (table === "fm_profiles") return json(context?.consent === false || !context ? [] : [{
+      ...consented, ai_consent_version: context.consentVersion ?? consented.ai_consent_version,
+    }]);
     if (table === "fm_categories") return json(context?.categories ?? []);
     if (table === "rpc/fm_related_task_memories") {
       searches.push(body);

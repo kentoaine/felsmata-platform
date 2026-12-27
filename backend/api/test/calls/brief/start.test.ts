@@ -68,6 +68,29 @@ it("候補と背景、予定は用件書で使い、端末の補足と予定名�
   }
 });
 
+it.each([
+  ["ai-v2", day.now, true], ["ai-v3", null, false], ["ai-v4", day.now, false],
+] as const)("保存済みの版 %s と時刻 %s では通話用の追加資料を捨て、従来の許可は守る", async (version, at, existing) => {
+  const { profile, task, node, calls } = server();
+  Object.assign(profile, { ai_consent_version: version, ai_consent_at: at });
+  Object.assign(task, { fm_task_preparations: [{ node_id: node.id, summary: "案内文を整理済み" }] });
+  const { variables, brief } = await read({ ...material, aiConsent: { enabled: true, version: "ai-v3" } });
+  expect(JSON.stringify(variables)).not.toMatch(/広報班|相談会|共有前の題名/u);
+  expect(brief.background.join(" ")).toContain("11時からの予定");
+  expect(brief.background.join(" ").includes("案内文を整理済み")).toBe(existing);
+  expect(calls[0]).toMatchObject({ summary_from_approval: false });
+});
+
+it("ai-v2 の端末が追加資料を送っても従来の一問と同じ動きにする", async () => {
+  const { profile } = server([context("commitment", { start: instant("09:05"), end: instant("10:00") })]);
+  Object.assign(profile, { ai_consent_version: "ai-v2", ai_consent_at: day.now });
+  const input = { kind: "morning", supportsCallBrain: false };
+  const without = await read(input);
+  const withExtras = await read({ ...input, personalFacts: [fact], eventTitles: [title] });
+  expect(without.variables.question_text).not.toBe("なし");
+  expect(withExtras.variables.question_text).toBe(without.variables.question_text);
+});
+
 it("本人が許可していない資料は渡さず、題名を受け取らない予定は時刻で示す", async () => {
   const { profile, task, node } = server();
   Object.assign(task, { fm_task_preparations: [{ node_id: node.id, summary: "配布手順の要約" }] });

@@ -192,11 +192,13 @@ describe("分解に渡す本人の文脈", () => {
   });
 
   it.each([
-    [undefined, "本文は第2章だけ"],
-    [" 第3章を担当。図は2つまで ", "第3章を担当。図は2つまで"],
-  ])("ai-v2 の同意があれば出どころの抜粋を、明示的に渡された抜粋 %s があればそちらを分解に送る", async (excerpt, sent) => {
+    ["ai-v2", undefined, "本文は第2章だけ"],
+    ["ai-v2", " 第3章を担当。図は2つまで ", "第3章を担当。図は2つまで"],
+    ["ai-v3", undefined, "本文は第2章だけ"],
+    ["ai-v3", " 第3章を担当。図は2つまで ", "第3章を担当。図は2つまで"],
+  ] as const)("%s の同意で出どころの抜粋を分解に送り、本人の指定 %s を優先する", async (consentVersion, excerpt, sent) => {
     const row = taskRow({ title: "輪講の準備", origin: { kind: "document", label: "案内", excerpt: "本文は第2章だけ" } });
-    const state = setup({ rows: [row], context: { related: [way] } });
+    const state = setup({ rows: [row], context: { consentVersion, related: [way] } });
     await decomposeTaskTree(state.db, { OPENAI_API_KEY: "", OPENAI_MODEL: "" } as Env, row, { excerpt });
     expect(context(state)).toEqual({ excerpt: sent, memories: [{ kind: "way", body: way.body }] });
     expect(JSON.stringify(state.modelInput().input)).not.toContain("案内");
