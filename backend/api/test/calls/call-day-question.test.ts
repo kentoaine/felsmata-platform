@@ -36,14 +36,14 @@ it.each(["morning", "evening", "manual", "checkin", "nudge"])("旧端末の %s �
   expect(db.mock.calls.filter(([url]) => url.pathname.endsWith("/fm_task_questions") || url.host === "api.typesafe.ai")).toEqual([]);
   const prompt = readFileSync(join(import.meta.dirname, "../../../agent/system-prompt.md"), "utf8");
   const fields = [...prompt.matchAll(/\{\{(\w+)\}\}/gu)].map(match => match[1]);
-  expect(new Set(Object.keys(variables))).toEqual(new Set([...fields, "opening_line", "call_brief"]));
+  expect(new Set(Object.keys(variables))).toEqual(new Set([...fields, "opening_line", "secret__call_token", "secret__call_id"]));
 });
 
 it("本人発信では検査済みの次の一歩を提案し、休む時は別の作業を割り込ませない", async () => {
   server();
   const { variables } = await start("manual");
   expect(variables.call_goal).toContain("本人の用件");
-  expect(variables.opening_line).toMatch(/下書き.*9時から20分.*始める？$/u);
+  expect(variables.opening_line).toMatch(/下書き.*9時から20分.*始めよか？$/u);
   expect(variables.next_action).toContain("「下書き」");
   expect(variables.next_action).toContain("20分");
   expect(variables.question_text).toBe("なし");

@@ -2,6 +2,8 @@ import type { EngineInput } from "@felsmata/rhythm";
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { AI_CONSENT_VERSION } from "../../ai/ai-consent";
+import { recordRequest, sealTools, type ToolSession, type ToolSource } from "../brief/tool-session";
+import type { ToolRequest } from "../brief/tools";
 import type { ToolResponse } from "./call-brain-answer";
 import { confirmedProposals, heardHistory, type GeneratedTurn } from "./call-brain-history";
 import type { CheckedEffect } from "./call-brain-plan";
@@ -48,17 +50,23 @@ export function brainFor(env: Env, token: string) {
   return env.CALL_BRAIN?.get(env.CALL_BRAIN.idFromName(token));
 }
 
-export async function startBrain(env: Env, userId: string, callId: string, prepared: PreparedCall) {
+export async function startBrain(env: Env, userId: string, callId: string, prepared: PreparedCall, source?: ToolSource) {
+  if (!env.CALL_BRAIN) return;
   const token = randomConnectorCode();
   const brain = brainFor(env, token);
   if (!brain) return;
   const startedAt = Date.now();
   const expiresAt = startedAt + (prepared.short ? 180_000 : 900_000);
-  const started = await withinDeadline(1800, () => brain.start({ ...prepared, userId, callId, startedAt, expiresAt }));
+  const started = await withinDeadline(1800, async signal => {
+    const tools = source && await sealTools(token, callId, source);
+    signal.throwIfAborted();
+    const context = tools ? { kind: prepared.kind, short: prepared.short, summary: "", opening: "", known: [], tasks: [] } : prepared;
+    return brain.start({ ...context, userId, callId, startedAt, expiresAt }, tools);
+  });
   return started ? token : undefined;
 }
 
-export type StoredCall = Pick<CallSession, "userId" | "callId"> & { context: TurnContext };
+export type StoredCall = Pick<CallSession, "userId" | "callId"> & { context: TurnContext; tools?: ToolSession };
 type ReviewSession = Pick<CallSession, "userId" | "callId"> & {
   finishBy: number;
   tasks: Pick<CallSession["tasks"][number], "id" | "updated">[];
@@ -96,7 +104,7 @@ export class CallBrain extends DurableObject<Env> {
     if (!session) return;
     const now = Date.now();
     const finishBy = "context" in session ? session.context.startedAt + FINISH_WINDOW : session.finishBy;
-    if (now >= finishBy) {
+    if (now >= finishBy || ("context" in session && session.tools && now >= session.context.expiresAt)) {
       await this.#clear(txn);
       return;
     }
@@ -115,11 +123,11 @@ export class CallBrain extends DurableObject<Env> {
 
   async #active(txn: DurableObjectTransaction) {
     const session = await this.#session(txn);
-    return session && "context" in session ? session : undefined;
+    return session && "context" in session && !session.tools ? session : undefined;
   }
 
-  async start(session: CallSession) {
-    const stored: StoredCall = { userId: session.userId, callId: session.callId, context: turnContext(session) };
+  async start(session: CallSession, tools?: ToolSession) {
+    const stored: StoredCall = { userId: session.userId, callId: session.callId, context: turnContext(session), tools };
     const created = await this.ctx.storage.transaction(async txn => {
       if (await txn.get("session") || session.expiresAt <= Date.now()) return false;
       await txn.put("session", stored);
@@ -128,6 +136,18 @@ export class CallBrain extends DurableObject<Env> {
     });
     if (created) this.#engine = session.plan?.engine;
     return created;
+  }
+
+  toolState(callId: string, request: ToolRequest) {
+    return this.ctx.storage.transaction(async txn => {
+      const session = await this.#session(txn);
+      if (!session || !("context" in session) || !session.tools || session.callId !== callId) return;
+      const { tools, context } = session;
+      const elapsed = recordRequest(tools, request, Date.now() - context.startedAt);
+      if (elapsed === undefined) return null;
+      if (request.name !== "task_detail") await txn.put("session", session);
+      return { source: tools.source, busy: tools.busy, elapsed, expiresAt: context.expiresAt };
+    });
   }
 
   begin(messages: ChatLine[], received = Date.now()) {
@@ -183,7 +203,7 @@ export class CallBrain extends DurableObject<Env> {
     return this.ctx.storage.transaction(async txn => {
       const session = await this.#session(txn);
       if (!session) return null;
-      if (session.userId !== userId || session.callId !== callId) return [];
+      if (session.userId !== userId || session.callId !== callId || ("context" in session && session.tools)) return [];
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       if (ids.length && !records.some(turn => turn.proposal && ids.includes(turn.proposal.id))) return null;
       const tasks = "context" in session ? session.context.tasks : session.tasks;

@@ -1,4 +1,4 @@
-import { localMinuteOfDay } from "@felsmata/rhythm";
+import { localIso, localMinuteOfDay } from "@felsmata/rhythm";
 import { z } from "zod";
 import { hasAIConsent } from "../../ai/ai-consent";
 import { canSendToSarashina } from "../../ai/sarashina";
@@ -95,7 +95,7 @@ export function briefMaterial(input: CallContextInput, options: Pick<BriefInput,
   const tasks = taskMaterials(input, safe, consent).filter(t => options.inactive
     ? typeof options.inactive !== "string" && t.id === options.inactive.taskId : !options.focus || t.id === options.focus);
   const at = (time: string | number) => clockTime(localMinuteOfDay(typeof time === "number" ? time : Date.parse(time), timeZone));
-  const background = ["寝る準備は" + at(plan.windDownAt) + "、就寝は" + at(plan.bedtimeAt)];
+  const background = ["現在 " + localIso(now, timeZone), "寝る準備は" + at(plan.windDownAt) + "、就寝は" + at(plan.bedtimeAt)];
   if (!options.short && !options.inactive) {
     for (const event of events) background.push(eventName(event, timeZone) + "（" + at(event.start) + "〜" + at(event.end) + "）");
   }

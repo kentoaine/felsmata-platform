@@ -124,7 +124,7 @@ export function findTimes(material: ToolMaterial, engine: EngineInput, subject: 
     const block = day?.blocks.find(b => b.taskId === work.id && b.actionId === action.id && b.part.index === 1);
     if (!block || block.start < from || block.end > until) break;
     if (reserved.some(c => c.start < block.end && block.start < c.start + c.minutes * MINUTE)) break;
-    const id = [subject.ref, block.start, (block.end - block.start) / MINUTE].join("-");
+    const id = [subject.ref, block.start, (block.end - block.start) / MINUTE, busy.length].join("-");
     const offer = offerFor(block, trial, "tool", id, events);
     if (offer && (!request.smallStep || (offer.minutes >= 15 && offer.minutes <= 25))) {
       if (!original) delete offer.actionId;

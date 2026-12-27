@@ -180,7 +180,9 @@ it.each(["evening", "checkin", "nudge"])("配信済み端末の %s は既定の�
   expect(response.variables).not.toHaveProperty("verified_plan_summary");
   expect(response.variables).not.toHaveProperty("short_call_kind");
   expect(Object.keys(response).sort()).toEqual(["callId", "conversationToken", "decision", "slotContext", "variables"]);
-  expect(objects.size).toBe(0);
+  expect(objects.size).toBe(1);
+  expect(response.variables.secret__call_id).toBe(response.callId);
+  expect(response).not.toHaveProperty("callBrainToken");
   expect(db.mock.calls.find(([url]) => url.hostname === "api.elevenlabs.io")?.[0].searchParams.get("agent_id")).toBe("legacy");
 });
 
@@ -264,5 +266,6 @@ it("要約版・通常版・短い版のエージェントを選び、印と計�
     expect(JSON.stringify(stored)).not.toContain(event.title);
     expect(result).not.toHaveProperty("callProjection");
   }
-  expect(objects.size).toBe(2);
+  expect(objects.size).toBe(3);
+  expect(summary.variables.secret__call_id).toBe(summary.callId);
 });

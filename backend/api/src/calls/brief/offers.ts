@@ -38,6 +38,10 @@ export function offerFor(block: Placed, engine: EngineInput, source: CallOffer["
   return callOffer.safeParse({ id, taskId, actionId, title, startAt: new Date(start).toISOString(), minutes, spoken, source }).data;
 }
 
+export function voiceOffer({ id, title, startAt, minutes, spoken, source }: CallOffer, task: string | undefined) {
+  return { id, task, title, startAt, minutes, spoken, source };
+}
+
 export function verifiedProjection(source: CallProjection | undefined, evening: boolean): CallProjection | undefined {
   if (!source || verifyDecision(source.engine, source).length) return;
   if (!evening || !source.decision.blocks.length) return source;

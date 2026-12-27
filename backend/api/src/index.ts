@@ -12,6 +12,7 @@ import { oauth } from "./mcp/oauth";
 import { calls } from "./routes/calls";
 import { callReview } from "./routes/call-review";
 import { callBrain } from "./routes/call-brain";
+import { callTools } from "./routes/call-tools";
 import { context } from "./routes/context";
 import { focusSessions } from "./routes/focus-sessions";
 import { groupLoad } from "./routes/group-load";
@@ -110,6 +111,7 @@ export const app = new Hono<AppEnv>()
   .route("/", lineWebhook)
   .route("/slack", slackWebhook)
   .route("/", callBrain)
+  .route("/", callTools)
   .route("/v1", v1)
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);

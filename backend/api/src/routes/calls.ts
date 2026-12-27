@@ -8,11 +8,13 @@ import { buildCallVariables, legacyQuestion } from "../calls/call-context";
 import { callAgent, startBrain } from "../calls/brain/call-brain";
 import { earlierPlacements, requestedTarget, shortCallKind, shortKind, startedActions } from "../calls/brain/call-brain-context";
 import { prepareCall, voiceVariables } from "../calls/brain/call-brain-session";
+import { toolMaterial } from "../calls/brief/tools";
 import { personalFact, eventTitle } from "../calls/brief/material";
 import { listCallTasks } from "../tasks/task-data";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../calls/call-memories";
 import type { Env } from "../env";
 import { HttpError } from "../http";
+import { noStore } from "../groups/group-http";
 import { activeMemories, searchCallMemories } from "../memory/memory-search";
 import { normalizedId, callRow, categoryRow } from "../models";
 import { recordPlacements } from "../planning/placements";
@@ -47,7 +49,7 @@ async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S
 }
 
 export const calls = new Hono<AppEnv>()
-  .post("/calls", zValidator("json", startCall, (result, c) => {
+  .post("/calls", noStore, zValidator("json", startCall, (result, c) => {
     if (!result.success) return c.json({ error: "invalid_input" }, 400);
   }), async (c) => {
     const db = c.var.db;
@@ -111,13 +113,19 @@ export const calls = new Hono<AppEnv>()
     }
     const variables = buildCallVariables(contextWithKnown, { brief, material });
     const callBrainToken = voice.custom ? await startBrain(c.env, c.var.user.userId, call.id, prepared) : undefined;
+    const toolToken = !callBrainToken && c.env.CALL_BRAIN ? await startBrain(c.env, c.var.user.userId, call.id, prepared, {
+      material: toolMaterial(material), accessToken: c.var.user.accessToken, consent: hasAIConsent(profile),
+    }) : undefined;
+    const voiceData = supported ? voiceVariables(variables, prepared, !!callBrainToken) : variables;
     const conversation = voice.custom && !callBrainToken
       ? await credential(callAgent(c.env, true, !!short, false).agent) : token;
     return c.json({
       callId: call.id,
       conversationToken: conversation.token,
       slotContext, decision: plan.decision,
-      variables: supported ? voiceVariables(variables, prepared, !!callBrainToken) : variables,
+      variables: callBrainToken ? voiceData : {
+        ...voiceData, secret__call_token: toolToken ? "Bearer " + toolToken : "", secret__call_id: toolToken ? call.id : "",
+      },
       ...(supported ? { shortCallKind: prepared.short ?? null } : {}),
       ...(callBrainToken ? { callBrainToken } : {}),
     }, 201);

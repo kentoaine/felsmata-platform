@@ -5,7 +5,7 @@ import { clockTime, subject } from "../../planning/question-text";
 import type { EarlierPlacement, ShortCallKind } from "../brain/call-brain-context";
 import { deadlineWindow } from "./phrases";
 import type { CallOffer } from "../call-offers";
-import { eventName, offerFor, verifiedProjection, type CallEvent } from "./offers";
+import { eventName, offerFor, verifiedProjection, voiceOffer, type CallEvent } from "./offers";
 
 export type CallPurpose = "intake" | "morning_plan" | "evening_review" | "open"
   | "start_support" | "before_event" | "after_event" | "deadline_risk";
@@ -110,7 +110,7 @@ function riskStep(task: BriefTask, row: Outlook, now: number): BriefStep {
 function suggestion(offer: CallOffer, tasks: BriefTask[]): BriefStep {
   const task = tasks.find(row => row.id === offer.taskId);
   const project = task?.project ? subject(task.project) + "の" : "";
-  return { say: project + subject(offer.title) + "、" + offer.spoken + "なら空いとるよ。", ask: "ここで始める？" };
+  return { say: project + subject(offer.title) + "、" + offer.spoken + "なら空いとるよ。", ask: "この時間で始めよか？" };
 }
 
 function outlookStep(row?: Outlook): BriefStep {
@@ -260,7 +260,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         if (first?.spoken.includes(eventName(event, timeZone))) return [suggestion(first, open)];
         const say = first ? "このあと" + eventName(event, timeZone) + "があるよ。"
           : eventName(event, timeZone) + "までに追加する作業はないよ。";
-        return [{ say, ask: first ? "その前に" + subject(first.title) + "を" + first.spoken + "進める？" : "準備の時間にする？" }];
+        return [{ say, ask: first ? "その前に" + subject(first.title) + "を" + first.spoken + "進めよか？" : "準備の時間にする？" }];
       }
       case "after_event": {
         const event = input.events.filter(e => e.end <= now).at(-1);
@@ -286,7 +286,6 @@ export function buildCallBrief(input: BriefInput): CallBrief {
 }
 
 export function serializeBrief(brief: CallBrief, tasks: BriefTask[]) {
-  const offers = brief.offers.map(({ id, taskId, title, startAt, minutes, spoken, source }) =>
-    ({ id, task: tasks.find(task => task.id === taskId)?.ref, title, startAt, minutes, spoken, source }));
+  const offers = brief.offers.map(offer => voiceOffer(offer, tasks.find(task => task.id === offer.taskId)?.ref));
   return JSON.stringify({ ...brief, offers });
 }
