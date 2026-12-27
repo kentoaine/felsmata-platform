@@ -67,6 +67,7 @@ extension Introduction.Question {
         switch self {
         case .role: "ふだんのこと"
         case .projects: "進めていること"
+        case .people: "関わる人"
         case .tasks: "やること"
         case .routine: "毎週の予定"
         case .rhythm: "進め方"
@@ -79,6 +80,7 @@ extension Introduction.Question {
         switch self {
         case .role: "person"
         case .projects: "square.stack.3d.up"
+        case .people: "person.2"
         case .tasks: "checklist"
         case .routine: "calendar"
         case .rhythm: "clock"

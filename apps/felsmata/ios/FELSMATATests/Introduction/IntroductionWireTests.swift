@@ -27,6 +27,36 @@ struct IntroductionWireTests {
         #expect(introduction.lines.map { $0.speech == nil } == [false, false, false, false, true, false])
     }
 
+    @Test func readsProjectsAndFollowUpsAndMasksNamesInThem() throws {
+        let json = Self.session
+            .replacing(#""due_on":"2027-01-09","#, with: #""due_on":"2027-01-09","project":"田中さんの共同研究","#)
+            .replacing(#""state":"answered","items":[]"#,
+                       with: #""state":"answered","items":[],"follow_ups":[{"ask":"田中さんとの打ち合わせは毎週？","state":"asked"}]"#)
+        let introduction = try APIClient.decoder.decode(Introduction.self, from: Data(json.utf8)).masked(by: NameMask(ownNames: []))
+        #expect(introduction.items.map(\.project) == ["＊＊＊さんの共同研究", nil])
+        #expect(introduction.turns.map(\.followUps) == [[], [.init(ask: "＊＊＊さんとの打ち合わせは毎週？", state: .asked)], []])
+    }
+
+    @Test func readsEightTurnsOfTwelveItems() throws {
+        let item = """
+        {"id":"20000000-0000-4000-8000-000000000002","text":"字幕を確認する","basis":"user_said","evidence":null,"due_on":null,\
+        "answer":"pending","masked":false,"created_task":null,"project":null}
+        """
+        let turns = Introduction.Question.allCases.map { question in
+            """
+            {"question":"\(question.rawValue)","ask":"問い","state":"answered","follow_ups":[],\
+            "items":[\(Array(repeating: item, count: 12).joined(separator: ","))]}
+            """
+        }
+        let json = """
+        {"id":"10000000-0000-4000-8000-000000000001","phase":"review","expires_at":"2027-01-05T08:30:00+09:00","client":"codex",\
+        "source_label":"Codex","speech_enabled":false,"turns":[\(turns.joined(separator: ","))]}
+        """
+        let introduction = try APIClient.decoder.decode(Introduction.self, from: Data(json.utf8))
+        #expect(introduction.turns.map(\.question.rawValue) == ["role", "projects", "people", "tasks", "routine", "rhythm", "blockers", "tools"])
+        #expect(introduction.items.count == 96)
+    }
+
     @Test func unknownClientKeepsTheTalkReadable() throws {
         let json = Self.session.replacing("grok_build", with: "future_app")
         let introduction = try APIClient.decoder.decode(Introduction.self, from: Data(json.utf8))
@@ -66,7 +96,7 @@ struct IntroductionWireTests {
             return (Data(Self.session.utf8), try #require(response))
         })
         let id = UUID(), item = UUID()
-        _ = try await api.startIntroduction(.init(connectionId: id, questions: [.role, .tasks]))
+        _ = try await api.startIntroduction(.init(connectionId: id))
         _ = try await api.answerIntroduction(id, .init(item: item, accept: true, text: "＊＊＊の図"))
         _ = try await api.speech(.item(item, text: "＊＊＊の図"), in: id)
         _ = try await api.speech(.question(.role), in: id)
@@ -75,7 +105,7 @@ struct IntroductionWireTests {
         #expect(requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" } ==
                 ["POST /v1/mcp/introductions", "PATCH \(path)", "POST \(path)/speech", "POST \(path)/speech"])
         let bodies = try requests.map { try JSONDecoder().decode([String: AnyValue].self, from: $0.httpBody ?? Data()) }
-        #expect(bodies[0] == ["connectionId": .text(id.uuidString.lowercased()), "questions": .list(["role", "tasks"])])
+        #expect(bodies[0] == ["connectionId": .text(id.uuidString.lowercased()), "questions": .list(Introduction.Question.allCases.map(\.rawValue))])
         #expect(bodies[1] == ["item": .text(item.uuidString.lowercased()), "accept": .flag(true), "text": .text("＊＊＊の図")])
         #expect(bodies[2] == ["item": .text(item.uuidString.lowercased()), "text": .text("＊＊＊の図")])
         #expect(bodies[3] == ["question": .text("role")])

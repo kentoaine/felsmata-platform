@@ -90,17 +90,29 @@ final class IntroductionTalk {
         await connect(progress.entry)
     }
 
-    /// つながっている AI に、まだ答えの無い欄だけを聞いておく。利用者は何もしない。
-    func askMissing(now: Date = .now) async {
-        guard stage == .choosing, allowed, let store, let owner = store.database.owner,
-              let missing = try? store.memory.missingQuestions(), !missing.isEmpty else { return }
+    /// つながっている AI のうち、まだ答えていないものに聞いておく。利用者は何もしない。
+    func askUnheard(now: Date = .now) async {
+        guard stage == .choosing, allowed, let store, let owner = store.database.owner else { return }
         let key = "introduction.followUp.\(owner.uuidString)"
         guard now.timeIntervalSince(defaults.object(forKey: key) as? Date ?? .distantPast) >= Self.followUpInterval else { return }
         await store.agentConnections.reload(offerPairingIfEmpty: false)
-        guard let connection = connections.max(by: { $0.createdAt < $1.createdAt }) else { return }
+        let heard = heard
+        guard let connection = connections.filter({ !heard.contains($0.id.uuidString) })
+            .max(by: { $0.createdAt < $1.createdAt }) else { return }
         defaults.set(now, forKey: key)
         await start(AgentKind(connection: connection), followUp: true) { _ in (connection.id, nil) }
         if stage == .choosing { trouble = nil }
+    }
+
+    /// 全部の問いに答えた接続。
+    private var heard: [String] {
+        guard let owner = store?.database.owner else { return [] }
+        return defaults.stringArray(forKey: "introduction.heard.\(owner.uuidString)") ?? []
+    }
+
+    private func markHeard(_ connection: UUID) {
+        guard let owner = store?.database.owner, !heard.contains(connection.uuidString) else { return }
+        defaults.set(heard + [connection.uuidString], forKey: "introduction.heard.\(owner.uuidString)")
     }
 
     private func start(_ entry: AgentKind, followUp: Bool = false,
@@ -111,9 +123,7 @@ final class IntroductionTalk {
         trouble = nil
         do {
             let (id, link) = try await connection(store.api)
-            let missing = try store.memory.missingQuestions().prefix(Introduction.Question.perTalk)
-            let questions = missing.isEmpty ? Introduction.Question.changing : Array(missing)
-            let reply = try await store.api.startIntroduction(.init(connectionId: id, questions: questions, followUp: followUp ? true : nil))
+            let reply = try await store.api.startIntroduction(.init(connectionId: id, followUp: followUp ? true : nil))
             guard stage == .connecting(entry), allowed else { return }
             let progress = IntroductionProgress(introduction: reply.id, connection: id, entry: entry, link: link, followUp: followUp)
             stage = .open(progress, nil)
@@ -163,10 +173,10 @@ final class IntroductionTalk {
         }
     }
 
-    /// 「今日」を開いたとき。届いた答えを読み、無ければ欠けた欄を聞いておく。
+    /// 「今日」を開いたとき。届いた答えを読み、無ければまだ答えていない AI に聞いておく。
     func catchUp() async {
         await refresh()
-        await askMissing()
+        await askUnheard()
     }
 
     /// 終了して開き直した直後に一度だけ、もとの画面を出す。
@@ -189,6 +199,7 @@ final class IntroductionTalk {
             progress.handoff = .connected
             progress.link = nil
         }
+        if !seen.awaitsAgent, Set(seen.turns.map(\.question)) == Set(Introduction.Question.allCases) { markHeard(progress.connection) }
         do {
             for turn in seen.turns {
                 for item in turn.items where item.answer.kept && !progress.kept.contains(item.id) {
@@ -311,9 +322,4 @@ final class IntroductionTalk {
             trouble = .interrupted
         }
     }
-}
-
-extension Introduction.Question {
-    /// 全部の欄が埋まったあとに聞き直す、日ごとに変わる欄。
-    static let changing: [Self] = [.projects, .tasks]
 }

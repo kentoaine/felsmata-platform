@@ -15,16 +15,29 @@ struct SampleIntroduction: Codable {
     var answers: [String: Introduction.Item.Answer] = [:]
 
     private typealias Reply = (text: String, basis: Introduction.Item.Basis, evidence: String?)
+    private struct Script {
+        let ask: String
+        var replies: [Reply] = []
+        var projects: [String?] = []
+        var followUps: [String] = []
+    }
 
-    private static func script(_ question: Introduction.Question) -> (ask: String, replies: [Reply]) {
+    private static func script(_ question: Introduction.Question) -> Script {
         switch question {
-        case .role: ("この人は、ふだん何をしている人？", [("大学で研究をしている", .userSaid, "研究室の話をよくしている")])
-        case .projects: ("いま進めていることは？", [("共同研究の図をまとめている", .userSaid, nil), ("短い動画を作っている", .inferred, "編集の相談が続いている")])
-        case .tasks: ("近いうちにやることと、締切は？", [("レポートを書く", .userSaid, "金曜が締切と話していた"), ("佐藤さんに図の感想を聞く", .userSaid, nil)])
-        case .routine: ("毎週きまっている予定は？", [("水曜の午後はゼミ", .userSaid, nil)])
-        case .rhythm: ("集中しやすい時間帯や場所、進め方の好みは？", [("朝は文章が進みやすい", .inferred, "朝に原稿の相談が多い")])
-        case .blockers: ("後回しになりがちなのは、どんなこと？", [])
-        case .tools: ("よく使う道具は？", [("表計算とスライドをよく使う", .userSaid, nil)])
+        case .role: Script(ask: "この人は、ふだん何をしている人？", replies: [("大学で研究をしている", .userSaid, "研究室の話をよくしている")])
+        case .projects: Script(ask: "いま関わっているプロジェクトを全部あげると？", replies: [
+            ("共同研究の図をまとめている", .userSaid, nil), ("短い動画を作っている", .inferred, "編集の相談が続いている")])
+        case .people: Script(ask: "それぞれで誰と関わっている？", replies: [("共同研究の相手に、図の案を返す", .userSaid, nil)])
+        case .tasks: Script(ask: "やることを、プロジェクトごとにあげると？", replies: [
+            ("図の配色をそろえる", .userSaid, nil), ("レポートを書く", .userSaid, "金曜が締切と話していた"),
+            ("佐藤さんに図の感想を聞く", .userSaid, nil), ("動画の字幕を入れる", .inferred, "編集の相談が続いている"),
+            ("部屋の予約を確かめる", .userSaid, nil)],
+                            projects: ["共同研究", "授業", "共同研究", "短い動画", nil],
+                            followUps: ["「動画の字幕を入れる」の締切は分かる？", "ここまでに出ていない用件は？"])
+        case .routine: Script(ask: "毎週きまっている予定は？", replies: [("水曜の午後はゼミ", .userSaid, nil)])
+        case .rhythm: Script(ask: "集中しやすい時間帯と場所は？", replies: [("朝は文章が進みやすい", .inferred, "朝に原稿の相談が多い")])
+        case .blockers: Script(ask: "止まっている用件と、その理由は？")
+        case .tools: Script(ask: "どの作業に、どの道具を使っている？", replies: [("図は表計算とスライドで作る", .userSaid, nil)])
         }
     }
 
@@ -46,10 +59,12 @@ struct SampleIntroduction: Codable {
         let items = script.replies.enumerated().map { index, reply in
             let key = "\(id)-\(question.rawValue)-\(index)"
             return Introduction.Item(id: UUID(derivedFrom: key), text: reply.text, basis: reply.basis, evidence: reply.evidence,
-                                     dueOn: question == .tasks && index == 0 ? friday.map { Timestamp.planDay($0) } : nil,
-                                     answer: answers[key] ?? .pending, masked: false, createdTask: nil)
+                                     dueOn: question == .tasks && index == 1 ? friday.map { Timestamp.planDay($0) } : nil,
+                                     answer: answers[key] ?? .pending, masked: false, createdTask: nil,
+                                     project: script.projects.indices.contains(index) ? script.projects[index] : nil)
         }
-        return .init(question: question, ask: script.ask, state: answered ? .answered : .asked, items: answered ? items : [])
+        return .init(question: question, ask: script.ask, state: answered ? .answered : .asked, items: answered ? items : [],
+                     followUps: answered ? script.followUps.map { .init(ask: $0, state: .answered) } : [])
     }
 
     mutating func answer(_ body: Data, tasks: inout SampleTasks) throws {

@@ -12,9 +12,8 @@ struct PersonalFactTests {
         .init(id: id, text: text, basis: basis, evidence: nil, dueOn: nil, answer: .accepted, masked: false, createdTask: nil)
     }
 
-    @Test func keepsWhatWasChosenAndCountsTheMissingSlots() throws {
+    @Test func keepsWhatWasChosenOnceInTheOrderOfTheQuestions() throws {
         let index = MemoryIndex(database: try LocalDatabase(path: nil), embedder: BigramEmbedder())
-        #expect(try index.missingQuestions() == Introduction.Question.allCases)
         try index.keep(item("短い動画を作っている", basis: .inferred), for: .projects, from: .codex)
         try index.keep(item("大学で研究をしている"), for: .role, from: .claudeCode)
         try index.keep(item("大学で研究をしている"), for: .role, from: .codex)
@@ -23,9 +22,8 @@ struct PersonalFactTests {
         #expect(facts.map(\.source) == [.claudeCode, .codex])
         #expect(facts.map(\.basis) == [.userSaid, .inferred])
         #expect(facts.allSatisfy { !$0.vector.isEmpty })
-        #expect(try index.missingQuestions() == [.tasks, .routine, .rhythm, .blockers, .tools])
         try index.forgetFact(facts[0].id)
-        #expect(try index.missingQuestions().first == .role)
+        #expect(try index.facts().map(\.question) == [.projects])
     }
 
     @Test func staysOutOfTheSearchUsedInCalls() throws {

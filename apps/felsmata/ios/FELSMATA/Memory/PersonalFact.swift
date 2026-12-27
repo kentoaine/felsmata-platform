@@ -41,12 +41,6 @@ extension MemoryIndex {
         return Introduction.Question.allCases.flatMap { question in all.filter { $0.question == question } }
     }
 
-    /// まだ何も残っていない欄。質問表の順。
-    func missingQuestions() throws -> [Introduction.Question] {
-        let filled = Set(try facts().map(\.question))
-        return Introduction.Question.allCases.filter { !filled.contains($0) }
-    }
-
     func forgetFact(_ id: UUID) throws {
         _ = try database.queue.write { db in try PersonalFact.deleteOne(db, key: id) }
     }
