@@ -25,12 +25,12 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 
 ## FELSTUNING の通話の更新順
 
-対象環境と更新内容の承認を得てから、[配信用 CLI](../ops/cli.mjs) をリポジトリ直下で使います。
+対象環境と更新内容の承認を得てから、リポジトリ直下の[配信用 CLI](../ops/cli.mjs) で **DB → ElevenLabs → API → iOS** の順に更新します。API を先に更新すると、冒頭で案を伝えた直後に古い台本が同じことを聞き返すおそれがあります。
 
 1. **DB**　`node ops/cli.mjs run db:migrate-plan` で未適用の移行を調べ、`run db:migrate-apply` で番号順に適用します。下表は関連する移行の抜粋です。
 2. **ElevenLabs**　通常通話のエージェントと共有中の道具、Webhook の宛先を確認し、`run agent:sync-elevenlabs --with-prompt` で[台本](agent/system-prompt.md)と[道具・動的変数](agent/create_agent.py)を同期します。新しい台本は `call_brief` が空の間は従来の変数を参照します。道具のヘッダーとモデルの順を読み直します。
-3. **API**　`run worker:deploy-api` で Worker を更新します。`CALL_BRAIN` のバインディングを確認し、通常通話での案の提示、通話中の道具、終了後の承認、旧版端末からの利用を確認します。
-4. **iOS**　同意画面と候補の採否に対応する版を配信します。端末での着信・通知と、承認後に読み直したタスクを確認します。
+3. **API**　`run worker:deploy-api` で Worker を更新します。`CALL_BRAIN` のバインディング、冒頭の案、通話中の道具、終了後の承認を確認します。旧版端末の朝・夜・本人発信では、候補の採否を尋ねずに通話を始められることを確かめます。
+4. **iOS**　同意画面と候補の採否に対応する版を配信します。すべての通話で開始時に `supportsTaskDecisions` を送ること、端末での着信・通知、承認後のタスクを確認します。
 
 DB には PostgreSQL 18 と同じバージョン向けの pgvector を用意し、`extensions` スキーマで `vector` を使えるようにします。既存の埋め込みを `vector(1536)` に変換する移行は、型変更中に書き込みを待たせるため、低負荷時に実施します。
 
@@ -166,7 +166,9 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 ### 通話の開始と同意
 
-[`POST /v1/calls`](api/src/routes/calls.ts) は、開始時点の計画から[用件書](api/src/calls/brief/call-brief.ts)を作ります。`variables.call_brief` は JSON 文字列です。`opening` を最初に伝え、`steps` の順に `unknowns` のうち答えで計画が変わる点だけを聞きます。`offers` は提示する案、`background` は分かっていること、`doneWhen` は通話を終える条件です。候補を確かめる通話には `kind: "intake"` を使います。
+[`POST /v1/calls`](api/src/routes/calls.ts) は、開始時点の計画から[用件書](api/src/calls/brief/call-brief.ts)を作ります。`variables.call_brief` は JSON 文字列です。`opening` を最初に伝え、`steps` の順に `unknowns` のうち答えで計画が変わる点だけを聞きます。`offers` は提示する案、`background` は分かっていること、`doneWhen` は通話を終える条件です。
+
+確認画面で候補の採否と手順を扱える端末は、通話の種類を問わず、開始時の本文に `"supportsTaskDecisions": true` を加えます。省略または `false` の場合、候補の採否も、あいまいな作業の終わりの形も尋ねません。候補を確かめる `"kind": "intake"` では `true` が必須です。満たさない場合は HTTP 400 を返します。
 
 本人が追加の共有に同意したら、`PUT /v1/me` で `{"aiConsent":{"enabled":true,"version":"ai-v3"}}` を保存します。`ai-v2` を送る端末の同意はその版で保存します。`{"aiConsent":{"enabled":false}}` で取り消せます。[保存済みの版と日時](api/src/ai/ai-consent.ts)が有効な `ai-v3` のときだけ、通常の通話で次の追加資料を使います。それ以外は両方とも破棄します。
 
