@@ -177,6 +177,23 @@ it("通話中の案と返事が確認画面に残り、提示しなかった枠�
   ] });
 });
 
+it("候補確認の冒頭に対する「うん」はその一件だけを採用の確認に回す", async () => {
+  const { start, tasks, bindings } = await setup();
+  const candidate = taskRow({ status: "inbox", project: "企画展", title: "案内の掲示", due_at: instant("18:00") });
+  tasks.push(candidate, taskRow({ status: "inbox", project: "読書会", title: "会場の予約" }));
+  const { callId, variables } = await start({ kind: "intake" });
+  assert(variables.opening_line);
+  expect(variables.opening_line).toMatch(/候補が2件.*企画展.*案内の掲示.*自分の用件/u);
+  expect(variables.proposed_plan).toBe("なし");
+  const finish = await request("POST", "/v1/calls/" + callId + "/finish?supportsTaskDecisions=true", {
+    transcript: "キャラクター: " + variables.opening_line + "\n本人: うん",
+  }, { bindings });
+  expect(finish.status).toBe(200);
+  expect(await finish.json()).toMatchObject({ items: [
+    { item_group: "plan", title: "案内の掲示", detail: { taskId: candidate.id, intake: "adopt" } },
+  ] });
+});
+
 it("遅らせたときの見通しを検査し、試算そのものは開始の案にしない", async () => {
   const { start, calls } = await setup();
   const { post } = await start();
