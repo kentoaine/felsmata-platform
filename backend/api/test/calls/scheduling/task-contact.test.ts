@@ -51,6 +51,40 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: start }); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("今日の未完了と候補による朝夜の連絡", () => {
+  it.each([[240, true], [240, false], [245, true], [264, false], [265, true], [265, false]] as const)(
+    "朝が0時から %i 分、電話 %s のとき、25分前に未完了を確認して朝に一度届ける", async (morningMinutes, ring) => {
+      const morning = start + (morningMinutes - 480) * minute;
+      const syncAt = morning - 25 * minute;
+      vi.setSystemTime(syncAt - minute);
+      const { object, profile, sync, alarmAt } = await setup("open");
+      Object.assign(profile, { ring_for_calls: ring, wake_minutes: 240 });
+      await object.setDevice(token, "production");
+      await object.setDevice(token, "production", "push");
+      const input = { morningMinutes, eveningMinutes: null, ladder: ring ? {} : undefined };
+      expect(await (await sync(input)).json()).toEqual({ calls: [] });
+      expect(alarmAt()).toBe(syncAt);
+      const db = fetch;
+      const sends = apns(200);
+      vi.setSystemTime(syncAt);
+      await object.alarm();
+      vi.stubGlobal("fetch", db);
+      vi.setSystemTime(syncAt + 1000);
+      expect(await (await sync(input)).json()).toEqual({ calls: [{ kind: "morning", at: new Date(morning).toISOString() }] });
+      expect(alarmAt()).toBe(morning);
+      vi.stubGlobal("fetch", sends);
+      vi.setSystemTime(morning);
+      await object.alarm();
+      await object.alarm();
+      expect(sends.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")))
+        .toEqual(["background", ring ? "voip" : "alert"]);
+    });
+
+  it("朝の同期時刻より前に確認した前日の残件だけでは翌朝を予約しない", async () => {
+    vi.setSystemTime(start - 241 * minute);
+    const { sync } = await setup("open");
+    expect(await (await sync()).json()).toEqual({ calls: [] });
+  });
+
   it("最後の行動を完了すると朝夜の予約が外れ、取り消すと同期を待たずに戻る", async () => {
     const { object, task, bindings, sync } = await setup("open");
     const first = fakeNode(task, "下書きを作る");

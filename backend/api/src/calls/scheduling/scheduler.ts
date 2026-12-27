@@ -282,9 +282,16 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   async setTaskContact(pending: boolean, updatedAt: number, update?: AgreedUpdate): Promise<void> {
-    const zone = (await this.ctx.storage.get<CallRules>("rules"))?.timeZone ?? this.env.TIME_ZONE;
-    const day = planDateFor(new Date(updatedAt).toISOString(), zone);
-    await this.setContact("taskContact", pending ? planDayStart(addDays(day, 1), zone) : 0, updatedAt, update);
+    if (!pending) return this.setContact("taskContact", 0, updatedAt, update);
+    const rules = await this.rules();
+    const zone = rules?.timeZone ?? this.env.TIME_ZONE;
+    const tomorrow = addDays(planDateFor(new Date(updatedAt).toISOString(), zone), 1);
+    let until = planDayStart(tomorrow, zone);
+    if (rules && updatedAt + SYNC_LEAD_MS >= until) {
+      const morning = placeAnchor(rules, "morning", tomorrow);
+      if (morning !== null && until <= morning && morning <= updatedAt + SYNC_LEAD_MS) until = planDayStart(addDays(tomorrow, 1), zone);
+    }
+    await this.setContact("taskContact", until, updatedAt, update);
   }
 
   private async setContact(key: "contact" | "taskContact", until: number, updatedAt: number, update?: AgreedUpdate) {
