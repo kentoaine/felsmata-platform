@@ -411,27 +411,55 @@ export class CallScheduler extends DurableObject<Env> {
     if (entry) return { starts, entry, block };
   }
 
-  async notStarted({ actionId, reason, ...input }: NotStarted) {
+  async notStarted({ actionId, reason, until, ...input }: NotStarted) {
     const now = Date.now();
     const declinedAt = input.declinedAt ?? now;
     const result = await this.ctx.storage.transaction(async txn => {
       const record = await this.startRecord(txn, actionId, declinedAt);
-      if (!record || (!record.block && !record.entry.declined)) return;
+      if (!record || (!record.block && !record.entry.declined && !record.entry.wait)) return;
       const { starts, entry, block } = record;
-      const first = !entry.declined;
-      if (first || (reason && !entry.reason)) {
+      const start = block?.start ?? entry.wait?.start;
+      let changed = false;
+      if (!entry.declined && until === undefined) {
         entry.declined = true;
-        if (first) {
-          entry.declinedAt = declinedAt;
-          entry.taskId = block?.taskId;
-        }
-        if (reason) entry.reason = reason;
+        entry.declinedAt = declinedAt;
+        entry.taskId = block?.taskId;
+        delete entry.wait;
+        changed = true;
+      } else if (!entry.declined && until !== undefined && start !== undefined
+        && (entry.wait?.start !== start || entry.wait.until !== until)) {
+        entry.wait = { start, until };
+        changed = true;
+      }
+      if (changed || (reason && !entry.reason)) {
+        if (reason) entry.reason ??= reason;
         await txn.put("starts", recentStarts(starts, now));
       }
-      return { first, next: reason ? nextStep[entry.reason ?? reason] : "keep" } as const;
+      return { changed, next: reason ? nextStep[entry.reason ?? reason] : "keep" } as const;
     });
-    if (result?.first) await this.replan(await this.kept(now), now);
+    if (result?.changed) await this.replan(await this.kept(now), now);
     return result?.next;
+  }
+
+  async cancelNotStarted(actionId: string): Promise<boolean> {
+    const now = Date.now();
+    const found = await this.ctx.storage.transaction(async txn => {
+      const record = await this.startRecord(txn, actionId, now);
+      if (!record || (!record.entry.declined && !record.entry.wait)) return false;
+      const { starts, entry } = record;
+      delete entry.wait;
+      delete entry.declined;
+      delete entry.declinedAt;
+      delete entry.taskId;
+      delete entry.reason;
+      if (!entry.started && entry.consultedStart === undefined && now < entry.at + ringPolicy.learning.observeAfter) {
+        starts.splice(starts.indexOf(entry), 1);
+      }
+      await txn.put("starts", starts);
+      return true;
+    });
+    if (found) await this.replan(await this.kept(now), now);
+    return found;
   }
 
   async ringResponse(callId: string, response: RingResponse): Promise<boolean> {
@@ -986,8 +1014,9 @@ export class CallScheduler extends DurableObject<Env> {
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
     const legacyStarts = plan ? [] : focusStarts.filter(row => typeof row === "number" || !row.endOnly).map(focusTime);
+    const waits = starts.flatMap(({ actionId, wait }) => wait ? [{ actionId, ...wait }] : []);
     const nudges = placeNudges(nudgeRules, agreed, legacyStarts, now,
-      await this.sentNudges(now), { periods, pending, earlyEnd });
+      await this.sentNudges(now), { periods, pending, waits, earlyEnd });
     // 送信中の連絡は、まだ済んだものに数えない。数えると予約が消え、別環境への再送が取り消される。
     const contacts = reminders?.ladder
       ? (await this.ctx.storage.get<ContactRecord[]>("contacts") ?? []).filter(item => item.callId !== this.sending) : [];

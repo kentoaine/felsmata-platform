@@ -10,7 +10,7 @@ function knownTimeZone(timeZone: string): boolean {
   }
 }
 
-const instant = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value));
+export const instant = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value));
 const timeSpan = z.object({ start: instant, end: instant });
 
 /** `PUT /v1/calls/schedule` の本文。予定はタイトルを含めず、時間帯だけを受け取る。 */

@@ -259,6 +259,7 @@ type NudgeRules = Pick<CallRules, "timeZone" | "busy" | "avoidCalls" | "ladder">
 interface NudgeContext {
   periods?: readonly Span[];
   pending?: readonly Placed[];
+  waits?: readonly { actionId: string; start: number; until: number }[];
   earlyEnd?: number;
 }
 
@@ -370,7 +371,7 @@ export function reminderDelay(rules: NudgeRules, subject: Extract<Subject, { typ
 
 export function placeNudges(
   rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
-  { periods = [], pending = [], earlyEnd }: NudgeContext = {},
+  { periods = [], pending = [], waits = [], earlyEnd }: NudgeContext = {},
 ): Placed[] {
   const placed: Placed[] = [];
   if (rules.ladder) {
@@ -386,7 +387,9 @@ export function placeNudges(
       const { delay, dueAt } = impact;
       const target = start + delay;
       const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
-      const from = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
+      const wait = waits.find(row => row.actionId === actionId && row.start === start);
+      const planned = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
+      const from = wait ? Math.max(planned, wait.until) : planned;
       const timing = deferForFocus(from, periods, delay, { now, pending: earlier, mustDueAt: block.mustToday || block.agreed ? dueAt : undefined });
       if (timing.at >= dueAt) continue;
       const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;

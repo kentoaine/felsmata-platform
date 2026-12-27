@@ -47,6 +47,7 @@ export interface StartRecord {
   startedAt?: number;
   focusUntil?: number;
   consultedStart?: number;
+  wait?: { start: number; until: number };
   declined?: true;
   declinedAt?: number;
   taskId?: string;
@@ -66,7 +67,7 @@ export interface ContactRecord {
 }
 
 export type RingResponse = NonNullable<ContactRecord["response"]>;
-export type NotStarted = Pick<StartRecord, "actionId" | "reason" | "declinedAt">;
+export type NotStarted = Pick<StartRecord, "actionId" | "reason" | "declinedAt"> & { until?: number };
 
 export function recentStarts(starts: StartRecord[], now: number) {
   const { history, maxRecords } = ringPolicy.learning;
@@ -138,6 +139,7 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
     const record = startFor(starts, subject.actionId, date, rules.timeZone);
     if (record?.started || record?.declined) return true;
     if (record?.consultedStart !== undefined && record.consultedStart === subject.start) return true;
+    if (record?.wait && record.wait.start === subject.start && now < record.wait.until) return true;
   }
   if (subject?.type === "at_risk" && call.notifyOnly) {
     const needed = plan?.outlooks.some(row => isAtRisk(row) && row.dueAt > now && row.todayMinutes > 0

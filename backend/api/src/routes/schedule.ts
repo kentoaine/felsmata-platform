@@ -5,7 +5,7 @@ import { syncAgreedStarts } from "../planning/agreed-starts";
 import type { AppEnv } from "../auth";
 import { profileRow } from "../models";
 import { nextStep } from "../calls/scheduling/ring-decision";
-import { callRulesInput } from "../calls/scheduling/schedule-input";
+import { callRulesInput, instant } from "../calls/scheduling/schedule-input";
 import { schedulerFor } from "../calls/scheduling/scheduler";
 import { loadAgreedPlan, syncTaskContact } from "../calls/scheduling/task-contact";
 import { hasAIConsent } from "../ai/ai-consent";
@@ -18,6 +18,7 @@ const registration = zValidator("json", z.object({
 }));
 const notStarted = z.strictObject({
   actionId: z.uuid().toLowerCase(), reason: z.enum(Object.keys(nextStep) as (keyof typeof nextStep)[]).optional(),
+  until: instant.optional(),
 });
 const ringResponse = z.strictObject({ callId: z.uuid().toLowerCase(), response: z.enum(["answered", "declined", "missed"]) });
 
@@ -77,6 +78,11 @@ export const schedule = new Hono<AppEnv>()
     const next = await schedulerFor(c.env, c.var.user.userId).notStarted(input);
     if (!next) return c.json({ error: "action_not_found" }, 404);
     return c.json({ next });
+  })
+  .delete("/calls/not-started/:actionId", zValidator("param", notStarted.pick({ actionId: true })), async c => {
+    const { actionId } = c.req.valid("param");
+    const found = await schedulerFor(c.env, c.var.user.userId).cancelNotStarted(actionId);
+    return found ? c.body(null, 204) : c.json({ error: "action_not_found" }, 404);
   })
   .post("/calls/ring-response", zValidator("json", ringResponse), async c => {
     const { callId, response } = c.req.valid("json");
