@@ -140,14 +140,14 @@ extension Store {
         if activeCall === session { activeCall = nil }
     }
 
-    func startCall(_ kind: CallKind = .manual) {
+    func startCall(_ kind: CallKind = .manual, about subject: CallInvitation? = nil) {
         guard activeCall == nil, !schedulingStopped else { return }
         if kind == .manual || kind == .intake, profile?.needsAIIntroduction == true {
             callAfterAIIntroduction = kind
             showsAIIntroduction = true
             return
         }
-        beginCall(CallSession(kind: kind, store: self), incoming: false)
+        beginCall(CallSession(kind: kind, store: self, invitation: subject), incoming: false)
     }
 
     private func beginCall(_ session: CallSession, incoming: Bool) {

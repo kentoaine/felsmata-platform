@@ -6,8 +6,8 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let request = response.notification.request
         let action = response.actionIdentifier
         if request.trigger is UNPushNotificationTrigger,
-           let kind = CallAlert.kind(userInfo: request.content.userInfo, action: action) {
-            await model.readyStore()?.startCall(kind)
+           let alert = CallAlert(userInfo: request.content.userInfo, action: action) {
+            await model.readyStore()?.startCall(alert.kind, about: alert.subject)
             return
         }
         if let prompt = PlaceSuggestion(request: request) {

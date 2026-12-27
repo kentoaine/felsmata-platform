@@ -95,6 +95,8 @@ struct SampleStartNotice: View {
             layout {
                 Button("今はしない") { respond(request, action: FocusReminders.declineAction) }
                     .frame(maxWidth: .infinity, minHeight: 44)
+                Button("電話で相談") { respond(request, action: FocusReminders.callAction) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 PrimaryButton("始める", symbol: "play.fill") { respond(request, action: FocusReminders.startAction) }
             }
         }

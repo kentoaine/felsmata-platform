@@ -64,6 +64,9 @@ extension Store {
         switch intent {
         case .start(let start):
             startFocus(from: start)
+        case .call(let start):
+            let target = focusTarget(from: start)
+            startCall(.nudge, about: CallInvitation(startingAction: target?.nodeID, of: target?.taskID))
         case .decline(let start):
             guard let target = focusTarget(from: start), focus != target else { return }
             tab = .home

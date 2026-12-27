@@ -50,6 +50,16 @@ struct CallInvitation: Equatable {
             kind = raw.flatMap(CallKind.init(rawValue:)) ?? .checkin
         }
     }
+
+    /// 本人が通知から始める、取りかかりの相談。行動が分からないときは、サーバーが次の行動を選ぶ。
+    init(startingAction action: UUID?, of task: UUID?) {
+        callID = nil
+        kind = .nudge
+        shortCall = .action
+        actionID = action
+        taskID = task
+        expiresAt = nil
+    }
 }
 
 struct RingResponse: Encodable, Equatable {

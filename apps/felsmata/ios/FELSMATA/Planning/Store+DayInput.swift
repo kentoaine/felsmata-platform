@@ -111,6 +111,14 @@ extension Store {
         return titles + Timeline.events(calendar, in: window).map(\.title)
     }
 
+    /// 着信や通知から開いた直後は、同意と今日の見通しをまだ読んでいない。本文を組む前にそろえる。
+    func preparedCallStart(kind: CallKind, invitation: CallInvitation?) async -> CallStartInput {
+        do { try await loadProfileIfNeeded() }
+        catch { Self.logger.error("call_profile_unavailable") }
+        await ensureLookahead(now: .now)
+        return callStartInput(kind: kind, invitation: invitation)
+    }
+
     func callStartInput(kind: CallKind, invitation: CallInvitation? = nil, now: Date = .now) -> CallStartInput {
         let (day, schedule) = planRequestBody(now: now, for: .call)
         let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: sources.calendarAvailable() ? events : [], now: now)
