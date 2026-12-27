@@ -35,7 +35,8 @@ export function deadlineQuestion(text: string) {
   if (pointing.test(last)) {
     const stated = parts.at(-2) ?? clauses(sentences.slice(0, sentences.lastIndexOf(question)).join("。")).at(-1) ?? "";
     const due = asksDeadline.test(stated) || (/まで(?!に)/u.test(stated) && datedWords(stated).length > 0 && !eventWord.test(stated));
-    return due && !elsewhere.test(stated) && !stated.endsWith("?") ? stated.replace(/(?:や|だ|です|よ|ね|な|わ)*$/u, "") + "で合ってる?" : undefined;
+    const manageable = stated.endsWith("けど") && /^大丈夫/u.test(last);
+    return due && !manageable && !elsewhere.test(stated) && !stated.endsWith("?") ? stated.replace(/(?:や|だ|です|よ|ね|な|わ)*$/u, "") + "で合ってる?" : undefined;
   }
   if (/までで(?:合ってる|合うとる|いい|ええ)\?$/u.test(last)) return question;
   if (!asksDeadline.test(question) || elsewhere.test(last)) return;
@@ -73,7 +74,7 @@ export function deadlineReplies(lines: readonly string[], works: readonly WorkNa
   let topic: string | undefined;
   let asked: { work?: string; stated?: string; none: boolean } | undefined;
   let spokenOf: string | undefined;
-  let timed = true;
+  let mayCorrect = true;
   const heard = (text: string) => {
     const [work, another] = mentionedWorks(text, works);
     if (work) topic = another ? undefined : work.key;
@@ -83,7 +84,7 @@ export function deadlineReplies(lines: readonly string[], works: readonly WorkNa
     if (speaker === "character") {
       const question = deadlineQuestion(text);
       const [only, ...rest] = mentionedWorks(text, works);
-      timed = !text.includes("?") || hasMoment(text);
+      mayCorrect = !text.includes("?") || hasMoment(text);
       spokenOf = rest.length || otherWork.test(text) ? undefined : only?.key;
       if (!question) {
         heard(text);
@@ -97,7 +98,7 @@ export function deadlineReplies(lines: readonly string[], works: readonly WorkNa
       continue;
     }
     const spoken = said.flatMap((line, index) =>
-      callerReply("本人:" + (index || timed || hasMoment(line) ? line : line.replace(denial, ""))) ?? []);
+      callerReply("本人:" + (index || mayCorrect || hasMoment(line) ? line : line.replace(denial, ""))) ?? []);
     const name = works.find(work => work.key === asked?.work)?.name;
     if (name && asked?.work && !spoken.some(reply => datedWords(reply).length) && replyVerdict(text, { askedAbility: true }) === "yes") {
       if (asked.stated) {
@@ -118,7 +119,7 @@ export function deadlineReplies(lines: readonly string[], works: readonly WorkNa
     heard(text);
     asked = undefined;
     spokenOf = undefined;
-    timed = true;
+    mayCorrect = true;
   }
   return { replies, noDeadline };
 }

@@ -5,7 +5,7 @@ import { dialogueTurns } from "./dialogue";
 const everyday = /今日|明日|昨日|今週|来週|今月|来月|作業|予定|時間|締め?切り?|開始|期限|確認|本人|相手|通話|電話|記録|相談|希望|必要|最初|一歩/gu;
 const partOfDay = /午前|午後|今朝|今夜|朝|昼|夜/gu;
 const functionWords = /^(?:の|は|が|を|に|で|と|も|へ|や|から|まで|より|について|という|として)+|(?:の|は|が|を|に|で|と|も|へ|や|から|まで|より|する|した|して|しない|ない|ている|てる|たい|です|ます|だ|こと|ところ|ほう|よう|そう|つもり)+$/gu;
-const person = /(?:[\p{Script=Han}\p{Script=Katakana}ーA-Za-z]+|(?<!た)\p{Script=Hiragana}{2})(?:さん|くん|君|ちゃん|先生|先輩|様)/gu;
+const person = /(?!たくさん|皆さん)(?:[\p{Script=Han}\p{Script=Katakana}ーA-Za-z]+|\p{Script=Hiragana}{2})(?:さん|くん(?![だでやじな])|君|ちゃん(?!と)|先生|先輩)/gu;
 
 export const letterPairs = (run: string) => run.length > 1 ? Array.from(run.slice(1), (letter, index) => run.charAt(index) + letter) : [run];
 
