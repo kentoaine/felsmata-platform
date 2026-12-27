@@ -59,6 +59,12 @@ struct AIConsentSettings: View {
                 }
                 CallSharingFigure()
                 Text(SettingsCopy.callSharing).font(.subheadline).foregroundStyle(Theme.text2)
+                if store.profile?.hasOutdatedAIConsent == true {
+                    PrimaryButton("同意する", symbol: "checkmark") { save(true) }
+                        .dimmedWhenDisabled(saving)
+                        .accessibilityIdentifier("ai-consent-again")
+                    status
+                }
             }
             .listRowBackground(Theme.surface2)
             Section("通話とタスク") {
@@ -77,8 +83,7 @@ struct AIConsentSettings: View {
                     get: { store.profile?.allowsAdditionalAI == true }, set: save))
                     .tint(Theme.fill)
                     .disabled(saving || store.profile == nil)
-                if saving { ProgressView("保存中") }
-                if failed { Text("変更を確認できません。もう一度お試しください。").foregroundStyle(Theme.text2) }
+                status
             } header: {
                 Text("同意すると追加で送る情報")
             } footer: {
@@ -106,6 +111,11 @@ struct AIConsentSettings: View {
         }
     }
 
+    @ViewBuilder private var status: some View {
+        if saving { ProgressView("保存中") }
+        if failed { Text("変更を確認できません。もう一度お試しください。").foregroundStyle(Theme.text2) }
+    }
+
     private func service(_ name: String, _ icon: String, _ detail: String) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 4) {
@@ -121,6 +131,7 @@ struct AIConsentSettings: View {
         guard !saving else { return }
         saving = true
         failed = false
+        let confirming = store.profile?.hasOutdatedAIConsent == true
         Task {
             defer { saving = false }
             do {
@@ -129,6 +140,8 @@ struct AIConsentSettings: View {
             } catch {
                 failed = true
             }
+            // 確かめ直すためだけに出したシートは、答えたら閉じる。
+            if confirming, !failed, case .sheet(startCall: nil) = presentation { dismiss() }
         }
     }
 }

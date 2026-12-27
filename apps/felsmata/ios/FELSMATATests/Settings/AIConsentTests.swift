@@ -41,6 +41,22 @@ struct AIConsentTests {
         #expect(store.callStartInput(kind: .manual).eventTitles.isEmpty)
     }
 
+    @Test func agreeingAgainTakesOneTapAndClosesTheQuestion() async throws {
+        let store = try await store(version: "ai-v2")
+        let (window, host) = try mounted(RootView().environment(store).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        func agree() -> NSObject? {
+            host.presentedViewController.flatMap { sheet in
+                descendantAccessibilityElements(in: sheet.view).first { $0.accessibilityLabel == "同意する" }
+            }
+        }
+        try await waitUntil("同意のボタンが出る") { agree() != nil }
+        #expect(agree()?.accessibilityActivate() == true)
+        try await waitUntil("確認が閉じる") { host.presentedViewController == nil }
+        #expect(store.profile?.allowsAdditionalAI == true && store.profile?.hasOutdatedAIConsent == false)
+        #expect(store.activeCall == nil)
+    }
+
     @Test func aRunningConversationWaitsForTheNewConsentButEndsWhenItIsWithdrawn() async throws {
         let store = try TalkFixture().store()
         let talk = store.introduction
