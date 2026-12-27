@@ -77,11 +77,14 @@ struct CallTaskDecisionTests {
         await store.load()
         let candidate = try #require(store.inbox.first)
         let saved = try #require(candidate.dueAt)
-        func adoption(_ detail: CallItemDetail) throws -> CallAdoption { store.adoption(try #require(CallTaskDecision(detail))) }
+        func adoption(_ detail: CallItemDetail, title: String = "図の配色をそろえる") throws -> CallAdoption {
+            store.adoption(try #require(CallTaskDecision(detail, title: title)))
+        }
         #expect(try adoption(.init(taskId: candidate.id, intake: .adopt)).deadline == .on(saved))
         let spoken = "2027-01-08T14:59:00Z"
         #expect(try adoption(.init(dueAt: spoken, taskId: candidate.id, intake: .adopt)).deadline == Timestamp.parse(spoken).map { .on($0) })
         #expect(try adoption(.init(taskId: UUID(), intake: .adopt)).deadline == nil)
+        #expect(try adoption(.init(taskId: candidate.id, intake: .adopt), title: "図の配色をそろえる（締切なし）").deadline == nil)
         store.inbox = [InboxItem(id: candidate.id, title: candidate.title, symbol: "tray", project: "共同研究")]
         let unknown = try adoption(.init(taskId: candidate.id, intake: .adopt))
         #expect(unknown == CallAdoption(deadline: .undecided, project: "共同研究"))

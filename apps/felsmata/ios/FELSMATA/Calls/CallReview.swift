@@ -202,7 +202,7 @@ struct ReviewItem: Identifiable, Equatable {
         }
         callRule = nil
         title = item.title
-        decision = group == .memory ? nil : CallTaskDecision(item.detail)
+        decision = group == .memory ? nil : CallTaskDecision(item.detail, title: item.title)
         if group == .task || (group == .plan && (item.detail.taskId != nil || item.detail.taskTitle != nil)) {
             plannedStart = item.detail.startAt.flatMap(Timestamp.parse)
         }

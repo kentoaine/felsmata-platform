@@ -22,20 +22,25 @@ extension CallItemDetail {
 
 /// 確認項目のうち、タスクに入る内容。採否・プロジェクト・手順のどれも無い項目は持たない。
 struct CallTaskDecision: Equatable {
+    /// 本人が「締切は無い」と言った項目を、サーバーは題名の末尾で知らせる。
+    private static let noDeadlineMark = "（締切なし）"
+
     let intake: CallIntake?
     let taskID: UUID?
     let dueAt: Date?
+    let clearsDeadline: Bool
     let project: String?
     let done: String?
     let steps: [String]
 
-    init?(_ detail: CallItemDetail) {
+    init?(_ detail: CallItemDetail, title: String) {
         func filled(_ text: String?) -> String? {
             text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         }
         intake = detail.intake
         taskID = detail.taskId
         dueAt = detail.dueAt.flatMap(Timestamp.parse)
+        clearsDeadline = dueAt == nil && title.hasSuffix(Self.noDeadlineMark)
         project = filled(detail.project)
         done = filled(detail.outline?.done)
         steps = detail.outline?.steps.compactMap(filled) ?? []
@@ -50,7 +55,7 @@ struct CallAdoption: Equatable {
         case undecided
     }
 
-    /// 候補が手元に無く、いまの締切を確かめられないときは `nil`。
+    /// 候補が手元に無くて確かめられないときと、締切が無いと題名に書いてあるときは `nil`。
     let deadline: Deadline?
     let project: String?
 }
@@ -59,7 +64,7 @@ extension Store {
     /// 通話で言わなかった締切とプロジェクトは、候補がいま持っている値を保つ。
     func adoption(_ decision: CallTaskDecision) -> CallAdoption {
         let candidate = inbox.first { $0.id == decision.taskID }
-        let saved = candidate.map(\.dueAt) ?? decision.taskID.flatMap { task($0) }.map(\.dueAt)
+        let saved = decision.clearsDeadline ? nil : candidate.map(\.dueAt) ?? decision.taskID.flatMap { task($0) }.map(\.dueAt)
         let due = decision.dueAt ?? saved.flatMap { $0 }
         return CallAdoption(deadline: due.map(CallAdoption.Deadline.on) ?? (saved == nil ? nil : .undecided),
                             project: decision.project ?? candidate?.project)
