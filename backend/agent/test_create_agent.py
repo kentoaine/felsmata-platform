@@ -370,6 +370,22 @@ class AgentSettingsTests(unittest.TestCase):
                            "二度目の断り", "押し返さず終える", "合意にはしない", "今は話せん"):
                 self.assertIn(phrase, prompt)
 
+    def test_finish_after_the_review_notice_without_a_closing_question(self):
+        for args in ([], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
+            self.api = ToolAPI()
+            settings = self.invoke(args)
+            prompt = settings["prompt"]
+            self.assertRegex(prompt, r"doneWhen.*確認画面.*一言だけ.*返事を待たず.*end_call")
+            self.assertIn("締めの問いを足さない", prompt)
+            self.assertEqual(settings["built_in_tools"]["end_call"], create_agent.END_CALL)
+
+    def test_rest_is_not_an_obstacle_and_rescheduling_requires_a_tool_result(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        self.assertRegex(prompt, r"今日は無理.*今日はここまで.*休む.*理由を聞かない")
+        self.assertRegex(prompt, r"二度目の断り.*find_times.*枠だけ.*未確認.*明日.*言わない")
+        self.assertRegex(prompt, r"終わりの形.*今の返事.*一歩.*ときだけ")
+        self.assertRegex(prompt, r"smallStep.*15分未満.*そのまま")
+
     def test_deployed_voice_override_is_preserved(self):
         for args in ([], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
             self.api = ToolAPI()
