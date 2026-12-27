@@ -70,6 +70,20 @@ it("終わりの形を確認できる端末にだけ、あいまいな作業を�
   expect(current.brief.opening).toContain("何ができたら一区切りにする？");
 });
 
+it.each([
+  { due_at: instant("21:00"), no_deadline_confirmed: false, ask: false },
+  { due_at: null, no_deadline_confirmed: true, ask: false },
+  { due_at: null, no_deadline_confirmed: false, ask: true },
+])("あいまいな作業でも締切を聞くのは未確認のときだけ %#", async ({ due_at, no_deadline_confirmed, ask }) => {
+  const { task } = server();
+  Object.assign(task, { due_at, no_deadline_confirmed, fm_task_nodes: [] });
+  const { brief, variables } = await read({ supportsTaskDecisions: true });
+  expect(brief.opening).toContain("何ができたら一区切りにする？");
+  expect(brief.unknowns.some(item => item.includes("締切"))).toBe(ask);
+  expect(variables.call_brief).toContain("find_times");
+  expect(variables.call_brief?.includes("締切を確かめ")).toBe(ask);
+});
+
 it.each(["2026-12-06T10:00:00+09:00", instant("03:59")])("前の計画日の開始 %s は遅れにせず、今日の一案を出す", async plannedAt => {
   const { db, task } = server();
   task.planned_at = plannedAt;
