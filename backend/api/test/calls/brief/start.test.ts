@@ -104,8 +104,9 @@ it.each([true, false])("開始時に全案の作業と行動を通話に記録�
   expect(brief.offers).toEqual(offers.map(({ id, spoken }) => ({ task: "t1", id, spoken })));
   expect(variables.call_brief).not.toContain(task.id);
   expect(variables.call_brief).not.toContain(node.id);
-  expect(variables.proposed_plan).toContain(offers[0]?.spoken);
-  expect(variables.next_action).toContain(offers[0]?.spoken);
+  expect(offers[0]?.spoken).toBe("9時から20分");
+  expect(variables.proposed_plan).toBe("次は09:00 原稿「下書き」（20分）");
+  expect(variables.next_action).toBe("09:00から「下書き」（20分）");
   expect(variables).toMatchObject({ question_options: "[]", user_name: "", call_kind: "manual" });
 });
 

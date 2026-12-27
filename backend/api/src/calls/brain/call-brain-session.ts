@@ -94,7 +94,7 @@ export function prepareCall(input: CallContextInput, args: {
   const title = (text: string) => safe(text) ? text : "作業";
   const history = args.history?.map(row => ({ ...row, step: row.step && { title: title(row.step.title) } }));
   const clean = source && safeProjection(source, title);
-  const projection = kind === "evening" ? verifiedProjection(clean, true) : clean;
+  const projection = !custom && kind === "evening" ? verifiedProjection(clean, true) : clean;
   const checked = projection && (custom || args.short === "at_risk" || target) ? checkedPlan(projection, target) : undefined;
   const short = checked?.target && "taskId" in checked.target ? "at_risk" : args.short;
   const topic = topicFor(input, target, checked);

@@ -260,12 +260,13 @@ export function buildCallVariables(input: CallContextInput, prepared?: { brief: 
   const questionText = material.singleQuestion;
   const options = question && questionText ? question.options.filter(({ label, outcome }) => text.canShare(label) && text.canShare(outcome)) : [];
   const { next } = plan.decision;
-  const block = !prepared && !questionText && "block" in next && !declined.has(next.block.actionId) && !input.pausedTasks?.has(next.block.taskId)
-    ? next.block : undefined;
+  const offer = brief.offers[0];
+  const block = offer ? plan.decision.blocks.find(b => b.actionId === offer.actionId && b.start === Date.parse(offer.startAt))
+    : !prepared && !questionText && "block" in next && !declined.has(next.block.actionId) && !input.pausedTasks?.has(next.block.taskId)
+      ? next.block : undefined;
   let nextAction = "なし";
   let proposed = "なし";
-  const offer = brief.offers[0];
-  if (offer) {
+  if (!block && offer) {
     proposed = nextAction = text.subject(offer.title) + "、" + offer.spoken;
   } else if (block) {
     const minutes = String((block.end - block.start) / 60_000) + "分";
