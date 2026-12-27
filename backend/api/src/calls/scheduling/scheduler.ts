@@ -241,8 +241,13 @@ export class CallScheduler extends DurableObject<Env> {
     });
   }
 
-  async cancelIntakeSync(): Promise<void> {
-    await this.ctx.storage.delete("intakeSync");
+  async cancelIntakeSync(profileReadAt?: number): Promise<void> {
+    await this.ctx.storage.transaction(async txn => {
+      const sync = await txn.get<IntakeSync>("intakeSync");
+      if (!sync) return;
+      if (profileReadAt !== undefined && profileReadAt < sync.until && sync.arrived === undefined) return;
+      await txn.delete("intakeSync");
+    });
   }
 
   private async intakeDate() {

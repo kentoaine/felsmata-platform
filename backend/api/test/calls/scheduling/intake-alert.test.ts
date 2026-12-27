@@ -46,11 +46,12 @@ async function setup(ringForCalls = false) {
   const add = (minutes: number) => inbox.push(taskRow({
     title: "候補の題名", source: "mcp", status: "inbox", created_at: iso(minutes),
   }));
-  async function background(minutes: number) {
+  async function background(minutes: number, loadProfile = true) {
     vi.setSystemTime(at(minutes));
     await object.alarm();
     expect(backgrounds.at(-1)).toBe(at(minutes));
     vi.setSystemTime(at(minutes) + 1000);
+    if (loadProfile) await open();
     await list();
   }
   await object.setDevice(token, "production", "push");
@@ -64,7 +65,7 @@ const alert = {
 };
 
 describe("アプリの無音同期で気づいた新しい候補", () => {
-  it.each([true, false])("電話 %s でも同じ計画日に一度だけ。件名・IDを通知や着信履歴に含めない", async ring => {
+  it.each([true, false])("裏起動でプロフィールを読み直しても電話 %s で同じ計画日に一度だけ。件名・IDを含めない", async ring => {
     const { alerts, list, sync, add, background, inbox, values, object } = await setup(ring);
     await list();
     add(1);
@@ -80,7 +81,7 @@ describe("アプリの無音同期で気づいた新しい候補", () => {
     await sync();
     expect(alerts).toEqual([alert]);
     add(day + 5);
-    await background(morningSync + day);
+    await background(morningSync + day, false);
     await sync();
     expect(alerts).toEqual([alert, alert]);
   });

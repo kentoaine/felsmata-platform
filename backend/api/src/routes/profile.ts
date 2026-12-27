@@ -54,12 +54,14 @@ const conditionInput = z.strictObject({
 /** 本人の今日の目安。軸の点数・段階や実測値は含めない。 */
 const todayRow = z.object({ score: z.number().int(), level: z.enum(["low", "steady", "good"]), updated_at: z.string() });
 
-async function syncCallSettings({ CALL_SCHEDULER }: Partial<Pick<Env, "CALL_SCHEDULER">>, row: ProfileRow, at: number, syncAfterSave = false) {
+async function syncCallSettings(
+  { CALL_SCHEDULER }: Partial<Pick<Env, "CALL_SCHEDULER">>, row: ProfileRow, at: number, save?: { syncRing: boolean },
+) {
   const { onboarded, ringForCalls } = callSettings(row);
   if (CALL_SCHEDULER) {
     const scheduler = schedulerFor({ CALL_SCHEDULER }, row.user_id);
-    await scheduler.cancelIntakeSync().catch(() => undefined);
-    if (syncAfterSave || !onboarded) await scheduler.setRingForCalls(ringForCalls, at, onboarded);
+    await scheduler.cancelIntakeSync(onboarded && !save ? at : undefined).catch(() => undefined);
+    if (save?.syncRing || !onboarded) await scheduler.setRingForCalls(ringForCalls, at, onboarded);
   }
   return { ...row, ring_for_calls: onboarded && ringForCalls };
 }
@@ -98,7 +100,7 @@ async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatc
     [updated] = await db.update("fm_profiles", `${filter}&onboarded_at=not.is.null`, values, profileRow);
   }
   if (!updated) throw new HttpError(502, "database_error");
-  const profile = await syncCallSettings(c.env, updated, at, patch.ringForCalls === true || firstCompletion);
+  const profile = await syncCallSettings(c.env, updated, at, { syncRing: patch.ringForCalls === true || firstCompletion });
   if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(at);
   if (patch.aiConsent?.enabled) indexAfterSave(c);
   if (patch.lifeContext !== undefined || patch.aiConsent?.enabled || firstCompletion) {
