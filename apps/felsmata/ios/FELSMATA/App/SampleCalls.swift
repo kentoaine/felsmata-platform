@@ -68,7 +68,7 @@ enum SampleCalls: Equatable {
         return PendingReview(call: call, items: [item])
     }
 
-    /// 決めた開始、迷った開始、候補の採否、手順が 1 つずつ並ぶ確認。
+    /// 決めた開始、迷った開始、候補の採否、手順、締切なしが 1 つずつ並ぶ確認。
     static func decisionReview(for tasks: [TaskDTO], now: Date) -> PendingReview? {
         let open = tasks.filter { $0.status == "open" }
         let candidates = tasks.filter { $0.status == "inbox" }
@@ -87,6 +87,7 @@ enum SampleCalls: Equatable {
             item(candidates[0], CallItemDetail(intake: .adopt, outline: .init(steps: ["見出しを3つ書く", "表を写す"]), project: "夏の実習")),
             item(candidates[1], CallItemDetail(intake: .drop)),
             item(open[0], CallItemDetail(outline: .init(done: "先生に通しで見せられる", steps: ["図を集める", "順番を決める"]))),
+            item(open[1], CallItemDetail(noDeadline: true)),
         ])
     }
 

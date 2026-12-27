@@ -202,7 +202,7 @@ struct ReviewItem: Identifiable, Equatable {
         }
         callRule = nil
         title = item.title
-        decision = group == .memory ? nil : CallTaskDecision(item.detail, title: item.title)
+        decision = group == .memory ? nil : CallTaskDecision(item.detail)
         if group == .task || (group == .plan && (item.detail.taskId != nil || item.detail.taskTitle != nil)) {
             plannedStart = item.detail.startAt.flatMap(Timestamp.parse)
         }
@@ -212,7 +212,7 @@ struct ReviewItem: Identifiable, Equatable {
                 return String(format: "%d/%d %d:%02d", parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
             }
         }
-        let due = stamp(item.detail.dueAt).map { "締切 \($0)" }
+        let due = item.detail.noDeadline == true ? "締切なし" : stamp(item.detail.dueAt).map { "締切 \($0)" }
         let start = stamp(item.detail.startAt).map { "▶ \($0)" }
         if group != .memory, item.detail.invalidDue == true || (item.detail.dueAt != nil && due == nil) {
             canApply = false

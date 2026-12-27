@@ -63,6 +63,17 @@ struct CallTaskDecisionTests {
         #expect(added.section == .task && added.decision?.project == "秋の展示" && added.decision?.intake == nil)
     }
 
+    @Test func onlyTheKeySaysThatThereIsNoDeadline() throws {
+        let key = #""dueAt":null,"noDeadline":true"#
+        let open = try #require(try item(#"{"taskId":"\#(task)",\#(key)}"#))
+        #expect(open.section == .plan && open.on && open.note == "締切なし")
+        let adopted = try #require(try item(#"{"intake":"adopt","taskId":"\#(task)",\#(key)}"#))
+        #expect(adopted.section == .adopt && adopted.note.isEmpty && adopted.decision?.noDeadline == true)
+        let named = #"[{"id":"\#(UUID())","call_id":"\#(callID)","item_group":"plan","title":"掲示の見直し（締切なし）","detail":{"intake":"adopt","taskId":"\#(task)"}}]"#
+        let row = try #require(try APIClient.decoder.decode([CallItemDTO].self, from: Data(named.utf8)).first)
+        #expect(ReviewItem(row, calendar: Timestamp.planCalendar)?.decision?.noDeadline == false)
+    }
+
     @Test(arguments: [
         ("plan", #"{"intake":"drop"}"#), ("task", #"{"intake":"adopt","taskId":"0f519a02-efaf-4c0e-be11-5fd1e894b178"}"#),
         ("memory", #"{"outline":{"done":null,"steps":["写真を選ぶ"]}}"#), ("plan", #"{"outline":{"done":null,"steps":["写真を選ぶ"]}}"#),
@@ -77,14 +88,14 @@ struct CallTaskDecisionTests {
         await store.load()
         let candidate = try #require(store.inbox.first)
         let saved = try #require(candidate.dueAt)
-        func adoption(_ detail: CallItemDetail, title: String = "図の配色をそろえる") throws -> CallAdoption {
-            store.adoption(try #require(CallTaskDecision(detail, title: title)))
+        func adoption(_ detail: CallItemDetail) throws -> CallAdoption {
+            store.adoption(try #require(CallTaskDecision(detail)))
         }
         #expect(try adoption(.init(taskId: candidate.id, intake: .adopt)).deadline == .on(saved))
         let spoken = "2027-01-08T14:59:00Z"
         #expect(try adoption(.init(dueAt: spoken, taskId: candidate.id, intake: .adopt)).deadline == Timestamp.parse(spoken).map { .on($0) })
         #expect(try adoption(.init(taskId: UUID(), intake: .adopt)).deadline == nil)
-        #expect(try adoption(.init(taskId: candidate.id, intake: .adopt), title: "図の配色をそろえる（締切なし）").deadline == nil)
+        #expect(try adoption(.init(taskId: candidate.id, intake: .adopt, noDeadline: true)).deadline == .absent)
         store.inbox = [InboxItem(id: candidate.id, title: candidate.title, symbol: "tray", project: "共同研究")]
         let unknown = try adoption(.init(taskId: candidate.id, intake: .adopt))
         #expect(unknown == CallAdoption(deadline: .undecided, project: "共同研究"))
@@ -103,7 +114,7 @@ struct CallTaskDecisionTests {
         let labels = descendantAccessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
         for title in ["確かめたい項目", "決めた時刻", "タスクにする", "候補から外す", "手順"] { #expect(labels.contains(title)) }
         let spoken = labels.joined(separator: "\n")
-        for text in ["候補から外す、\(dropped.title)", "締切、", "プロジェクト、夏の実習", "最初の一歩、見出しを3つ書く", "手順2、表を写す"] {
+        for text in ["候補から外す、\(dropped.title)", "締切、", "プロジェクト、夏の実習", "最初の一歩、見出しを3つ書く", "手順2、表を写す", "締切なし"] {
             #expect(spoken.contains(text))
         }
     }

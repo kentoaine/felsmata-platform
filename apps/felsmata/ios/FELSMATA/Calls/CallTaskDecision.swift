@@ -22,25 +22,22 @@ extension CallItemDetail {
 
 /// 確認項目のうち、タスクに入る内容。採否・プロジェクト・手順のどれも無い項目は持たない。
 struct CallTaskDecision: Equatable {
-    /// 本人が「締切は無い」と言った項目を、サーバーは題名の末尾で知らせる。
-    private static let noDeadlineMark = "（締切なし）"
-
     let intake: CallIntake?
     let taskID: UUID?
     let dueAt: Date?
-    let clearsDeadline: Bool
+    let noDeadline: Bool
     let project: String?
     let done: String?
     let steps: [String]
 
-    init?(_ detail: CallItemDetail, title: String) {
+    init?(_ detail: CallItemDetail) {
         func filled(_ text: String?) -> String? {
             text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         }
         intake = detail.intake
         taskID = detail.taskId
         dueAt = detail.dueAt.flatMap(Timestamp.parse)
-        clearsDeadline = dueAt == nil && title.hasSuffix(Self.noDeadlineMark)
+        noDeadline = detail.noDeadline == true
         project = filled(detail.project)
         done = filled(detail.outline?.done)
         steps = detail.outline?.steps.compactMap(filled) ?? []
@@ -52,10 +49,11 @@ struct CallTaskDecision: Equatable {
 struct CallAdoption: Equatable {
     enum Deadline: Equatable {
         case on(Date)
+        case absent
         case undecided
     }
 
-    /// 候補が手元に無くて確かめられないときと、締切が無いと題名に書いてあるときは `nil`。
+    /// 候補が手元に無くて確かめられないときは `nil`。
     let deadline: Deadline?
     let project: String?
 }
@@ -64,10 +62,11 @@ extension Store {
     /// 通話で言わなかった締切とプロジェクトは、候補がいま持っている値を保つ。
     func adoption(_ decision: CallTaskDecision) -> CallAdoption {
         let candidate = inbox.first { $0.id == decision.taskID }
-        let saved = decision.clearsDeadline ? nil : candidate.map(\.dueAt) ?? decision.taskID.flatMap { task($0) }.map(\.dueAt)
+        let project = decision.project ?? candidate?.project
+        if decision.noDeadline { return CallAdoption(deadline: .absent, project: project) }
+        let saved = candidate.map(\.dueAt) ?? decision.taskID.flatMap { task($0) }.map(\.dueAt)
         let due = decision.dueAt ?? saved.flatMap { $0 }
-        return CallAdoption(deadline: due.map(CallAdoption.Deadline.on) ?? (saved == nil ? nil : .undecided),
-                            project: decision.project ?? candidate?.project)
+        return CallAdoption(deadline: due.map(CallAdoption.Deadline.on) ?? (saved == nil ? nil : .undecided), project: project)
     }
 }
 
@@ -109,6 +108,8 @@ struct CallTaskDecisionRow: View {
         switch adoption?.deadline {
         case .on(let date):
             fact(HomeCopy.deadline(date, now: store.sources.now()), symbol: "calendar", color: Theme.action, spoken: "締切")
+        case .absent:
+            fact("なし", symbol: "calendar", color: Theme.text2, spoken: "締切")
         case .undecided:
             fact("？", symbol: "calendar", color: Theme.text2, spoken: "締切")
                 .accessibilityLabel("締切は決まっていません")

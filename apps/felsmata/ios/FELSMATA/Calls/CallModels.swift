@@ -129,6 +129,8 @@ struct CallItemDetail: Codable, Equatable {
     var intake: CallIntake?
     var outline: CallOutlineDTO?
     var project: String?
+    /// 本人が「締切は無い」と答えた項目だけが真で持つ。
+    var noDeadline: Bool?
 }
 
 struct CallActionProgressDTO: Codable, Equatable {

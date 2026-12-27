@@ -154,6 +154,7 @@ struct SampleTasks {
             update(at: index, patch: TaskPatch(status: "open"))
             rows[index].project = detail.project ?? rows[index].project
         }
+        if detail.noDeadline == true { update(at: index, patch: .deadline(nil)) }
         if let start = detail.startAt.flatMap(Timestamp.parse) { update(at: index, patch: .start(start)) }
         if let outline = detail.outline { decompose(at: index, assumptions: outline.steps) }
     }
