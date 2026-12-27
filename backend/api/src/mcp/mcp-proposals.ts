@@ -53,7 +53,7 @@ export async function proposalQueries({ db, tokenHash, env, reserveQueries }: Mc
   if (!titles.size) return;
   return withinDeadline(5000, async signal => {
     const context = await db.rpc("fm_mcp_proposal_context", {
-      p_token_hash: tokenHash, p_model: EMBEDDING_MODEL, p_titles: [...titles].slice(0, 10),
+      p_token_hash: tokenHash, p_model: EMBEDDING_MODEL, p_titles: [...titles].slice(0, 12),
     }, contextRow.nullable(), signal);
     if (!context || !hasAIConsent(context)) return;
     for (const text of context.titles) {

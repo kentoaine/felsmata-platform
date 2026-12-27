@@ -1,8 +1,12 @@
 -- 初回の対話で作る候補だけを24時間60件の別枠にする。既存の候補と作成記録は変更しない。
+-- 項目に締切の不一致を記録する。既存の項目は日付を保ち、不一致を示す印は付けない。
 -- 次の残数確認時に削除するのは、これまでどおり同じ利用者、同じ枠の24時間を過ぎた作成記録だけ。
 begin;
 set local lock_timeout = '2s';
 set local statement_timeout = '10s';
+
+alter table fm_private.dialogue_items add column due_conflict boolean not null default false
+  check (not due_conflict or (question = 'tasks' and basis = 'user_said' and due_on is null));
 
 create or replace function fm_private.mcp_remaining(p_user uuid, p_action text) returns int
 language plpgsql security invoker set search_path = '' as $$
@@ -18,21 +22,56 @@ begin
 end
 $$;
 
-create function fm_private.mcp_inbox_task(p_user uuid, p_title text, p_due_at timestamptz, p_action text) returns uuid
+create function fm_private.mcp_inbox_task(p_user uuid, p_title text, p_due_at timestamptz, p_action text, p_project text)
+returns uuid
 language plpgsql security invoker set search_path = '' as $$
 declare
   task uuid;
 begin
   insert into fm_private.mcp_writes(user_id, action) values (p_user, p_action);
-  insert into public.fm_tasks(user_id, title, due_at, status, source)
-    values (p_user, p_title, p_due_at, 'inbox', 'mcp') returning id into task;
+  insert into public.fm_tasks(user_id, title, due_at, status, source, project)
+    values (p_user, p_title, p_due_at, 'inbox', 'mcp', p_project) returning id into task;
+  if p_action = 'introduction' then
+    insert into fm_private.dialogue_candidates(task_id) values (task);
+  end if;
   return task;
 end
 $$;
 
 create or replace function fm_private.mcp_inbox_task(p_user uuid, p_title text, p_due_at timestamptz) returns uuid
 language sql security invoker set search_path = '' as $$
-  select fm_private.mcp_inbox_task(p_user, p_title, p_due_at, 'inbox')
+  select fm_private.mcp_inbox_task(p_user, p_title, p_due_at, 'inbox', null)
+$$;
+
+create function fm_private.mcp_title_match(u uuid, proposed text, hashes text[], p_project text) returns uuid
+language sql stable security invoker set search_path = '' as $$
+  with vectors as materialized (
+    select v.text_hash, coalesce(q.embedding, t.embedding) embedding
+    from fm_private.mcp_title_sources(u, 'sarashina3-embedding') v
+    left join public.fm_query_embeddings q on q.user_id = u and q.id = v.query_id
+    left join public.fm_task_embeddings t on t.user_id = u and t.task_id = v.task_id
+    where cardinality(hashes) > 0 and v.text_hash = any(hashes)
+  ), needle as (
+    select fm_private.mcp_title_key(proposed) name, q.embedding
+    from (select fm_private.task_query_hash(proposed) h) s
+    left join vectors q on q.text_hash = s.h
+  ), scores as materialized (
+    select t.id, t.status, t.created_at, p_project is not null and t.project is not null same_project,
+      fm_private.mcp_title_key(t.title) = n.name exact,
+      fm_private.mcp_similarity(n.name, fm_private.mcp_title_key(t.title), n.embedding, q.embedding) score,
+      case when n.embedding is not null and q.embedding is not null then 0.90::real else 0.80::float8 end threshold
+    from public.fm_tasks t cross join needle n
+    left join vectors q on q.text_hash = fm_private.task_query_hash(t.title)
+    where t.user_id = u and t.status in ('open','inbox')
+      and (p_project is null or t.project is null or fm_private.mcp_title_key(t.project) = fm_private.mcp_title_key(p_project))
+  )
+  select id from scores where exact or score >= threshold
+    order by exact desc, same_project desc, score desc, (status = 'open') desc, created_at, id limit 1
+$$;
+
+create or replace function fm_private.mcp_title_match(u uuid, proposed text, hashes text[]) returns uuid
+language sql stable security invoker set search_path = '' as $$
+  select fm_private.mcp_title_match(u, proposed, hashes, null)
 $$;
 
 create function fm_private.mcp_propose_tasks(p_token_hash text, p_candidates jsonb, p_queries jsonb, p_action text)
@@ -44,6 +83,7 @@ declare
   item jsonb;
   origin jsonb;
   title text;
+  proposed_project text;
   due_at timestamptz;
   ref text;
   task uuid;
@@ -58,6 +98,7 @@ begin
     begin
       origin := item->'origin';
       title := item->>'title';
+      proposed_project := case when p_action = 'introduction' then item->>'project' end;
       ref := item->>'reference_hash';
       if jsonb_typeof(item->'title') is distinct from 'string' or not fm_private.mcp_text_ok(title, 120)
         or fm_private.mcp_title_key(title) = ''
@@ -74,14 +115,19 @@ begin
       due_at := (item->>'due_at')::timestamptz;
       select r.task_id into task from fm_private.mcp_task_refs r
         where r.user_id = g.user_id and r.client_id = g.client_id and r.reference_hash = ref;
-      if task is null then task := fm_private.mcp_title_match(g.user_id, title, hashes); end if;
+      if task is null then task := fm_private.mcp_title_match(g.user_id, title, hashes, proposed_project); end if;
       if task is not null then
+        if proposed_project is not null then
+          update public.fm_tasks t set project = proposed_project
+            where t.id = task and t.user_id = g.user_id and t.status = 'inbox' and t.source = 'mcp'
+              and t.project is null and exists (select from fm_private.dialogue_candidates c where c.task_id = t.id);
+        end if;
         outcome := 'duplicate';
       elsif available = 0 then
         results := results || jsonb_build_object('status', 'limit');
         continue;
       else
-        task := fm_private.mcp_inbox_task(g.user_id, title, due_at, p_action);
+        task := fm_private.mcp_inbox_task(g.user_id, title, due_at, p_action, proposed_project);
         insert into public.fm_task_origins(task_id, kind, label, excerpt, url)
           values (task, origin->>'kind', origin->>'label',
             case when fm_private.mcp_material_ok(origin->>'excerpt', 300) then origin->>'excerpt' end, origin->>'url');
@@ -101,7 +147,8 @@ begin
 end
 $$;
 
-revoke all on function fm_private.mcp_inbox_task(uuid,text,timestamptz,text),
+revoke all on function fm_private.mcp_inbox_task(uuid,text,timestamptz,text,text),
+  fm_private.mcp_title_match(uuid,text,text[],text),
   fm_private.mcp_propose_tasks(text,jsonb,jsonb,text) from public, anon, authenticated, service_role;
 
 create or replace function public.fm_mcp_propose_tasks(p_token_hash text, p_candidates jsonb, p_queries jsonb default null)
@@ -123,7 +170,7 @@ declare
 begin
   for batch in
     select array_agg(id order by position) ids, jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-      'title',statement,'due_at',(due_on + time '23:59') at time zone 'Asia/Tokyo',
+      'title',statement,'project',project,'due_at',(due_on + time '23:59') at time zone 'Asia/Tokyo',
       'origin',jsonb_build_object('kind','chat','label','初回の対話',
         'excerpt',case when fm_private.dialogue_limit(d.questions) = 12 then evidence end))) order by position) proposals
     from fm_private.dialogue_items where dialogue_id = d.id and question = 'tasks' and answer in ('pending','accepted')
@@ -138,9 +185,6 @@ begin
         continue;
       end if;
       candidate := (proposal.result->>'id')::uuid;
-      if proposal.result->>'status' = 'created' then
-        insert into fm_private.dialogue_candidates(task_id) values (candidate);
-      end if;
       select (t.due_at at time zone 'Asia/Tokyo')::date,c.due_conflict into existing_due,conflict
         from public.fm_tasks t join fm_private.dialogue_candidates c on c.task_id = t.id
         where t.id = candidate and t.user_id = u and t.status = 'inbox' and t.source = 'mcp' for update of t,c;
@@ -148,13 +192,12 @@ begin
         update fm_private.dialogue_items set answer = 'exists' where id = item.id;
         continue;
       end if;
-      if existing_due <> item.due_on then
+      if item.due_conflict or existing_due <> item.due_on then
         conflict := true;
         update fm_private.dialogue_candidates set due_conflict = true where task_id = candidate;
       end if;
-      update public.fm_tasks set project = coalesce(project,item.project),
-        due_at = case when not conflict then coalesce(due_at,(item.due_on + time '23:59') at time zone 'Asia/Tokyo') end
-        where id = candidate and ((project is null and item.project is not null) or (conflict and due_at is not null)
+      update public.fm_tasks set due_at = case when not conflict then (item.due_on + time '23:59') at time zone 'Asia/Tokyo' end
+        where id = candidate and ((conflict and due_at is not null)
           or (not conflict and due_at is null and item.due_on is not null));
       if fm_private.dialogue_limit(d.questions) = 12 and item.evidence is not null then
         update public.fm_task_origins set excerpt = item.evidence where task_id = candidate and excerpt is null;
@@ -172,7 +215,7 @@ declare
   consent timestamptz;
   consent_version text;
 begin
-  if p_model is distinct from 'sarashina3-embedding' or coalesce(cardinality(p_titles), 0) not between 1 and 10
+  if p_model is distinct from 'sarashina3-embedding' or coalesce(cardinality(p_titles), 0) not between 1 and 12
     or exists (select from unnest(p_titles) title where not fm_private.mcp_text_ok(title, 120)) then return null; end if;
   select ai_consent_version, ai_consent_at into consent_version, consent from public.fm_profiles
     where user_id = u and ai_consent_version in ('ai-v2','ai-v3');
@@ -195,7 +238,8 @@ begin
     ), titles as (
       select title, h from missing
       union all
-      (select title, h from ready where hit order by changed desc, h limit 118 - (select count(*) from missing))
+      (select title, h from ready where hit order by changed desc, h
+        limit 128 - greatest(10,cardinality(p_titles)) - (select count(*) from missing))
     )
     select jsonb_build_object('ai_consent_version', consent_version, 'ai_consent_at', consent,
       'titles', array(select title from titles),
@@ -206,5 +250,105 @@ begin
   );
 end
 $$;
+
+create or replace function public.fm_mcp_answer_introduction(
+  p_token_hash text,p_id uuid,p_question text,p_items jsonb,p_dropped jsonb,p_follow_up int,p_digest text,p_queries jsonb
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  info jsonb := public.fm_mcp_get_introduction(p_token_hash,p_id,p_question,p_follow_up,p_digest);
+  d fm_private.dialogues%rowtype;
+  item jsonb;
+  extra jsonb;
+  previous fm_private.dialogue_items%rowtype;
+  proposed_project text;
+  conflict boolean;
+  item_limit int := (info->>'limit')::int;
+  item_count int;
+  received int := 0;
+  limited int := 0;
+  remaining int;
+  receipt jsonb;
+begin
+  if info ? 'error' then return info; end if;
+  if info ? 'receipt' then return info->'receipt'; end if;
+  select * into strict d from fm_private.dialogues where id = p_id;
+  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_typeof(p_dropped) is distinct from 'object'
+    or p_dropped - array['invalid','duplicate'] <> '{}'
+    or not fm_private.context_minute_ok(p_dropped->'invalid',0,2000)
+    or not fm_private.context_minute_ok(p_dropped->'duplicate',0,2000)
+    or jsonb_array_length(p_items) > item_limit then return '{"error":"invalid"}'; end if;
+  if p_follow_up > 0 then extra := d.follow_ups->(p_follow_up - 1); end if;
+  select count(*) into item_count from fm_private.dialogue_items where dialogue_id = p_id and question = p_question;
+  for item in select value from jsonb_array_elements(p_items) loop
+    if jsonb_typeof(item) <> 'object' or item - array['text','basis','evidence','due_on','due_conflict','masked','project','condition'] <> '{}'
+      or (item->>'basis' in ('user_said','inferred')) is not true
+      or jsonb_typeof(item->'masked') is distinct from 'boolean'
+      or jsonb_typeof(item->'text') is distinct from 'string' or char_length(item->>'text') not between 1 and 120
+      or (item ? 'evidence' and (jsonb_typeof(item->'evidence') <> 'string' or char_length(item->>'evidence') not between 1 and 160))
+      or (item ? 'project' and (jsonb_typeof(item->'project') <> 'string' or char_length(item->>'project') not between 1 and 60))
+      or (item ? 'due_conflict' and (p_question <> 'tasks' or item->>'basis' <> 'user_said'
+        or item ? 'due_on' or item->'due_conflict' <> 'true'::jsonb))
+      or (item ? 'due_on' and (p_question <> 'tasks' or item->>'basis' <> 'user_said'
+        or (item->>'due_on' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') is not true
+        or not pg_input_is_valid(item->>'due_on','date'))) then return '{"error":"invalid"}'; end if;
+  end loop;
+  for item in select value from jsonb_array_elements(p_items) loop
+    if not fm_private.mcp_material_ok(item->>'text',120)
+      or (item ? 'evidence' and not fm_private.mcp_material_ok(item->>'evidence',160))
+      or (item ? 'project' and not fm_private.mcp_material_ok(item->>'project',60)) then
+      p_dropped := p_dropped || jsonb_build_object('invalid',(p_dropped->>'invalid')::int + 1);
+      continue;
+    end if;
+    proposed_project := coalesce(extra->>'project',item->>'project');
+    conflict := item ? 'due_conflict';
+    if p_follow_up > 0 then
+      select * into previous from fm_private.dialogue_items where dialogue_id = d.id and question = 'tasks'
+        and (id = (extra->>'task')::uuid or (
+          fm_private.mcp_title_key(statement) = fm_private.mcp_title_key(item->>'text')
+          and (project is null or proposed_project is null
+            or fm_private.mcp_title_key(project) = fm_private.mcp_title_key(proposed_project))))
+        order by (id = (extra->>'task')::uuid) desc nulls last,
+          (project is not null and proposed_project is not null) desc,position limit 1;
+      if found then
+        if previous.answer <> 'declined' then
+          conflict := conflict or previous.due_conflict
+            or (previous.due_on is not null and item ? 'due_on' and previous.due_on <> (item->>'due_on')::date);
+          update fm_private.dialogue_items set
+            due_conflict = conflict, due_on = case when not conflict then coalesce(due_on,(item->>'due_on')::date) end,
+            basis = case when conflict or item ? 'due_on' then 'user_said' else basis end,
+            project = coalesce(project,proposed_project), evidence = coalesce(evidence,item->>'evidence'),
+            masked = masked or (item->>'masked')::boolean where id = previous.id;
+          received := received + 1;
+        end if;
+        continue;
+      end if;
+    end if;
+    if item_count >= item_limit then
+      limited := limited + 1;
+      continue;
+    end if;
+    item_count := item_count + 1;
+    insert into fm_private.dialogue_items(dialogue_id,question,position,statement,basis,evidence,due_on,due_conflict,masked,project,plan_condition)
+      values (d.id,p_question,item_count,item->>'text',item->>'basis',item->>'evidence',(item->>'due_on')::date,
+        conflict,(item->>'masked')::boolean,proposed_project,item->'condition');
+    received := received + 1;
+  end loop;
+  if d.current_turn = cardinality(d.questions) then d.follow_ups := fm_private.dialogue_follow_ups(d); end if;
+  remaining := cardinality(d.questions) + jsonb_array_length(d.follow_ups) - d.current_turn;
+  if remaining = 0 then
+    limited := limited + fm_private.dialogue_propose(d,p_token_hash,p_queries);
+    d.expires_at := clock_timestamp() + interval '24 hours';
+  end if;
+  d.current_turn := d.current_turn + 1;
+  receipt := jsonb_build_object('received',received,'dropped',p_dropped,
+    'next',fm_private.dialogue_prompt(d),'remaining',remaining);
+  if limited > 0 then receipt := receipt || jsonb_build_object('limited',limited); end if;
+  update fm_private.dialogues set current_turn = d.current_turn,follow_ups = d.follow_ups,expires_at = d.expires_at,
+    last_digest = extensions.digest(jsonb_build_array(p_question,p_follow_up,p_digest)::text,'sha256'),last_receipt = receipt
+    where id = d.id;
+  return receipt;
+exception when check_violation then return '{"error":"invalid"}';
+end $$;
 
 commit;

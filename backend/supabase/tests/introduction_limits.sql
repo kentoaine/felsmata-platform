@@ -84,7 +84,7 @@ begin
   if fm_private.mcp_remaining(u,'introduction') <> 1 or fm_private.mcp_remaining(u,'inbox') <> 0
     then raise exception '24時間を過ぎた枠だけが戻らなかった'; end if;
   if exists (select from pg_proc where pronamespace = 'fm_private'::regnamespace
-      and proname in ('mcp_inbox_task','mcp_propose_tasks') and pronargs = 4
+      and proname in ('mcp_inbox_task','mcp_propose_tasks','mcp_title_match') and pronargs >= 4
       and (has_function_privilege('anon',oid,'execute') or has_function_privilege('authenticated',oid,'execute')
         or has_function_privilege('service_role',oid,'execute')))
     then raise exception '非公開の書き込み枠を外から指定できる'; end if;

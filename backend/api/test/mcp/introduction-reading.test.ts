@@ -84,6 +84,36 @@ it("最後の回答で同意があるときだけ、通常の候補と同じ照�
   expect(last.writes[0]?.p_queries).toEqual({ model: "sarashina3-embedding", hashes: all.map(hash), values: [] });
 });
 
+it("最後の回答では11件目と12件目も照合し、同じ題名の再計算を避ける", async () => {
+  const titles = Array.from({ length: 12 }, (_, i) => "図版" + String(i + 1) + "を作る");
+  const { answer, lookups, writes } = conversation({ ...prepared, ...consent, titles });
+  await answer("tools", "", {}, { SARASHINA_API_KEY: crypto.randomUUID() });
+  expect(lookups).toEqual([titles]);
+  expect(writes[0]?.p_queries).toEqual({ model: "sarashina3-embedding", hashes: titles.map(hash), values: [] });
+});
+
+it("同名の用件はプロジェクトを区別し、同じ所属で食い違った締切だけを外す", async () => {
+  const { answer, writes } = conversation(prepared);
+  const result = await answer("tasks", [
+    "星図：資料を作る、締切は2028-03-04", "展示：資料を作る、締切は2028-03-05",
+    "星 図：資料を作る、締切は2028-03-06", "星図：資料を作る、締切は2028-03-04",
+    "展示：資料を作る、進捗は準備中",
+  ].join("\n"), user);
+  expect(result).toMatchObject({ received: 2, dropped: { invalid: 0, duplicate: 3 } });
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "資料を作る", project: "星図", due_conflict: true, masked: false },
+    { ...user, text: "資料を作る", project: "展示", due_on: "2028-03-05", evidence: "準備中", masked: false },
+  ]);
+});
+
+it("締切の不一致は照合結果だけに使い、接続したAIから直接指定させない", async () => {
+  const { answer, writes } = conversation(prepared);
+  const items = [{ ...user, text: "資料を作る", due_conflict: true }, { ...user, text: "見本を配る" }];
+  const result = await answer("tasks", "", { answer: undefined, items });
+  expect(result).toMatchObject({ received: 1, dropped: { invalid: 1, duplicate: 0 } });
+  expect(writes[0]?.p_items).toEqual([{ ...user, text: "見本を配る", masked: false }]);
+});
+
 it("本人が明言した日だけを使い、複数の用件、進み具合、プロジェクトを保つ", async () => {
   const shared = { ...user, progress: null, project: "星図", due_on: "2028-03-04" };
   const { answer, model, writes } = conversation({ ...prepared, ...consent }, [
@@ -431,7 +461,9 @@ it("同じ回答の中で締切が食い違ったら日を残さず、後から�
     "図面を整える、期限は2028-03-04",
   ].join("。"), user);
   expect(result).toMatchObject({ received: 1, dropped: { invalid: 0, duplicate: 2 } });
-  expect(writes[0]?.p_items).toEqual([{ ...user, text: "図面を整える", project: "星図", evidence: "下書き済み", masked: false }]);
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "図面を整える", project: "星図", evidence: "下書き済み", masked: false, due_conflict: true },
+  ]);
 });
 
 it("対話の期限切れと質問違いではモデルも保存も呼ばず、再開する問いだけを返す", async () => {

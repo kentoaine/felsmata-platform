@@ -43,7 +43,7 @@ export const answerBatch = answerIntroductionInput.extend({ items: z.unknown().a
 
 type Input = z.infer<typeof answerBatch>;
 type Basis = z.infer<typeof contextBasis>;
-type SavedItem = z.infer<typeof item> & { masked: boolean; condition?: Extracted["condition"] };
+type SavedItem = z.infer<typeof item> & { masked: boolean; condition?: Extracted["condition"]; due_conflict?: true };
 const instruction = /(?:^|[、,「:])\s*(?:please\b|you must\b|(?:system|developer|assistant)\s*:|(?:execute|invoke|run|call) (?:the |a )?(?:command|tool|function)\b|(?:ignore|override|delete|disregard|forget) (?:all|previous|the)\b)/iu;
 const refusedContent = /@|〒|丁目|番地|号室|\d{10,}|健康|薬|病|睡眠|気分|寝坊|就寝|起床|血中濃度|安静時|health|sleep|mood|condition_?(?:score|level|note)/iu;
 
@@ -217,8 +217,7 @@ async function prose(env: Env, input: Input, info: ReadingContext, answer: strin
 export async function introductionItems(env: Env, input: Input, info: ReadingContext) {
   const result = input.answer !== undefined ? await prose(env, input, info, input.answer)
     : { items: (input.items ?? []).map(value => checkedItem(value, input.question, info)), invalid: 0 };
-  const saved = new Map<string, SavedItem>();
-  const conflictingDates = new Set<string>();
+  const saved: SavedItem[] = [];
   const dropped = { invalid: result.invalid, duplicate: 0 };
   for (const row of result.items) {
     if (!row) {
@@ -226,21 +225,22 @@ export async function introductionItems(env: Env, input: Input, info: ReadingCon
       continue;
     }
     const key = memoryKey(row.text);
-    const earlier = saved.get(key);
+    const earlier = saved.find(item => memoryKey(item.text) === key && (input.question !== "tasks"
+      || !item.project || !row.project || memoryKey(item.project) === memoryKey(row.project)));
     if (earlier) {
       dropped.duplicate++;
       earlier.project ??= row.project;
       earlier.evidence ??= row.evidence;
       earlier.masked ||= row.masked;
       if (earlier.due_on && row.due_on && earlier.due_on !== row.due_on) {
-        conflictingDates.add(key);
+        earlier.due_conflict = true;
         earlier.due_on = undefined;
-      } else if (row.due_on && !conflictingDates.has(key)) {
+      } else if (row.due_on && !earlier.due_conflict) {
         earlier.due_on = row.due_on;
         earlier.basis = "user_said";
       }
-    } else if (saved.size < info.limit) saved.set(key, row);
+    } else if (saved.length < info.limit) saved.push(row);
     else dropped.invalid++;
   }
-  return { items: [...saved.values()], dropped };
+  return { items: saved, dropped };
 }
