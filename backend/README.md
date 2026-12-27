@@ -178,7 +178,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 ### 接続
 
-本人の認証が必要な `POST /v1/mcp/links` に `client`（`claude_code`、`codex`、`grok_build`、`muse`、`other`）を渡すと、201 で `connectionId`、`url`、`expiresAt` が返ります。発行は本人ごとに直近15分で5回までです。URL 自体が認証情報です。ログやエラーに残さず、Worker の `redact_query_string = true` を保ちます。DB には鍵のハッシュだけを保存します。
+本人の認証が必要な `POST /v1/mcp/links` に `client`（`claude`、`muse`、`dot`、`grok_bot`、`claude_code`、`codex`、`grok_build`、`other`）を渡すと、201 で `connectionId`、`url`、`expiresAt` が返ります。発行は本人ごとに直近15分で5回までです。URL 自体が認証情報です。ログやエラーに残さず、Worker の `redact_query_string = true` を保ちます。DB には鍵のハッシュだけを保存します。
 
 - 発行から15分以内に最初の `POST /mcp?k=…` が認証されると、接続が有効になり `GET /v1/mcp/connections` に載ります。以後は本人が `DELETE /v1/mcp/connections/:id` で取り消すまで使えます。未使用のまま期限が切れた鍵や、取り消した鍵への応答は 404 です。
 - OAuth では引き続き確認コードと Bearer を使えます。両方の鍵が届いた場合は Bearer が優先です。OAuth で範囲を省略すると `schedule context` を提示し、明示した `schedule` はそのままです。鍵付き URL の範囲は `schedule context` です。

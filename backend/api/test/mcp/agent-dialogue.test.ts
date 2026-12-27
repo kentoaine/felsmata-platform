@@ -56,6 +56,30 @@ function tools(response?: object) {
   return { calls, call, read, answer };
 }
 
+it("Dot は初期化せずに HTTP で道具を読み、対話の最後まで答えられる", async () => {
+  tools();
+  async function post(body: object): Promise<unknown> {
+    const response = await app.request("/mcp?k=" + token, {
+      method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "Dot/1.0" },
+      body: JSON.stringify(body),
+    }, { ...env, ...service });
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+  const list = await post({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const tool = z.object({ name: z.string(), inputSchema: record });
+  const listed = z.object({ result: z.object({ tools: tool.array() }) }).parse(list).result.tools;
+  expect(listed.find(t => t.name === "get_introduction")?.inputSchema).toMatchObject({ properties: {} });
+  expect(listed.find(t => t.name === "answer_introduction")?.inputSchema).toMatchObject({ required: ["id", "question", "items"] });
+  const first = await post({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_introduction" } });
+  expect(first).toMatchObject({ result: { structuredContent: { id, question } } });
+  for (const [index, key] of [question.key, next.key].entries()) {
+    const result = await post({ jsonrpc: "2.0", id: 3 + index, method: "tools/call",
+      params: { name: "answer_introduction", arguments: { id, question: key, items: [] } } });
+    expect(result).toMatchObject({ result: { structuredContent: { next: index === 0 ? next : null } } });
+  }
+});
+
 it("鍵付きの接続で初回のプロンプトと問いを受け取り、分からない問いは空で次へ進み、終了を伝える", async () => {
   const { read, calls, answer } = tools();
   const prompt = await request("prompts/get", { name: "start_planning" });

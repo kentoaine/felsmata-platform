@@ -63,6 +63,14 @@ it("開始と追加の受付は同じ経路で区別し、端末には既に聞�
   expect(sent(db, "fm_close_introduction")).toEqual([{ p_id: id }]);
 });
 
+it.each([
+  ["claude", "Claude"], ["dot", "Dot"], ["grok_bot", "Grok Bot"], ["claude_code", "Claude Code"],
+])("対話の相手の種類と表示名を区別して返す %s", async (client, label) => {
+  const session = { ...waiting, client, source_label: label };
+  fakeDb(session);
+  expect(await (await request("GET", url)).json()).toEqual({ ...session, speech_enabled: false });
+});
+
 it("旧形式の開始、判断、読み上げはデータベースを呼ぶ前に断る", async () => {
   const db = fakeDb();
   for (const version of ["", "?v=2"]) {

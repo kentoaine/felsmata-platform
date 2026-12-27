@@ -8,7 +8,7 @@ import { authorizePage, connectedPage, PAIRING_INPUT_LIMIT, problemPage } from "
 import { logOauthRequest, type OauthRequestEntry } from "../upstream-log";
 
 export const MCP_PATH = "/mcp";
-export const linkClient = z.enum(["claude_code", "codex", "grok_build", "muse", "other"]);
+export const linkClient = z.enum(["claude", "muse", "dot", "grok_bot", "claude_code", "codex", "grok_build", "other"]);
 export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 const SCOPE = "schedule";
 const CONTEXT_SCOPE = "context";

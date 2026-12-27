@@ -78,7 +78,9 @@ it("指定した接続だけを取り消す", async () => {
   expect(db.mock.calls[0]?.[1].body).toMatch(/^\{"revoked_at":"[^"]+"\}$/);
 });
 
-it.each(["claude_code", "codex", "grok_build", "muse", "other"])("署名済みの本人にだけ鍵付き URL を返し、DB にはハッシュだけを渡す %s", async client => {
+it.each([
+  "claude", "muse", "dot", "grok_bot", "claude_code", "codex", "grok_build", "other",
+])("署名済みの本人にだけ鍵付き URL を返し、DB にはハッシュだけを渡す %s", async client => {
   const issued = { connectionId: crypto.randomUUID(), expiresAt: "2026-12-27T00:15:00+09:00" };
   const db = fakeDb(issued);
   const response = await request("POST", origin + "/v1/mcp/links", { client });
