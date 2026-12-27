@@ -296,6 +296,18 @@ it("候補確認の冒頭に対する「うん」はその一件だけを採用�
   ] });
 });
 
+it("小さい一歩が元から短くても、読み上げた分数で開始案を記録する", async () => {
+  const { start, node, calls } = await setup();
+  node.minutes = 10;
+  const { post } = await start();
+  const response = await post("find_times", { ...task, smallStep: true });
+  expect(response.status).toBe(200);
+  const { offers } = returned.parse(await response.json());
+  expect(offers[0]).toMatchObject({ minutes: 10, spoken: "9時から10分", source: "tool" });
+  const saved = callOffer.array().parse(calls[0]?.offers);
+  expect(saved.find(offer => offer.id === offers[0]?.id)).toMatchObject({ actionId: node.id, minutes: 10, source: "tool" });
+});
+
 it("遅らせたときの見通しを検査し、試算そのものは開始の案にしない", async () => {
   const { start, calls } = await setup();
   const { post } = await start();

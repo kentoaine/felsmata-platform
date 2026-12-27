@@ -178,7 +178,7 @@ TOOLS = {tool["name"]: tool for tool in (
         "period": {"type": "string", "enum": ["any", "morning", "afternoon", "evening"],
                    "description": "指定なし、午前、午後、夜のいずれか。"},
         "after": {"type": "string", "description": "本人が希望した開始の下限。" + INSTANT},
-        "smallStep": {"type": "boolean", "description": "15〜25分で始める小さい一歩を探すときだけ true。"},
+        "smallStep": {"type": "boolean", "description": "小さい一歩を探すときだけ true。15〜25分を目安に、元が15分未満ならそのまま。"},
         "busy": BUSY,
     }),
     webhook("check_change", "一件だけ先送りするか、今日はやめる場合に締切に間に合うか試算する。fits が null なら未確認。", {

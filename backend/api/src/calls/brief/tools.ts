@@ -63,10 +63,12 @@ export function withCalendar(engine: EngineInput, elapsed: number, busy: FreeWin
   return { ...engine, now, days };
 }
 
+const SMALL_STEP = { min: 15, max: 25 };
+
 function smallWork(task: EngineTask, action: ActionWork) {
-  if (action.minutes <= 25) return task;
+  if (action.minutes <= SMALL_STEP.max) return task;
   if (!action.splittable) return;
-  const minutes = 15;
+  const minutes = SMALL_STEP.min;
   const rest = { ...action, id: action.id + "-rest", after: [action.id], minutes: action.minutes - minutes, continued: true };
   const actions = task.actions.flatMap((a): ActionWork[] => {
     if (a.id === action.id) return [{ ...action, minutes, splittable: false }, rest];
@@ -126,7 +128,7 @@ export function findTimes(material: ToolMaterial, engine: EngineInput, subject: 
     if (reserved.some(c => c.start < block.end && block.start < c.start + c.minutes * MINUTE)) break;
     const id = [subject.ref, block.start, (block.end - block.start) / MINUTE, busy.length].join("-");
     const offer = offerFor(block, trial, "tool", id, events);
-    if (offer && (!request.smallStep || (offer.minutes >= 15 && offer.minutes <= 25))) {
+    if (offer && (!request.smallStep || (offer.minutes >= Math.min(action.minutes, SMALL_STEP.min) && offer.minutes <= SMALL_STEP.max))) {
       if (!original) delete offer.actionId;
       found.push(offer);
     }
