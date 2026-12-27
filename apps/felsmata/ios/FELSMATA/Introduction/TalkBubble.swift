@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct TalkBubble: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
     let line: TalkLine
     let kind: AgentKind
     let source: String
@@ -11,7 +13,8 @@ struct TalkBubble: View {
 
     var body: some View {
         switch line.content {
-        case .ask(let text), .followUp(_, let text): ask(text)
+        case .ask(let text): ask(text)
+        case .followUp(_, let followUp): ask(followUp.ask, arrived: followUp.state == .answered)
         case .answers(let items): reply(items)
         case .tasks(let items):
             let listed = items.filter { !$0.leftOut }
@@ -23,7 +26,8 @@ struct TalkBubble: View {
         }
     }
 
-    private func ask(_ text: String) -> some View {
+    /// 深掘りの答えは最初の問いの件数に加わる。届いたことは、問いの横の印で見せる。
+    private func ask(_ text: String, arrived: Bool = false) -> some View {
         HStack(alignment: .top, spacing: 8) {
             OwlAvatar(face: "face_think", speaking: speaking)
             Text(verbatim: text)
@@ -32,7 +36,13 @@ struct TalkBubble: View {
                 .padding(12)
                 .background(Theme.surface2, in: UnevenRoundedRectangle(
                     topLeadingRadius: 4, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 16))
-            Spacer(minLength: 32)
+            if arrived {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.action)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("答えが届きました")
+            }
+            Spacer(minLength: arrived ? 0 : 32)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -49,12 +59,13 @@ struct TalkBubble: View {
                         Label("\(items.count)", systemImage: "checklist")
                             .font(.title3.bold()).monospacedDigit()
                             .accessibilityLabel("用件、\(items.count)件")
+                    } else {
+                        count(items)
                     }
                 }
                 AgentAvatar(kind: kind, speaking: speaking)
             }
-            .accessibilityElement(children: .combine)
-            if line.question != .tasks, !items.isEmpty {
+            if expanded {
                 VStack(spacing: 0) {
                     ForEach(items) { item in
                         if item.id != items.first?.id { Divider().overlay(Theme.line) }
@@ -68,6 +79,27 @@ struct TalkBubble: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// 答えの件数。押すと中身を開く。✓ か ✗ をぜんぶ付け終えたら印が付く。
+    private func count(_ items: [Introduction.Item]) -> some View {
+        let title = line.question.title
+        let chosen = items.allSatisfy { choices[$0.id] != nil || $0.answer != .pending }
+        return Button { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { expanded.toggle() } } label: {
+            HStack(spacing: 8) {
+                Label("\(items.count)", systemImage: line.question.symbol).font(.title3.bold()).monospacedDigit()
+                if chosen { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.action) }
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(Theme.surface, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title)、\(items.count)件\(chosen ? "、選択済み" : "")")
+        .accessibilityValue(expanded ? "開いています" : "閉じています")
+        .accessibilityIdentifier("introduction-answers-\(line.question.rawValue)")
     }
 
     private func row(_ item: Introduction.Item) -> TalkItemRow {

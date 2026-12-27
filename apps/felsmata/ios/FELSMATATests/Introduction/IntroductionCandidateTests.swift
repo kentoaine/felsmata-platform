@@ -92,6 +92,36 @@ struct IntroductionCandidateTests {
         #expect(dropped == [items[0].id])
     }
 
+    @Test func answersOtherThanTasksStayFoldedUnderTheirCount() async throws {
+        let items = [Self.item("研究をしている", candidate: false), Self.item("授業を手伝っている", candidate: false)]
+        let line = TalkLine(question: .role, content: .answers(items))
+        func bubble(_ choices: [UUID: Bool]) -> TalkBubble {
+            TalkBubble(line: line, kind: .codex, source: "Codex", speaking: false, choices: choices, canAnswer: true) { _, _ in }
+        }
+        let (window, host) = try mounted(bubble([:]))
+        defer { window.isHidden = true }
+        func elements() -> [NSObject] { descendantAccessibilityElements(in: host.view) }
+        let count = try #require(elements().first { $0.accessibilityLabel == "ふだんのこと、2件" })
+        #expect(count.accessibilityValue == "閉じています")
+        #expect(!elements().contains { $0.accessibilityLabel?.contains("研究をしている") == true })
+        #expect(count.accessibilityActivate())
+        try await waitUntil { elements().contains { $0.accessibilityLabel == "反映する、授業を手伝っている" } }
+        #expect(elements().first { $0.accessibilityLabel == "ふだんのこと、2件" }?.accessibilityValue == "開いています")
+
+        let chosen = try mounted(bubble([items[0].id: true, items[1].id: false]))
+        defer { chosen.0.isHidden = true }
+        #expect(descendantAccessibilityElements(in: chosen.1.view).contains { $0.accessibilityLabel == "ふだんのこと、2件、選択済み" })
+    }
+
+    @Test(arguments: [Introduction.Turn.State.asked, .answered])
+    func aFollowUpShowsWhetherItsAnswerArrived(state: Introduction.Turn.State) throws {
+        let line = TalkLine(question: .projects, content: .followUp(1, .init(ask: "いつまで？", state: state)))
+        let (window, host) = try mounted(TalkBubble(line: line, kind: .codex, source: "Codex", speaking: false, choices: [:], canAnswer: true) { _, _ in })
+        defer { window.isHidden = true }
+        let label = try #require(descendantAccessibilityElements(in: host.view).compactMap(\.accessibilityLabel).first { $0.contains("いつまで？") })
+        #expect(label.contains("答えが届きました") == (state == .answered))
+    }
+
     @Test func tasksOverTheLimitAreSetApartFromTheOnesTheCallCovers() async throws {
         let fixture = try TalkFixture()
         let store = fixture.store()

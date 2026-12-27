@@ -6,7 +6,7 @@ struct TalkLine: Equatable, Identifiable {
         case ask(String)
         case answers([Introduction.Item])
         /// 答えの抜けから足した問い。何番目かで見分ける。
-        case followUp(Int, String)
+        case followUp(Int, Introduction.FollowUp)
         /// 対話が終わってから見せる、用件の一覧。
         case tasks([Introduction.Item])
     }
@@ -45,7 +45,7 @@ extension Introduction {
             return [ask, TalkLine(question: turn.question, content: .answers(turn.items))]
         }
         let followUps = turns.flatMap { turn in
-            turn.followUps.enumerated().map { TalkLine(question: turn.question, content: .followUp($0 + 1, $1.ask)) }
+            turn.followUps.enumerated().map { TalkLine(question: turn.question, content: .followUp($0 + 1, $1)) }
         }
         return talk + followUps + (awaitsAgent || tasks.isEmpty ? [] : [TalkLine(question: .tasks, content: .tasks(tasks))])
     }
