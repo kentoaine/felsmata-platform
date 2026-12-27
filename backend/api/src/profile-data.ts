@@ -10,6 +10,6 @@ export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
   return created;
 }
 
-export function allowsAutomaticCalls(row: Pick<ProfileRow, "onboarded_at" | "ring_for_calls"> | undefined) {
-  return row?.onboarded_at != null && row.ring_for_calls === true;
+export function callSettings(row: Pick<ProfileRow, "onboarded_at" | "ring_for_calls"> | undefined) {
+  return { onboarded: row?.onboarded_at != null, ringForCalls: row?.ring_for_calls === true };
 }

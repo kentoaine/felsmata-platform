@@ -56,7 +56,7 @@ export async function schedulerWithQuestion(bindings: Env) {
 
 /** 朝 8:01、夜なし、予定なし。テストの開始時刻（12/8 8:00）の 1 分後に朝が来る。 */
 export function rules(change: Partial<CallRulesInput> = {}) {
-  return { ringForCalls: true, ...callRulesInput.parse({
+  return { onboarded: true, ringForCalls: true, ...callRulesInput.parse({
     timeZone: "Asia/Tokyo", morningMinutes: 481, eveningMinutes: null, bedtimeMinutes: 1440, busy: [], checkinAfter: [], ...change,
   }) };
 }

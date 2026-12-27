@@ -254,7 +254,7 @@ describe("CallScheduler", () => {
     const { object } = await schedulerWithQuestion({ ...await env("NORULES"), TIME_ZONE: "Asia/Tokyo" });
     await object.setDevice(token, "production");
     await object.setDevice("cd".repeat(32), "production", "push");
-    await object.setRingForCalls(true, start);
+    await object.setRingForCalls(true, start, true);
     await object.quietFromCall(crypto.randomUUID(), start);
     await object.setAgreed([start]);
     vi.setSystemTime(start + NUDGE_AFTER_MS);

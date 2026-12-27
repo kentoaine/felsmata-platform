@@ -54,7 +54,7 @@ export interface RingStatus {
 }
 
 type Contact = { until: number; updatedAt: number };
-type RingSetting = { enabled: boolean; updatedAt: number };
+type RingSetting = { onboarded: boolean; enabled: boolean; updatedAt: number };
 
 type Done = Partial<Record<AnchorKind, string>>;
 type QuietRequest = { callId: string; startedAt: number };
@@ -133,8 +133,8 @@ export class CallScheduler extends DurableObject<Env> {
     consentedAt?: number,
   ): Promise<void> {
     const now = Date.now();
-    const { ringForCalls, ringUpdatedAt, ...schedule } = input;
-    await this.saveRingSetting(ringForCalls === true, ringUpdatedAt ?? 0);
+    const { onboarded, ringForCalls, ringUpdatedAt, ...schedule } = input;
+    await this.saveRingSetting(ringForCalls === true, ringUpdatedAt ?? 0, onboarded);
     const rules: CallRules = {
       ...schedule,
       busy: input.busy.filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
@@ -155,16 +155,17 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(kept, now);
   }
 
-  private async saveRingSetting(enabled: boolean, updatedAt: number): Promise<void> {
+  private async saveRingSetting(enabled: boolean, updatedAt: number, onboarded?: boolean): Promise<void> {
     await this.ctx.storage.transaction(async txn => {
       const current = await txn.get<RingSetting>("ringSetting");
-      if (current && (current.updatedAt > updatedAt || (current.updatedAt === updatedAt && !current.enabled && enabled))) return;
-      await txn.put("ringSetting", { enabled, updatedAt });
+      if (current && (current.updatedAt > updatedAt
+        || (current.updatedAt === updatedAt && current.onboarded && !current.enabled && enabled))) return;
+      await txn.put("ringSetting", { onboarded: onboarded ?? current?.onboarded ?? false, enabled, updatedAt });
     });
   }
 
-  async setRingForCalls(enabled: boolean, updatedAt: number): Promise<void> {
-    await this.saveRingSetting(enabled, updatedAt);
+  async setRingForCalls(enabled: boolean, updatedAt: number, onboarded?: boolean): Promise<void> {
+    await this.saveRingSetting(enabled, updatedAt, onboarded);
     const now = Date.now();
     await this.replan(await this.kept(now), now);
   }
@@ -226,11 +227,12 @@ export class CallScheduler extends DurableObject<Env> {
       this.ctx.storage.get<RingSetting>("ringSetting"), this.ctx.storage.get<Contact>("contact"),
       this.ctx.storage.get<Contact>("taskContact"),
     ]);
-    const enabled = permission?.enabled === true;
+    const onboarded = permission?.onboarded === true;
+    const enabled = onboarded && permission.enabled;
     const now = Date.now();
     const until = enabled && contact && contact.until > now ? contact.until : 0;
-    const taskUntil = permission && tasks && tasks.until > now ? tasks.until : 0;
-    return { enabled, until, anchorUntil: Math.max(until, taskUntil) };
+    const taskUntil = onboarded && tasks && tasks.until > now ? tasks.until : 0;
+    return { onboarded, enabled, until, anchorUntil: Math.max(until, taskUntil) };
   }
 
   private async permitted(calls: ScheduledCall[]) {
@@ -580,7 +582,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
     await this.replan([...kept, ...extras], now, { due });
-    if (sync && (!rules?.ladder || (await this.ctx.storage.get<number>("apnsUntil") ?? 0) <= Date.now())) {
+    if (sync && (await this.permission()).onboarded && (!rules?.ladder || (await this.ctx.storage.get<number>("apnsUntil") ?? 0) <= Date.now())) {
       const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
       if (!await this.ctx.storage.get("rules")) return;
       if (result?.ok) await this.confirmDelivery("syncDone", sync.kind, sync.date);
@@ -886,7 +888,8 @@ export class CallScheduler extends DurableObject<Env> {
     const next = calls[0]?.at;
     let sync: Sync | undefined;
     const rules = await this.rules();
-    if (rules && await this.ctx.storage.get<string>(devices.push.token)) {
+    const permission = await this.permission();
+    if (rules && permission.onboarded && await this.ctx.storage.get<string>(devices.push.token)) {
       const attempted = await this.syncAttempts();
       const pending = await this.ctx.storage.get<Sync>("sync");
       // 音の鳴らない同期は、着信の許可や用件が無くても、朝と夜の前に計画を読み直すために送る。
@@ -906,7 +909,7 @@ export class CallScheduler extends DurableObject<Env> {
     const deadline = (await this.ctx.storage.get<RingHistory>("history"))?.pending?.until;
     let observation = Infinity;
     const plan = rules?.ladder?.plan;
-    if (rules && plan && (await this.permission()).enabled) {
+    if (rules && plan && permission.enabled) {
       const starts = await this.ctx.storage.get<StartRecord[]>("starts") ?? [];
       const recorded = new Set(starts.filter(row => planDateFor(new Date(row.at).toISOString(), rules.timeZone) === plan.date)
         .map(row => row.actionId));

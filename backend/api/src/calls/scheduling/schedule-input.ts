@@ -30,4 +30,4 @@ export const callRulesInput = z.object({
 });
 export type CallRulesInput = z.input<typeof callRulesInput>;
 export type ScheduleUpdate = z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "eveningCallAuto" | "wakeMinutes">
-  & { ringForCalls?: boolean; ringUpdatedAt?: number };
+  & { onboarded: boolean; ringForCalls?: boolean; ringUpdatedAt?: number };

@@ -4,12 +4,13 @@ import { z } from "zod";
 import { planDateFor } from "@felsmata/rhythm";
 import { AI_CONSENT_VERSION } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
+import type { Env } from "../env";
 import { HttpError } from "../http";
 import { indexAfterSave } from "../memory/memory-background";
 import { captureNotes } from "../memory/memory-notes";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
 import { schedulerFor } from "../calls/scheduling/scheduler";
-import { allowsAutomaticCalls, loadProfile } from "../profile-data";
+import { callSettings, loadProfile } from "../profile-data";
 
 const source = z.enum(["oura", "apple"]);
 const profilePatch = z.object({
@@ -53,13 +54,12 @@ const conditionInput = z.strictObject({
 /** 本人の今日の目安。軸の点数・段階や実測値は含めない。 */
 const todayRow = z.object({ score: z.number().int(), level: z.enum(["low", "steady", "good"]), updated_at: z.string() });
 
-async function syncCallSettings(c: Context<AppEnv>, row: ProfileRow, at: number, syncAfterSave = false) {
-  const enabled = allowsAutomaticCalls(row);
-  const pendingOldDefault = row.ring_for_calls && !enabled;
-  if (syncAfterSave || pendingOldDefault) {
-    await schedulerFor(c.env, c.var.user.userId).setRingForCalls(enabled, at);
+async function syncCallSettings({ CALL_SCHEDULER }: Partial<Pick<Env, "CALL_SCHEDULER">>, row: ProfileRow, at: number, syncAfterSave = false) {
+  const { onboarded, ringForCalls } = callSettings(row);
+  if (CALL_SCHEDULER && (syncAfterSave || !onboarded)) {
+    await schedulerFor({ CALL_SCHEDULER }, row.user_id).setRingForCalls(ringForCalls, at, onboarded);
   }
-  return { ...row, ring_for_calls: enabled };
+  return { ...row, ring_for_calls: onboarded && ringForCalls };
 }
 
 async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatch>) {
@@ -69,7 +69,9 @@ async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatc
   const eveningAuto = patch.eveningCallAuto ?? (patch.eveningCallMinutes == null ? undefined : false);
   const at = Date.now();
   const now = new Date(at).toISOString();
-  if (patch.ringForCalls === false) await schedulerFor(c.env, c.var.user.userId).setRingForCalls(false, at);
+  if (patch.ringForCalls === false && !firstCompletion) {
+    await schedulerFor(c.env, c.var.user.userId).setRingForCalls(false, at, current.onboarded_at !== null);
+  }
   const filter = `user_id=eq.${c.var.user.userId}`;
   const values = {
     ...(patch.aiConsent === undefined ? {} : {
@@ -94,7 +96,7 @@ async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatc
     [updated] = await db.update("fm_profiles", `${filter}&onboarded_at=not.is.null`, values, profileRow);
   }
   if (!updated) throw new HttpError(502, "database_error");
-  const profile = await syncCallSettings(c, updated, at, patch.ringForCalls ?? firstCompletion);
+  const profile = await syncCallSettings(c.env, updated, at, patch.ringForCalls === true || firstCompletion);
   if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(at);
   if (patch.aiConsent?.enabled) indexAfterSave(c);
   if (patch.lifeContext !== undefined || patch.aiConsent?.enabled || firstCompletion) {
@@ -116,7 +118,7 @@ export const profile = new Hono<AppEnv>()
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
     ]);
     await captureNotes(db, c.env, { source: "manual", profile: me });
-    return c.json({ profile: await syncCallSettings(c, me, checkedAt), categories });
+    return c.json({ profile: await syncCallSettings(c.env, me, checkedAt), categories });
   })
   .put("/me", zValidator("json", profilePatch), async (c) => {
     return c.json(await saveProfile(c, c.req.valid("json")));

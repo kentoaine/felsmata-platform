@@ -9,7 +9,7 @@ import { callRulesInput } from "../calls/scheduling/schedule-input";
 import { schedulerFor } from "../calls/scheduling/scheduler";
 import { syncTaskContact } from "../calls/scheduling/task-contact";
 import { hasAIConsent } from "../ai/ai-consent";
-import { allowsAutomaticCalls } from "../profile-data";
+import { callSettings } from "../profile-data";
 
 const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
 const device = zValidator("json", z.object({ token }));
@@ -47,17 +47,17 @@ export const schedule = new Hono<AppEnv>()
         wake_minutes: true, ai_consent_version: true, ai_consent_at: true }).extend({ updated_at: z.iso.datetime({ offset: true }).optional() }));
     if (input.aiConsent) input.aiConsent = !!profile && hasAIConsent(profile);
     if (!input.aiConsent) delete input.place;
-    const ringForCalls = allowsAutomaticCalls(profile);
-    const ringUpdatedAt = profile?.updated_at ? Date.parse(profile.updated_at) : (ringForCalls ? 0 : checkedAt);
+    const { onboarded, ringForCalls } = callSettings(profile);
+    const ringUpdatedAt = profile?.updated_at ? Date.parse(profile.updated_at) : (onboarded && ringForCalls ? 0 : checkedAt);
     await scheduler.setRules({
       ...input,
-      ringForCalls, ringUpdatedAt,
+      onboarded, ringForCalls, ringUpdatedAt,
       morningCallAuto: profile?.morning_call_auto ?? true,
       eveningCallAuto: profile?.evening_call_auto ?? false,
       eveningMinutes: profile && input.eveningMinutes !== null ? profile.evening_call_minutes : input.eveningMinutes,
       wakeMinutes: profile?.wake_minutes,
     }, profile?.ai_consent_at ? Date.parse(profile.ai_consent_at) : undefined);
-    if (profile?.onboarded_at && (input.morningMinutes !== null || input.eveningMinutes !== null)) {
+    if (onboarded && (input.morningMinutes !== null || input.eveningMinutes !== null)) {
       await syncTaskContact(c.var.db, c.env, c.var.user.userId, { checkedAt });
     }
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
