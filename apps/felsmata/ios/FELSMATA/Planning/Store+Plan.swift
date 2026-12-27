@@ -133,19 +133,6 @@ extension Store {
         return open.first { $0.shortageMinutes > 0 } ?? open.first { $0.outlook == .overdue }
     }
 
-    /// 今やることの1枚に出した分を除いた、このあとの並び。
-    func laterToday(after card: NowCard) -> [Slot] {
-        let now = sources.now()
-        var slots = timeline.filter { slot in
-            guard slot.state != .past else { return false }
-            guard let target = slot.target else { return true }
-            guard let task = task(target.taskID), task.pendingAction(target.nodeID) != nil else { return false }
-            return !replies.isPaused(task, at: now)
-        }
-        if let target = card.piece?.target, let shown = slots.firstIndex(where: { $0.target == target }) { slots.remove(at: shown) }
-        return slots
-    }
-
     func retryPlan() async {
         failed = false
         planFailed = false

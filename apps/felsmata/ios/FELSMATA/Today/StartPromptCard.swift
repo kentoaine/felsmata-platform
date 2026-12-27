@@ -76,15 +76,16 @@ struct StartPromptCard: View {
 
     @ViewBuilder private func choices(for task: TaskItem) -> some View {
         let place = prompt.step == .place
-        let proposals = store.currentPlan(at: store.sources.now())?.decision?.choices(for: task) ?? []
+        let now = store.sources.now()
+        let proposals = store.currentPlan(at: now)?.decision?.choices(for: task) ?? []
         let choices = place ? proposals.filter { $0.kind == .place } : proposals
         if let outlook = store.shortage(for: task.id), !choices.isEmpty {
             AlternativeChoices(task: task, outlook: outlook, choices: choices)
         } else if place, let suggestion = store.confirmations.place, suggestion.start.taskID == task.id {
             PlaceSuggestionCard(prompt: suggestion)
         } else if place, store.canSharePlace,
-                  let slot = store.timeline.first(where: { $0.target?.taskID == task.id && $0.state != .past && $0.place?.label != nil }) {
-            TimelineRow(slot: slot, isFirst: true, isLast: true)
+                  let slot = store.timeline.first(where: { $0.target?.taskID == task.id && $0.span.upperBound > now && $0.place?.label != nil }) {
+            TimelineRow(slot: slot, isFirst: true, isLast: true, isHighlighted: false)
         } else {
             Text(place ? "今は別の場所の案がありません。" : "今日の配分を見直しました。")
                 .font(.subheadline).foregroundStyle(Theme.text2)

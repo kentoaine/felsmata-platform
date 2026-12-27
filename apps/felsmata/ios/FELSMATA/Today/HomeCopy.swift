@@ -12,7 +12,6 @@ enum HomeCopy {
     static let retry = "もう一度"
     static let prepared = "資料あり"
     static let more = "続きあり"
-    static let later = "今日のこのあと"
     static let answerByCall = "話して答える"
     static let questionCall = "1つだけ確かめる"
     static let questionBody = "\(questionCall)・30秒"

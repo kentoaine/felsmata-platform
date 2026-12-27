@@ -6,7 +6,6 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var cheering = false
     @State private var scrollPosition = ScrollPosition()
-    @State private var showsWholeDay = false
     @State private var showsIntroduction = false
 
     private var today: String {
@@ -21,34 +20,46 @@ struct HomeView: View {
             && store.tab == .home && store.activeCall == nil && !store.showsConfirmations
         TimelineView(.everyMinute) { _ in
             let card = store.nowCard
+            let count = store.confirmations.count
             ScrollView {
                 VStack(spacing: 12) {
                     header
                     HomeCharacter(image: cheering ? "full_cheer" : card.character,
                                   line: cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil))
-                    CallPromptNotice(canRead: canRead)
-                    CallSyncFailure()
-                    if store.introduction.isOpen { IntroductionNotice { showsIntroduction = true } }
-                    if let prompt = store.startPrompt { StartPromptCard(prompt: prompt) }
                     #if DEBUG
                     if let reminder = store.sampleReminder {
                         SampleStartNotice(reminder: reminder)
                     } else {
-                        todayAction(card)
+                        NowCardView(card: card)
                     }
                     #else
-                    todayAction(card)
+                    NowCardView(card: card)
                     #endif
-                    laterToday(after: card)
+                    if let prompt = store.startPrompt {
+                        StartPromptCard(prompt: prompt).id(prompt.target.id)
+                    }
+                    CallPromptNotice(canRead: canRead)
+                    CallSyncFailure()
+                    if store.introduction.isOpen { IntroductionNotice { showsIntroduction = true } }
+                    if count > 0 {
+                        confirmationLink(count)
+                    } else if case .clear(false) = card, store.tasks.isEmpty, !store.introduction.isOpen {
+                        Button("いつものAIから始める", systemImage: "laptopcomputer") { showsIntroduction = true }
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("home-agent-introduction")
+                    }
+                    timeline(for: card)
                     UpcomingView()
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)
             }
             .scrollPosition($scrollPosition)
             .padding(.bottom, 8)
             .onChange(of: canRead ? store.startPrompt?.target : nil, initial: true) { _, target in
-                if target != nil { scrollPosition.scrollTo(edge: .top) }
+                if let target { scrollPosition.scrollTo(id: target.id, anchor: .top) }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: card)
             .task(id: card.changesAt) { await waitForChange(at: card.changesAt) }
@@ -80,32 +91,38 @@ struct HomeView: View {
         }
     }
 
-    private func todayAction(_ card: NowCard) -> some View {
-        TodayDecision(card: card, showsIntroduction: $showsIntroduction)
+    private func confirmationLink(_ count: Int) -> some View {
+        Button(action: store.openConfirmations) {
+            HStack(spacing: 10) {
+                Label("確認", systemImage: "tray.full")
+                Spacer(minLength: 4)
+                Text("\(count)件").monospacedDigit().foregroundStyle(Theme.action)
+                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.text3)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .card()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("確認、\(count)件")
+        .accessibilityIdentifier("today-confirmations")
     }
 
-    @ViewBuilder private func laterToday(after card: NowCard) -> some View {
-        let slots = store.laterToday(after: card)
+    @ViewBuilder private func timeline(for card: NowCard) -> some View {
+        let slots = store.timeline
         if !slots.isEmpty {
-            let visible = showsWholeDay ? slots : Array(slots.prefix(2))
-            VStack(spacing: 0) {
-                Button { showsWholeDay.toggle() } label: {
-                    HStack(spacing: 8) {
-                        Text(HomeCopy.later).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        if slots.count > 2 {
-                            Image(systemName: showsWholeDay ? "chevron.up" : "chevron.down").font(.footnote.weight(.semibold))
-                        }
-                    }
+            let highlighted = Timeline.highlightedIndex(in: slots, for: card, at: store.sources.now())
+            VStack(alignment: .leading, spacing: 0) {
+                Text("今日のタイムライン")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.text2)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .allowsHitTesting(slots.count > 2)
-                .accessibilityValue(slots.count > 2 ? (showsWholeDay ? "全部を表示中" : "次の2つを表示中") : "")
-                ForEach(Array(visible.enumerated()), id: \.element.id) { index, slot in
-                    TimelineRow(slot: slot, isFirst: index == 0, isLast: index == visible.count - 1)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.vertical, 12)
+                ForEach(Array(slots.enumerated()), id: \.element.id) { index, slot in
+                    TimelineRow(slot: slot, isFirst: index == 0, isLast: index == slots.count - 1,
+                                isHighlighted: index == highlighted)
                 }
             }
         }
@@ -172,51 +189,6 @@ private struct HomeCharacter: View {
     }
 }
 
-struct TodayDecision: View {
-    @Environment(Store.self) private var store
-    let card: NowCard
-    @Binding var showsIntroduction: Bool
-
-    var body: some View {
-        let count = store.confirmations.count
-        if case .clear(false) = card, count > 0 {
-            PrimaryButton("確認　\(count)件", symbol: "tray.full", action: store.openConfirmations)
-                .accessibilityLabel("確認、\(count)件")
-                .accessibilityIdentifier("today-confirmations")
-        } else if case .clear(false) = card, store.tasks.isEmpty {
-            PrimaryButton("いつものAIから始める", symbol: "laptopcomputer") { showsIntroduction = true }
-                .accessibilityIdentifier("home-agent-introduction")
-            Button("自分で追加する", systemImage: "plus") { store.tab = .tasks }
-                .font(.subheadline.weight(.semibold))
-                .frame(minHeight: 44)
-        } else {
-            NowCardView(card: card)
-            if count > 0 {
-                confirmationLink(count)
-            }
-        }
-    }
-
-    private func confirmationLink(_ count: Int) -> some View {
-        Button(action: store.openConfirmations) {
-            HStack(spacing: 10) {
-                Label("確認", systemImage: "tray.full")
-                Spacer(minLength: 4)
-                Text("\(count)件").monospacedDigit().foregroundStyle(Theme.action)
-                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.text3)
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 16)
-            .frame(minHeight: 52)
-            .card()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("確認、\(count)件")
-        .accessibilityIdentifier("today-confirmations")
-    }
-}
-
 private extension NowCard {
     var character: String {
         switch self {
@@ -270,48 +242,70 @@ private struct SpeechBubble: Shape {
 
 struct TimelineRow: View {
     @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var symbolWidth = 20
     let slot: Slot
     let isFirst: Bool
     let isLast: Bool
+    let isHighlighted: Bool
 
     private var accent: Color {
-        slot.kind == .task || slot.state == .current ? Theme.text2 : Theme.text3
+        if isHighlighted { return Theme.action }
+        return slot.kind == .task ? Theme.text2 : Theme.text3
     }
 
     var body: some View {
-        if let target = slot.target {
-            Button { store.startFocus(on: target.taskID, nodeID: target.nodeID) } label: {
+        if let target = slot.target, let task = store.task(target.taskID), task.pendingAction(target.nodeID) != nil,
+           !store.replies.isPaused(task, at: store.sources.now()) {
+            Button {
+                if let piece = store.nowCard.piece, slot.represents(piece) {
+                    store.startNow(piece)
+                } else {
+                    store.startFocus(on: target.taskID, nodeID: target.nodeID)
+                }
+            } label: {
                 row
             }
             .buttonStyle(.plain)
             .accessibilityHint("取り組む")
-            .dimmedWhenDisabled(store.editingTrees.contains(target.taskID))
+            .dimmedWhenDisabled(store.editingTrees.contains(target.taskID) || store.replies.held != nil)
         } else {
             row
         }
     }
 
-    private var row: some View {
+    private var marker: some View {
         HStack(spacing: 8) {
             Text(slot.time)
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(accent)
+                .fixedSize()
                 .frame(minWidth: 48, alignment: .leading)
             ZStack {
-                VStack(spacing: 0) {
-                    Rectangle().fill(isFirst ? .clear : Theme.line).frame(width: 1)
-                    Rectangle().fill(isLast ? .clear : Theme.line).frame(width: 1)
+                if !typeSize.isAccessibilitySize {
+                    VStack(spacing: 0) {
+                        Rectangle().fill(isFirst ? .clear : Theme.line).frame(width: 1)
+                        Rectangle().fill(isLast ? .clear : Theme.line).frame(width: 1)
+                    }
                 }
                 Image(systemName: slot.symbol)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(accent)
                     .padding(.vertical, 4)
-                    .background(Theme.bg)
+                    .background(isHighlighted ? Theme.surface : Theme.bg)
             }
             .frame(width: symbolWidth)
             .accessibilityHidden(true)
+        }
+    }
+
+    private var row: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            marker
             VStack(alignment: .leading, spacing: 4) {
                 if let agreed = slot.agreedTime {
                     Text(agreed == slot.time ? "決まり" : "約束 \(agreed)")
@@ -319,9 +313,10 @@ struct TimelineRow: View {
                         .foregroundStyle(Theme.action)
                 }
                 Text(slot.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(isHighlighted ? .headline : .subheadline.weight(.semibold))
                     .multilineTextAlignment(.leading)
-                    .foregroundStyle(slot.kind == .task ? Color.primary : Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(isHighlighted || slot.kind == .task ? Color.primary : Theme.text2)
                 if let place = slot.place, let label = place.label, store.canSharePlace {
                     HStack(spacing: 4) {
                         Label(place.name ?? label.rawValue, systemImage: label.symbol)
@@ -334,12 +329,19 @@ struct TimelineRow: View {
                 }
             }
             .padding(.vertical, 8)
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .frame(minHeight: 48)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .background {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: Theme.buttonRadius)
+                    .fill(Theme.surface)
+                    .strokeBorder(Theme.action, lineWidth: 2)
+            }
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(slot.agreementValue)
+        .accessibilityAddTraits(isHighlighted ? .isSelected : [])
     }
 }

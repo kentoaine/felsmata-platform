@@ -4,21 +4,21 @@ enum SlotKind {
     case fixed, task, rest, sleep
 }
 
-enum SlotState {
-    case past, current, upcoming
-}
-
 struct Slot: Identifiable, Equatable {
     let id = UUID()
     var time: String
     var kind: SlotKind
     var name: String
-    var state: SlotState = .upcoming
+    var span: Range<Date>
     var agreedTime: String?
     var target: FocusTarget?
     var place: PlanBlock.Location?
 
     var isAgreed: Bool { agreedTime != nil }
+
+    func represents(_ piece: DayDecision.Piece) -> Bool {
+        target == piece.target && span.lowerBound == piece.startDate
+    }
 
     var symbol: String {
         switch kind {
@@ -36,7 +36,7 @@ struct Slot: Identifiable, Equatable {
 
     static func == (lhs: Slot, rhs: Slot) -> Bool {
         lhs.time == rhs.time && lhs.kind == rhs.kind && lhs.name == rhs.name
-            && lhs.state == rhs.state && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target
+            && lhs.span == rhs.span && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target
             && lhs.place == rhs.place
     }
 }
@@ -65,20 +65,32 @@ enum Timeline {
         events.first { $0.start > now }
     }
 
+    static func highlightedIndex(in slots: [Slot], for card: NowCard, at now: Date) -> Int? {
+        let selected = slots.firstIndex { slot in
+            switch card {
+            case .start(let piece), .wait(let piece): slot.represents(piece)
+            case .rest(let until): slot.kind == .rest && slot.span.upperBound == until
+            case .windDown: slot.kind == .sleep
+            case .clear, .failed, .loading: false
+            }
+        }
+        return selected ?? slots.firstIndex { $0.span.contains(now) }
+            ?? slots.firstIndex { $0.span.lowerBound >= now }
+    }
+
     static func slots(plan: DayPlanDTO, tasks: [TaskDTO], now: Date, calendar: Calendar = .current,
                       sentSchedule: LifeBlockSchedule.Plan? = nil, lifeBlocks: [LifeBlock] = []) -> [Slot] {
-        struct Entry {
-            var start: Date
-            var end: Date
-            var kind: SlotKind
-            var name: String
-            var block: PlanBlock?
-            var agreedAt: Date?
-        }
         let day = dayRange(containing: now, calendar: calendar)
+        func time(_ date: Date) -> String {
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            return String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        }
+        func taskTime(_ date: Date) -> String {
+            (date >= day.upperBound ? "翌" : "") + time(date)
+        }
         let displayEvents = sentSchedule?.displayEvents(plan.events, currentBlocks: lifeBlocks) ?? plan.events
-        var entries = events(displayEvents, in: day).map {
-            Entry(start: $0.start, end: $0.end, kind: .fixed, name: $0.title.isEmpty ? "予定" : $0.title)
+        var slots = events(displayEvents, in: day).map {
+            Slot(time: time($0.start), kind: .fixed, name: $0.title.isEmpty ? "予定" : $0.title, span: $0.start..<$0.end)
         }
         let tasksByID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var seen = Set<UUID>()
@@ -89,44 +101,32 @@ enum Timeline {
             let overnight = block.kind == "focus" && block.stepId != nil && block.startDate >= day.upperBound
                 && Timestamp.planDay(now) == plan.date && Timestamp.planDay(block.startDate) == plan.date
             let visible = overnight ? day.lowerBound..<max(day.upperBound, block.endDate) : day
-            guard let span = clipped(start: block.startDate, end: block.endDate, to: visible) else { continue }
+            guard let visibleSpan = clipped(start: block.startDate, end: block.endDate, to: visible) else { continue }
+            let plannedSpan = block.startDate..<block.endDate
             if block.kind == "focus" {
                 guard task?.status != "done" else { continue }
                 let agreed = task?.plannedAt.flatMap { first && Timestamp.planDay($0) == plan.date ? $0 : nil }
                 var name = block.title
-                if let nodes = task?.fmTaskNodes, let id = block.stepId {
+                var target: FocusTarget?
+                if let task, let nodes = task.fmTaskNodes, let id = block.stepId {
                     guard let action = TaskTree(nodes).actions.first(where: { $0.id == id && !$0.done }) else { continue }
                     name = action.title
+                    target = FocusTarget(taskID: task.id, nodeID: id)
                 }
-                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .task,
-                                     name: name, block: block, agreedAt: agreed))
-            } else if span.upperBound.timeIntervalSince(span.lowerBound) >= 10 * 60 {
-                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .rest, name: "休憩"))
+                var place = block.where
+                if let current = sentSchedule?.currentPlace, current.matches(block) {
+                    place?.name = current.name
+                }
+                slots.append(Slot(time: taskTime(visibleSpan.lowerBound), kind: .task, name: name, span: plannedSpan,
+                                  agreedTime: agreed.map(taskTime), target: target, place: place))
+            } else if visibleSpan.upperBound.timeIntervalSince(visibleSpan.lowerBound) >= 10 * 60 {
+                slots.append(Slot(time: time(visibleSpan.lowerBound), kind: .rest, name: "休憩", span: plannedSpan))
             }
         }
-        entries.sort { $0.start < $1.start }
         if plan.bedtimeAt >= day.lowerBound {
-            entries.append(Entry(start: plan.bedtimeAt, end: plan.bedtimeAt, kind: .sleep, name: "就寝"))
+            slots.append(Slot(time: time(plan.bedtimeAt), kind: .sleep, name: "就寝", span: plan.bedtimeAt..<plan.bedtimeAt))
         }
-        func time(_ date: Date) -> String {
-            let parts = calendar.dateComponents([.hour, .minute], from: date)
-            return String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-        }
-        return entries.map { entry in
-            let state: SlotState = entry.kind != .sleep && entry.end <= now ? .past : entry.start <= now && now < entry.end ? .current : .upcoming
-            var target: FocusTarget?
-            if let taskID = entry.block?.taskId, let nodeID = entry.block?.stepId, tasksByID[taskID]?.fmTaskNodes != nil {
-                target = FocusTarget(taskID: taskID, nodeID: nodeID)
-            }
-            let nextDay = entry.kind == .task && entry.start >= day.upperBound
-            var place = entry.block?.where
-            if let block = entry.block, let current = sentSchedule?.currentPlace, current.matches(block) {
-                place?.name = current.name
-            }
-            return Slot(time: (nextDay ? "翌" : "") + time(entry.start), kind: entry.kind, name: entry.name, state: state,
-                        agreedTime: entry.agreedAt.map { ($0 >= day.upperBound ? "翌" : "") + time($0) }, target: target,
-                        place: place)
-        }
+        return slots.sorted { $0.span.lowerBound < $1.span.lowerBound }
     }
 
     static func shouldReplaceTimeline(with slots: [Slot], planDate: String, now: Date, calendar: Calendar = Timestamp.planCalendar) -> Bool {

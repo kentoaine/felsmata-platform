@@ -16,7 +16,8 @@ struct CallPromptUITests {
 
     @Test func homeKeepsScrollableContentAboveTheFloatingTabs() async throws {
         let store = try await promptedStore()
-        let (window, host) = try mounted(RootView().environment(store).environment(\.accessibilityEnabled, true))
+        let root = RootView().environment(store).environment(\.accessibilityEnabled, true).environment(\.scenePhase, .active)
+        let (window, host) = try mounted(root)
         defer { window.isHidden = true }
         try await waitUntil {
             subview(UITabBar.self, in: host.view)?.bounds.height ?? 0 > 0 &&
@@ -28,6 +29,49 @@ struct CallPromptUITests {
         let bottom = scroll.convert(scroll.bounds, to: window).maxY
         #expect(bottom <= top - 8)
         #expect(scroll.contentSize.height > scroll.bounds.height)
+        try await waitUntil("通知から開いた理由の選択肢がタブの上に見える") {
+            let elements = descendantAccessibilityElements(in: host.view)
+            guard let last = elements.first(where: { $0.accessibilityLabel == "割り込み" }) else { return false }
+            return last.accessibilityFrame.minY > 0 && last.accessibilityFrame.maxY <= bottom
+        }
+    }
+
+    @Test(arguments: [AppTab.home, .call])
+    func bothEntriesUseTheSameOptInAndRespectOpenSettings(tab: AppTab) async throws {
+        let store = try #require(SampleData.store(scene: .usual, demo: .prompts))
+        await store.load()
+        store.tab = tab
+        let view = Group {
+            if tab == .home { HomeView() } else { CallView() }
+        }
+        .environment(store).environment(\.accessibilityEnabled, true).environment(\.scenePhase, .active)
+        let (window, host) = try mounted(view, height: 2600)
+        defer { window.isHidden = true }
+        func noticeCount() -> Int {
+            descendantAccessibilityElements(in: host.view).count { $0.accessibilityLabel == "短い電話を使いますか？" }
+        }
+        try await waitUntil { noticeCount() == 1 }
+        store.showsSettings = true
+        try await waitUntil { noticeCount() == 0 }
+        #expect(store.callPrompts.choice == .undecided)
+        #expect(!store.sharesCallPlan)
+    }
+
+    @Test func quietTodayIsAvailableFromTheCallTabWhenRingingIsEnabled() async throws {
+        let store = try #require(SampleData.store())
+        store.tab = .call
+        store.profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440,
+                                   wakeMinutes: 450, ringForCalls: true, metricSources: MetricSources())
+        let view = CallView().environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 1400)
+        defer { window.isHidden = true }
+        func button(_ label: String) -> NSObject? {
+            descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
+        }
+        try #require(button("今日は電話しないで")?.accessibilityActivate() == true)
+        try await waitUntil { button("今日は電話を再開") != nil }
+        #expect(store.callPrompts.isQuiet(at: store.sources.now()))
+        #expect(store.activeCall == nil && store.tab == .call)
     }
 
     @Test(arguments: [1, 3])

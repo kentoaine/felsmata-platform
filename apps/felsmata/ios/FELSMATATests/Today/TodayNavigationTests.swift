@@ -105,46 +105,97 @@ struct TodayNavigationTests {
     }
 
     @Test(arguments: [false, true])
-    func todayShowsTheConfirmationLinkOnlyForPendingDecisions(hasInbox: Bool) throws {
-        let store = try #require(SampleData.store())
+    func emptyHomeKeepsTheCardAboveConfirmationsOrTheAgentEntry(hasInbox: Bool) async throws {
+        let fixture = try TaskDayPlanTests.sample()
+        let store = try #require(SampleData.store(server: SampleServer(now: fixture.now)))
+        store.plan = fixture.plan
+        store.plan?.decision = DayDecision(next: .clear)
         if hasInbox { store.inbox = [InboxItem(id: UUID(), title: "手順を考える", symbol: "tray")] }
-        let entry = VStack { TodayDecision(card: .clear(hasOpenTasks: false), showsIntroduction: .constant(false)) }
-            .environment(store)
-            .environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(entry, height: 220)
+        let view = HomeView().environment(store).environment(\.accessibilityEnabled, true).environment(\.scenePhase, .active)
+        let (window, host) = try mounted(view)
         defer { window.isHidden = true }
-        let elements = accessibilityElements(in: host.view)
+        let elements = descendantAccessibilityElements(in: host.view)
         let button = elements.first { $0.accessibilityLabel == "確認、1件" }
+        let add = try #require(elements.first { $0.accessibilityLabel == HomeCopy.addTask })
         #expect((button != nil) == hasInbox)
         #expect(!elements.contains { $0.accessibilityLabel == "確認、0件" })
         #expect(elements.contains { $0.accessibilityLabel == "いつものAIから始める" } == !hasInbox)
-        #expect(!elements.contains { $0.accessibilityLabel == HomeCopy.addTask })
-        #expect(elements.contains { $0.accessibilityLabel == "自分で追加する" } == !hasInbox)
         if let button {
+            #expect(add.accessibilityFrame.maxY <= button.accessibilityFrame.minY)
             try #require(button.accessibilityActivate())
             #expect(store.showsConfirmations)
             #expect(store.tab == .home)
         } else {
-            let add = try #require(elements.first { $0.accessibilityLabel == "自分で追加する" })
-            try #require(add.accessibilityActivate())
-            #expect(store.tab == .tasks)
+            let agent = try #require(elements.first { $0.accessibilityLabel == "いつものAIから始める" })
+            #expect(add.accessibilityFrame.maxY <= agent.accessibilityFrame.minY)
+            try #require(agent.accessibilityActivate())
+            try await waitUntil {
+                guard let sheet = host.presentedViewController?.view else { return false }
+                return descendantAccessibilityElements(in: sheet).contains { $0.accessibilityLabel == "AIの利用を確認" }
+            }
+            #expect(store.tab == .home && !store.showsConfirmations)
         }
     }
 
     @Test func confirmationsStayBelowTheTaskShortcutWhenTodayIsClear() throws {
-        let store = try #require(SampleData.store())
+        let fixture = try TaskDayPlanTests.sample()
+        let store = try #require(SampleData.store(server: SampleServer(now: fixture.now)))
+        store.plan = fixture.plan
+        store.plan?.decision = DayDecision(next: .clear)
+        store.tasks = [fixture.task]
         store.inbox = [InboxItem(id: UUID(), title: "見直す", symbol: "tray")]
-        let decision = VStack { TodayDecision(card: .clear(hasOpenTasks: true), showsIntroduction: .constant(false)) }
-            .environment(store)
-            .environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(decision, height: 360)
+        let view = HomeView().environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 1400)
         defer { window.isHidden = true }
-        let elements = accessibilityElements(in: host.view)
+        let elements = descendantAccessibilityElements(in: host.view)
         let first = try #require(elements.first { $0.accessibilityLabel == HomeCopy.seeTasks })
         let pending = try #require(elements.first { $0.accessibilityLabel == "確認、1件" })
         #expect(first.accessibilityFrame.maxY <= pending.accessibilityFrame.minY)
         try #require(pending.accessibilityActivate())
         #expect(store.showsConfirmations)
+    }
+
+    @Test(arguments: [false, true])
+    func homeShowsEveryRowWithOneSelectionBetweenTheActionAndTheOutlook(largeText: Bool) throws {
+        let (now, task, plan) = try TaskDayPlanTests.sample()
+        let store = try #require(SampleData.store(server: SampleServer(now: now)))
+        let action = try #require(task.actions.first)
+        let start = now.timeIntervalSince1970 * 1000
+        let piece = DayDecision.Piece(actionId: action.id, taskId: task.id, title: action.title, start: start, end: start + 900_000)
+        store.plan = plan
+        store.plan?.decision = DayDecision(blocks: [piece], next: .start(piece))
+        store.tasks = [task]
+        store.inbox = [InboxItem(id: UUID(), title: "見直す", symbol: "tray")]
+        let night = now.addingTimeInterval(8 * 3600)
+        store.timeline = [
+            Slot(time: "9:00", kind: .fixed, name: "朝の予定", span: now.addingTimeInterval(-6 * 3600)..<now.addingTimeInterval(-5 * 3600)),
+            Slot(time: "14:30", kind: .fixed, name: "午後の予定", span: now.addingTimeInterval(-1800)..<now.addingTimeInterval(1800)),
+            Slot(time: "15:00", kind: .task, name: action.title, span: now..<now.addingTimeInterval(900), target: piece.target),
+            Slot(time: "15:15", kind: .rest, name: "休憩", span: now.addingTimeInterval(900)..<now.addingTimeInterval(1800)),
+            Slot(time: "23:00", kind: .sleep, name: "就寝", span: night..<night),
+        ]
+        let view = HomeView().environment(store).environment(\.accessibilityEnabled, true)
+            .dynamicTypeSize(largeText ? .accessibility5 : .large)
+        let (window, host) = try mounted(view, height: 4000)
+        defer { window.isHidden = true }
+        let elements = descendantAccessibilityElements(in: host.view)
+        let rows = try store.timeline.map { slot in
+            try #require(elements.first { $0.accessibilityLabel?.contains(slot.time) == true })
+        }
+        #expect(rows.filter { $0.accessibilityTraits.contains(.selected) } == [rows[2]])
+        #expect(rows[2].accessibilityTraits.contains(.button))
+        #expect(rows[2].accessibilityLabel?.contains(action.title) == true)
+        #expect(rows[2].accessibilityValue == "案")
+        let header = try #require(elements.first { $0.accessibilityLabel == "今日のタイムライン" })
+        let character = try #require(elements.first { $0.accessibilityLabel == "通話画面を開く" })
+        let button = try #require(elements.first { $0.accessibilityLabel == HomeCopy.start })
+        let pending = try #require(elements.first { $0.accessibilityLabel == "確認、1件" })
+        let outlook = try #require(elements.first { $0.accessibilityLabel == "これから" })
+        let sequence = [character, button, pending, header] + rows + [outlook]
+        func displayPixel(_ value: CGFloat) -> CGFloat { (value * window.traitCollection.displayScale).rounded() }
+        for (previous, next) in zip(sequence, sequence.dropFirst()) {
+            #expect(displayPixel(previous.accessibilityFrame.maxY) <= displayPixel(next.accessibilityFrame.minY))
+        }
     }
 
     @Test func deferringATeamOfferOnlyRemovesItFromToday() throws {
