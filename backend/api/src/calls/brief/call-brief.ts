@@ -144,7 +144,7 @@ function collectOffers(input: BriefInput, plan: CallProjection | undefined, purp
   if (!plan || input.singleQuestion || purpose === "intake") return [];
   if (input.inactive) {
     if (typeof input.inactive === "string") return [];
-    const moved = offerFor(input.inactive, plan.engine, "brief", "b1");
+    const moved = offerFor(input.inactive, plan.engine, "brief", "b1", input.events);
     return moved ? [moved] : [];
   }
   const { decision, engine } = plan;
@@ -159,7 +159,7 @@ function collectOffers(input: BriefInput, plan: CallProjection | undefined, purp
     if (offers.some(o => o.taskId === block.taskId)) continue;
     const task = open.find(t => t.id === block.taskId);
     if (!task || task.paused || task.started || task.actions[0]?.id !== block.actionId || block.part.index !== 1) continue;
-    const offer = offerFor(block, engine, "brief", "b" + String(offers.length + 1));
+    const offer = offerFor(block, engine, "brief", "b" + String(offers.length + 1), input.events);
     if (offer) offers.push(offer);
     if (offers.length === 8 || (offers.length && input.short)) break;
   }
@@ -256,6 +256,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
       case "before_event": {
         const event = input.events.find(e => e.start > now);
         if (!event) return [fallback];
+        if (first?.spoken.includes(eventName(event, timeZone))) return [suggestion(first, open)];
         const say = first ? "このあと" + eventName(event, timeZone) + "があるよ。"
           : eventName(event, timeZone) + "までに追加する作業はないよ。";
         return [{ say, ask: first ? "その前に" + subject(first.title) + "を" + first.spoken + "進める？" : "準備の時間にする？" }];

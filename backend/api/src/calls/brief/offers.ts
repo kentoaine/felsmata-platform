@@ -1,5 +1,5 @@
 import {
-  localMinuteOfDay, projectWork, verifyDecision, type EngineInput, type Placed,
+  localMinuteOfDay, projectWork, verifyDecision, withoutInterval, type EngineInput, type Placed,
 } from "@felsmata/rhythm";
 import type { CallProjection } from "../../planning/day-plan";
 import { MINUTE } from "../../planning/day-projection";
@@ -13,12 +13,28 @@ export function eventName(event: CallEvent, timeZone: string) {
   return event.title ?? clockTime(localMinuteOfDay(event.start, timeZone)) + "からの予定";
 }
 
-export function offerFor(block: Placed, engine: EngineInput, source: CallOffer["source"], id: string) {
+export function spokenTime(start: number, end: number, time: string, timeZone: string,
+  day: { dayStart: number; windDown: number }, events: readonly CallEvent[]) {
+  const { dayStart, windDown } = day;
+  const today = events.filter(e => e.start < windDown && e.end > dayStart && e.start < e.end);
+  const open = today.reduce(withoutInterval, [{ start: dayStart, end: windDown }]);
+  const busy = windDown - dayStart - open.reduce((sum, w) => sum + w.end - w.start, 0);
+  const at = time + "から" + String((end - start) / MINUTE) + "分";
+  if (busy < 120 * MINUTE) return at;
+  const before = today.filter(e => e.end <= start).sort((a, b) => b.end - a.end || b.start - a.start)[0];
+  const after = today.filter(e => e.start >= end).sort((a, b) => a.start - b.start || a.end - b.end)[0];
+  const name = (event: CallEvent) => eventName(event, timeZone);
+  if (before && after) return name(before) + "と" + name(after) + "の合間に、" + at;
+  if (before) return name(before) + "のあと、" + at;
+  return after ? name(after) + "の前、" + at : at;
+}
+
+export function offerFor(block: Placed, engine: EngineInput, source: CallOffer["source"], id: string, events: readonly CallEvent[]) {
   const { taskId, actionId, title, start, end } = block;
   const minutes = (end - start) / MINUTE;
   const day = engine.days.find(d => d.dayStart <= start && end <= d.windDown);
   if (!day || start < engine.now || (day.date !== engine.date && !engine.calendarChecked)) return;
-  const spoken = when(start, engine).replace(/^今日/u, "") + "から" + String(minutes) + "分";
+  const spoken = spokenTime(start, end, when(start, engine).replace(/^今日/u, ""), engine.timeZone, day, events);
   return callOffer.safeParse({ id, taskId, actionId, title, startAt: new Date(start).toISOString(), minutes, spoken, source }).data;
 }
 
