@@ -60,6 +60,25 @@ function covers(ground: string, text: string) {
   return heard(pairsOf(runs[0])) > 0 && heard(pairs) * 2 >= pairs.length;
 }
 
+const dangling = /(?:は|も|を|って|とか|まで|[\p{Script=Han}\p{Script=Katakana}ー])$|(?<![うくすつぬむぶぐるただい])[しが]$/u;
+const vague = /(?:いや|でも|ただ|それ|これ|今日|きょう|今|いま|今夜|明日|あした|今週|さすが|ちょっと|もう|やっぱり?|まだ|全部|自分|私|俺|僕|時間|体力|余裕)(?:まで|[はがをもにでの])*/gu;
+const ownSubject = /[\p{Script=Han}\p{Script=Katakana}ー\d]\p{Script=Hiragana}*?(?:は|を|も|まで|って)|^[\p{Script=Han}\p{Script=Katakana}ー]{2,}(?:が)?(?:やら|やめ|いら|無理|でき)/u;
+
+/** 断りと済んだ話を除いた節。「見出しを書くのは、ちょっと無理やわ」のように何を断ったかを言わない断りは、つながった前の節まで断っている。 */
+function acceptedClauses(text: string) {
+  const parts = clauses(text);
+  const read = parts.map(part => replyVerdict(part.replace(/けれ?ど$/u, "")));
+  const dropped = new Set(read.flatMap((verdict, index) => ["no", "done", "ask"].includes(verdict) ? [index] : []));
+  for (const [index, part] of parts.entries()) {
+    if (read[index] !== "no") continue;
+    let from = index - 1;
+    if (!ownSubject.test(part.replace(vague, ""))) dropped.add(from--);
+    while (dangling.test(parts[from] ?? "") || (from < index - 1 && /[てで]$/u.test(parts[from] ?? ""))) dropped.add(from--);
+    if (dangling.test(parts[index + 1] ?? "")) dropped.add(index + 1);
+  }
+  return parts.flatMap((part, index) => dropped.has(index) ? [] : [{ part, unsure: read[index] === "unsure" }]);
+}
+
 /** 根拠の行にある本人の言葉と、本人が「うん」と答えた相手の案。迷った返事は unsure に分ける。 */
 function groundsOf(rows: readonly number[], lines: readonly string[]) {
   const turns = dialogueTurns(lines);
@@ -68,8 +87,7 @@ function groundsOf(rows: readonly number[], lines: readonly string[]) {
   for (const [index, turn] of turns.entries()) {
     if (turn.speaker !== "caller" || !turn.rows.some(row => rows.includes(row))) continue;
     const verdict = replyVerdict(turn.text, { askedAbility: true });
-    const own = clauses(turn.text).filter(clause => !["no", "done", "ask"].includes(replyVerdict(clause)));
-    (verdict === "unsure" ? unsure : agreed).push(...own);
+    for (const own of acceptedClauses(turn.text)) (verdict === "unsure" || own.unsure ? unsure : agreed).push(own.part);
     const asked = turns[index - 1]?.text;
     if (asked && verdict === "yes") agreed.push(asked);
     else if (asked && verdict === "unsure") unsure.push(asked);
