@@ -196,6 +196,31 @@ it("同じ役割でもプロジェクトごとに人の文を残し、本文に�
   ]);
 });
 
+it("回答を読む前と候補を保存する前の両方で宛先を伏せ、締切を残す", async () => {
+  const row = { ...user, project: null, progress: null, due_on: null };
+  const { answer, model, writes, sent } = conversation({ ...prepared, ...consent }, [
+    { ...row, sourceLine: 0, title: "架空教授に図を返す", due_on: "2028-03-04" },
+    { ...row, sourceLine: 1, title: "Ficta Exemplar に返事を書く", progress: "例示部長の確認待ち" },
+  ]);
+  await answer("tasks", "- **架空**教授に図を返す、締切は2028-03-04\n- Ficta Exemplar に返事を書く", user);
+  expect(model).toHaveLength(1);
+  expect(sent.join("")).not.toMatch(/架空教授|架空\*\*教授|例示部長|Ficta|Exemplar/u);
+  expect(writes[0]?.p_items).toEqual([
+    { text: "＊＊＊教授に図を返す", ...user, due_on: "2028-03-04", masked: true },
+    { text: "＊＊＊ に返事を書く", ...user, evidence: "＊＊＊部長の確認待ち", masked: true },
+  ]);
+});
+
+it("対話の読み取りが使えなくても英字の氏名と敬称付きの名前を候補に残さない", async () => {
+  const { answer, writes, sent } = conversation(prepared);
+  await answer("tasks", "星図：架空先生に図を返す\n展示：Ficta D. Exemplar と相談する", user);
+  expect(sent.join("")).not.toMatch(/架空先生|Ficta|Exemplar/u);
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "＊＊＊先生に図を返す", project: "星図", masked: true },
+    { ...user, text: "＊＊＊ と相談する", project: "展示", masked: true },
+  ]);
+});
+
 it.each([
   ["routine", "月曜と水曜に、三時のお茶から半時間の定例がある", { weekdays: [2, 4], startMinute: 900, endMinute: 930 }],
   ["rhythm", "職場で細かい作業ははかどらない", { contextKind: "place", context: { place: "work", load: "light", stance: "avoid" } }],

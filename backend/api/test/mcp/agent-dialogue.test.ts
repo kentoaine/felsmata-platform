@@ -132,6 +132,18 @@ it("本文と根拠の両方を伏せたあとに重複を判定し、元の文�
   expect(JSON.stringify(calls)).not.toMatch(/example|1234567890123/u);
 });
 
+it("項目で直接届いた用件も保存前に名前を伏せ、役割と動作を残す", async () => {
+  const { answer, calls } = tools();
+  await answer([
+    { text: "架空准教授に送る", basis: "user_said", evidence: "例示先輩の確認待ち" },
+    { text: "Ficta Exemplar と話す", basis: "inferred" },
+  ], "tasks");
+  expect(calls[0]?.body.p_items).toEqual([
+    { text: "＊＊＊准教授に送る", basis: "user_said", evidence: "＊＊＊先輩の確認待ち", masked: true },
+    { text: "＊＊＊ と話す", basis: "inferred", masked: true },
+  ]);
+});
+
 it.each([
   "睡眠を記録している", "気分転換が好き", "健康の話", "朝は体調がよい",
   "mood is good", "sleep schedule", "住所は架空町一丁目", "架空氏と図を確認する",

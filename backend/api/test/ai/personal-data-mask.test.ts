@@ -1,5 +1,37 @@
 import { expect, it } from "vitest";
-import { isMaskedText, maskPersonalData } from "../../src/ai/personal-data";
+import { containsPersonalData, isMaskedText, maskPersonalData } from "../../src/ai/personal-data";
+
+it.each(["先生", "教授", "准教授", "助教", "講師", "部長", "課長", "社長", "係長", "先輩", "店長"])(
+  "敬称の付いた宛先は氏名だけを伏せる %#", title => {
+    const text = "架空" + title + "に図を返す";
+    expect(containsPersonalData(text)).toBe(true);
+    expect(maskPersonalData(text)).toEqual({ text: "＊＊＊" + title + "に図を返す", masked: true });
+  },
+);
+
+it.each([
+  "Ficta Exemplar", "Ｆｉｃｔａ　Ｅｘｅｍｐｌａｒ", "Ficta D. Exemplar", "Ficta・Exemplar",
+  "Ficta Exempla Testans", "FICTA EXEMPLAR", "ficta exemplar",
+])(
+  "敬称がなくても英字の氏名を伏せる %#", name => {
+    const text = name + " に図を渡す";
+    expect(containsPersonalData(text)).toBe(true);
+    expect(maskPersonalData(text)).toEqual({ text: "＊＊＊ に図を渡す", masked: true });
+  },
+);
+
+it("初回の回答では宛先を示す助詞がない氏名も伏せ、二重に伏せない", () => {
+  const first = maskPersonalData("架空先輩と Ficta Exemplar の原稿を確認する");
+  expect(first).toEqual({ text: "＊＊＊先輩と ＊＊＊ の原稿を確認する", masked: true });
+  expect(maskPersonalData(first.text)).toEqual({ text: first.text, masked: false });
+});
+
+it.each(["准教授に確認する", "担当教授に図を返す", "営業部長に報告する", "Google Docs で図を直す", "Apple Watch の設定を確かめる"])(
+  "役割だけの宛先と道具の名前は残す %#", text => {
+    expect(containsPersonalData(text)).toBe(false);
+    expect(maskPersonalData(text)).toEqual({ text, masked: false });
+  },
+);
 
 it.each([
   "fixture+sample@example.invalid",

@@ -10,6 +10,23 @@ const spacedNames = [
   /(?<!\p{Script=Han})\p{Script=Han}{1,3} \p{Script=Han}{1,3} ?(?:さん|様|宛|[にへ](?:送|渡|連絡|提出|返信|報告)|と(?:会う|打合|相談|面談))/u,
 ];
 
+const titledName = /([\p{Script=Han}々]{1,8}(?:[ \t]+[\p{Script=Han}々]{1,6})?|[\p{Script=Katakana}ー]{2,16}|\p{Script=Latin}{2,32})[ \t]*(?:先生|准教授|(?<!准)教授|助教|講師|部長|課長|係長|社長|店長|先輩|監督|コーチ)/u;
+const latinWord = /(?=\p{Script=Latin})\p{Lu}\p{Ll}+(?:[-'’]\p{Lu}?\p{Ll}+)?/u;
+const latinName = new RegExp(String.raw`(?<!\p{Script=Latin})${latinWord.source}(?:[ \t・]+(?:\p{Lu}\.[ \t]+)?${latinWord.source}){1,3}(?!\p{Script=Latin})`, "u");
+const latinRecipient = /(?<![a-zA-Z])(?:[a-z]{2,32}[ \t]+[a-z]{2,32}|[A-Z]{2,32}[ \t]+[A-Z]{2,32})(?=[ \t]*(?:宛|[にへ].{0,20}(?:送|渡|返|連絡|報告|相談|提出|依頼)))/u;
+const personName = new RegExp([titledName, latinName, latinRecipient].map(pattern => pattern.source).join("|"), "gu");
+const roleWords = /^(?:指導|担当|担任|顧問|上司|営業|総務|人事|経理|開発|編集|大学|学校|研究室|非常勤|専任|客員|代表取締役)$/u;
+const productWords = /^(?:Google (?:Docs|Drive|Scholar|Sheets|Calendar|Slides)|Apple Watch|Microsoft (?:Teams|Word|Excel)|Adobe Premiere|Claude Code|Visual Studio(?: Code)?|Premiere Pro|React Native|Android Studio|Final (?:Cut|Report)|After Effects|Pull Request|Machine Learning|Linear Algebra)$/iu;
+
+function* personNames(text: string, requireRecipient: boolean) {
+  for (const match of text.matchAll(personName)) {
+    const name = match[1] ?? match[0];
+    if (match[1] ? roleWords.test(name) : productWords.test(name.replace(/\s+/gu, " "))) continue;
+    if (requireRecipient && !/^\s*(?:に|へ|宛)/u.test(text.slice(match.index + match[0].length))) continue;
+    yield { index: match.index, length: name.length };
+  }
+}
+
 const identifierName = /(?:内部|個人|ユーザー?|アカウント|会員|顧客|社員|学生|学籍|組織|タスク|行動|予定)(?:id|番号)|マイナンバー/iu;
 const credentialName = /(?:apiキー|秘密鍵|秘密値|パスワード|パスコード|暗証番号|トークン|認証コード|認証情報|ペアリングコード)/iu;
 const japaneseLabel = new RegExp("(?:" + identifierName.source + "|" + credentialName.source + ")(?:カード)?(?:の?番号|の値)?", "giu");
@@ -184,7 +201,8 @@ function inspect(value: string, test: (text: string, compact: string) => boolean
 
 export function containsPersonalData(value: string): boolean {
   return inspect(value, (text, compact) => hasPrivateValue(text, compact)
-    || names.some(pattern => pattern.test(compact)) || spacedNames.some(pattern => pattern.test(text)));
+    || names.some(pattern => pattern.test(compact)) || spacedNames.some(pattern => pattern.test(text))
+    || !personNames(text, true).next().done);
 }
 
 export function containsPrivateValue(value: string): boolean {
@@ -211,7 +229,15 @@ export function maskPersonalData(value: string) {
     result += text.slice(start, match.index) + mask;
     start = match.index + match[0].length;
   }
-  return { text: result + text.slice(start), masked: start > 0 };
+  const withoutContacts = result + text.slice(start);
+  const words = withoutContacts.replace(/[Ａ-Ｚａ-ｚ　]/gu, char => char.normalize("NFKC"));
+  let offset = 0;
+  let hidden = "";
+  for (const name of personNames(words, false)) {
+    hidden += withoutContacts.slice(offset, name.index) + mask;
+    offset = name.index + name.length;
+  }
+  return { text: hidden + withoutContacts.slice(offset), masked: start > 0 || offset > 0 };
 }
 
 export function isMaskedText(original: string, text: string): boolean {
