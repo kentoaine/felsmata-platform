@@ -30,6 +30,8 @@ struct CallInvitation: Equatable {
     let actionID: UUID?
     let taskID: UUID?
     let expiresAt: String?
+    /// サーバーが鳴らした着信か。本人が始めた相談は、時間で切らない。
+    let rang: Bool
 
     init(_ payload: [AnyHashable: Any]) {
         func id(_ key: String) -> UUID? { (payload[key] as? String).flatMap(UUID.init(uuidString:)) }
@@ -37,6 +39,7 @@ struct CallInvitation: Equatable {
         actionID = id("actionId")
         taskID = id("taskId")
         expiresAt = payload["expiresAt"] as? String
+        rang = true
         let raw = payload["kind"] as? String
         if let explicit = payload["shortCallKind"], !(explicit is NSNull) {
             shortCall = (explicit as? String).flatMap(ShortCall.init(rawValue:)) ?? .unknown
@@ -59,6 +62,7 @@ struct CallInvitation: Equatable {
         actionID = action
         taskID = task
         expiresAt = nil
+        rang = false
     }
 }
 

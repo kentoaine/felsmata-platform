@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import FELSMATA
 
 @MainActor
@@ -21,11 +22,11 @@ struct ShortCallTests {
         return session
     }
 
-    @Test func theConversationHasFortyFiveSecondsAndTheWholeCallHasSixty() {
+    @Test func theConversationHasNinetySecondsOnceItConnectsWithinSixty() {
         let start = ContinuousClock.now
         #expect(CallSession.shortDeadline(started: start, connected: nil) == start + .seconds(60))
-        #expect(CallSession.shortDeadline(started: start, connected: start) == start + .seconds(45))
-        #expect(CallSession.shortDeadline(started: start, connected: start + .seconds(20)) == start + .seconds(60))
+        #expect(CallSession.shortDeadline(started: start, connected: start) == start + .seconds(90))
+        #expect(CallSession.shortDeadline(started: start, connected: start + .seconds(20)) == start + .seconds(110))
     }
 
     @Test func theLimitHangsUpOffScreenAndAsksOnceWhenTheActionWasNotStarted() async throws {
@@ -34,7 +35,7 @@ struct ShortCallTests {
         let session = ringing(store, subject: "action", action: action.actionId)
         store.tab = .call
         session.append("まだです", fromAI: false)
-        session.scheduleShortEnd(started: .now - .seconds(61), connected: .now - .seconds(5))
+        session.scheduleShortEnd(started: .now - .seconds(96), connected: .now - .seconds(91))
         let timeout = try #require(session.shortTimeout)
         await timeout.value
         #expect(store.activeCall == nil && session.shortTimeout == nil)
@@ -80,6 +81,25 @@ struct ShortCallTests {
         await session.hangUp()
         #expect(timeout.isCancelled)
         #expect(store.startPrompt == nil)
+    }
+
+    @Test func aConsultationTheUserStartedIsNeverCutOff() async throws {
+        let store = try await loaded()
+        let action = try #require(store.nowCard.piece)
+        let nudge = try #require(CallAlert(userInfo: ["callKind": "nudge", "actionId": action.actionId.uuidString],
+                                           action: UNNotificationDefaultActionIdentifier)?.subject)
+        for invitation in [CallInvitation(startingAction: action.actionId, of: action.taskId), nudge] {
+            let session = CallSession(sampleLines: [], notes: [], store: store, invitation: invitation)
+            #expect(session.shortCall == .action && session.shortContent?.target == action.target)
+            session.scheduleShortEnd(started: .now)
+            #expect(session.shortTimeout == nil)
+            session.scheduleShortEnd(started: .now - .seconds(600), connected: .now - .seconds(590))
+            #expect(session.shortTimeout == nil)
+        }
+        let checkin = CallSession(sampleLines: [], notes: [], store: store)
+        checkin.prepareCall(.init(callId: UUID(), conversationToken: "sample", variables: [:], shortCallKind: "at_risk"))
+        checkin.scheduleShortEnd(started: .now, connected: .now)
+        #expect(checkin.shortCall == .atRisk && checkin.shortTimeout == nil)
     }
 
     @Test func theEarlierEventAndOnlyTheActionThatFitsAreVisible() async throws {
@@ -154,8 +174,8 @@ struct ShortCallTests {
         let prior = try #require(session.shortTimeout)
         defer { prior.cancel() }
         session.prepareCall(.init(callId: UUID(), conversationToken: "sample", variables: [:], shortCallKind: "future"))
-        let started = ContinuousClock.now - .seconds(connected ? 47 : 61)
-        session.scheduleShortEnd(started: started, connected: connected ? .now - .seconds(46) : nil)
+        let started = ContinuousClock.now - .seconds(connected ? 92 : 61)
+        session.scheduleShortEnd(started: started, connected: connected ? .now - .seconds(91) : nil)
         #expect(prior.isCancelled)
         let deadline = try #require(session.shortTimeout)
         await deadline.value
