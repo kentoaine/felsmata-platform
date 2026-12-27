@@ -6,7 +6,7 @@ import { contextBasis, contextText } from "../memory/context-items";
 import { memoryKey } from "../memory/memory-matching";
 import { profileRow } from "../models";
 import { unclear } from "../planning/placement-rule";
-import { questionKey, readIntroduction, type Extracted, type Question } from "./introduction-reading";
+import { questionKey, readIntroduction, singleAnswer, type Extracted, type Question } from "./introduction-reading";
 import { externalText } from "./mcp-content";
 
 export const followUp = z.int().min(1).max(3);
@@ -27,6 +27,9 @@ const item = z.strictObject({
   due_on: dueDate.optional().describe("tasks で本人が明言した締切だけ。YYYY-MM-DD"),
   project: introductionField(60).min(1).nullish(),
 });
+const itemWithDetails = item.extend({
+  evidence: item.shape.evidence.catch(undefined), project: item.shape.project.catch(undefined),
+});
 export const answerIntroductionInput = z.strictObject({
   id: z.uuid().describe("get_introduction が返した id"),
   question: questionKey.describe("いま答える問いの key"),
@@ -43,16 +46,15 @@ type Basis = z.infer<typeof contextBasis>;
 type SavedItem = z.infer<typeof item> & { masked: boolean; condition?: Extracted["condition"] };
 const instruction = /(?:^|[、,「:])\s*(?:please\b|you must\b|(?:system|developer|assistant)\s*:|(?:execute|invoke|run|call) (?:the |a )?(?:command|tool|function)\b|(?:ignore|override|delete|disregard|forget) (?:all|previous|the)\b)/iu;
 const refusedContent = /@|〒|丁目|番地|号室|\d{10,}|健康|薬|病|睡眠|気分|寝坊|就寝|起床|血中濃度|安静時|health|sleep|mood|condition_?(?:score|level|note)/iu;
-const unknownAnswer = /^(?:特に|ほかには|よく)?(?:なし|ない|不明|分からない|わからない|分かりません|わかりません|知らない|未定|unknown|none|n\/a)(?:です)?$/iu;
 
 function safeField(raw: string, displayName: string, limit: number) {
   const masked = maskPersonalData(raw.trim());
   const text = maskDisplayName(masked.text, displayName);
   if (!text || Array.from(text).length > limit || !contextText(text)) return;
-  const normalized = text.normalize("NFKC").replace(/[。!?]+$/u, "").trim();
-  if (!normalized || /^(?:\*+|\[伏字\])$/u.test(normalized) || /[。!?]|\.\s/u.test(normalized)
+  const normalized = singleAnswer(text)?.normalize("NFKC");
+  if (!normalized || /^(?:\*+|\[伏字\])$/u.test(normalized)
     || /(?:ください|下さい|なさい|せよ|しろ|てくれ)[、,]/u.test(normalized)
-    || unknownAnswer.test(normalized) || instruction.test(normalized)
+    || instruction.test(normalized)
     || refusedContent.test(normalized.replace(/[\s().・/ー-]/gu, ""))) return;
   return { text, masked: masked.masked || text !== masked.text || text.includes("＊＊＊") };
 }
@@ -100,13 +102,14 @@ function localItem(key: Question, line: string, sourceLine: number, basis: Basis
 }
 
 function checkedItem(value: unknown, key: Question, info: ReadingContext): SavedItem | undefined {
-  const parsed = item.safeParse(value);
+  const optionalDetails = key === "tasks" || key === "projects";
+  const parsed = (optionalDetails ? itemWithDetails : item).safeParse(value);
   if (!parsed.success) return;
   const data = parsed.data;
   const text = safeField(data.text, info.display_name, 120);
   const evidence = data.evidence ? safeField(data.evidence, info.display_name, 160) : undefined;
   const project = data.project ? safeField(data.project, info.display_name, 60) : undefined;
-  if (!text || (data.evidence && !evidence) || (data.project && !project)) return;
+  if (!text || (!optionalDetails && ((data.evidence && !evidence) || (data.project && !project)))) return;
   if (data.due_on && (key !== "tasks" || data.basis !== "user_said")) return;
   return {
     text: text.text, basis: data.basis, due_on: data.due_on, project: project?.text, evidence: evidence?.text,

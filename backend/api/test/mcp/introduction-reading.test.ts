@@ -120,6 +120,48 @@ it("1つの回答からプロジェクトごとに目的、役割、段階、次
   ]);
 });
 
+it("所属や進捗が不明、複数文、長過ぎる場合も用件と締切は残す", async () => {
+  const row = { ...user, due_on: "2028-03-04" };
+  const { answer, writes } = conversation({ ...prepared, ...consent }, [
+    { ...row, sourceLine: 0, title: "図面を整える", project: "なし", progress: "不明" },
+    { ...row, sourceLine: 1, title: "見本を出す", project: "展示", progress: "下書き済み。確認待ち" },
+    { ...row, sourceLine: 2, title: "原稿を直す", project: "星図。展示にも関係", progress: "校正中" },
+    { ...row, sourceLine: 3, title: "印刷する", project: "図".repeat(61), progress: "稿".repeat(161) },
+  ]);
+  const reply = await answer("tasks", [
+    "図面を整える、締切は2028-03-04、進捗は不明", "展示：見本を出す、締切は2028-03-04",
+    "原稿を直す、締切は2028-03-04、進捗は校正中", "印刷する、締切は2028-03-04",
+  ].join("\n"), user);
+  expect(reply).toMatchObject({ received: 4, dropped: zero });
+  expect(writes[0]?.p_items).toEqual([
+    { ...row, text: "図面を整える", masked: false },
+    { ...row, text: "見本を出す", project: "展示", masked: false },
+    { ...row, text: "原稿を直す", evidence: "校正中", masked: false },
+    { ...row, text: "印刷する", masked: false },
+  ]);
+});
+
+it("構造化できない場合も進捗が不明な用件を残す", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("tasks", "- 図面を整える\n  - **進捗**: 不明\n  - **期限**: 2028-03-04", user);
+  expect(writes[0]?.p_items).toEqual([{ ...user, text: "図面を整える", due_on: "2028-03-04", masked: false }]);
+});
+
+it("長いプロジェクトの説明を呼び名から120字までに収め、不明や複数文の属性だけを除く", async () => {
+  const row = { ...user, sourceLine: 0, project: "星図", purpose: "教材制作", role: "作図", stage: "試作中" };
+  const { answer, writes } = conversation({ ...prepared, ...consent }, [
+    { ...row, next: "見本🌱".repeat(45) },
+    { ...row, project: "展示", purpose: "不明", role: "広報", stage: "準備中。連絡済み", next: null },
+  ]);
+  await answer("projects", "星図の教材を試作しており、展示で広報を担当している。");
+  const items = z.array(z.object({ text: z.string(), project: z.string() })).parse(writes[0]?.p_items);
+  expect(items).toHaveLength(2);
+  expect(items[0]?.project).toBe("星図");
+  expect(items[0]?.text).toMatch(/^星図、教材制作、作図、試作中、見本/u);
+  expect(Array.from(items[0]?.text ?? "")).toHaveLength(120);
+  expect(items[1]).toEqual({ project: "展示", text: "展示、広報" });
+});
+
 it("人は役割で受け取り、氏名や健康、命令、連絡先をそのままモデルにもDBにも渡さない", async () => {
   const { answer, model, writes, sent } = conversation({ ...prepared, ...consent }, [
     { ...user, sourceLine: 0, role: "編集担当", commitment: "来週までに図を返す", project: "星図" },

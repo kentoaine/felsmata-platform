@@ -3,9 +3,18 @@ import { askStructured } from "../ai/openai";
 import type { Env } from "../env";
 import { withinDeadline } from "../http";
 import { contextBasis, preference, routine } from "../memory/context-items";
+import { externalText } from "./mcp-content";
 
 export const questionKey = z.enum(["role", "projects", "people", "tasks", "routine", "rhythm", "blockers", "tools"]);
 export type Question = z.infer<typeof questionKey>;
+
+const unknownAnswer = /^(?:特に|ほかには|よく)?(?:なし|ない|不明|分からない|わからない|分かりません|わかりません|知らない|未定|unknown|none|n\/a)(?:です)?$/iu;
+
+export function singleAnswer(value: string) {
+  const text = value.trim().replace(/[。！？!?]+$/u, "").trim();
+  const normalized = text.normalize("NFKC");
+  if (text && !unknownAnswer.test(normalized) && !/[。!?]|\.\s/u.test(normalized)) return text;
+}
 
 const source = {
   sourceLine: z.int().min(0).describe("根拠となる文の番号。先頭は0"),
@@ -66,8 +75,13 @@ function toItem(item: Reading): Extracted {
     return { ...rest, text: title, evidence: progress };
   }
   if ("text" in item) return item;
-  const parts = "purpose" in item ? [item.project, item.purpose, item.role, item.stage, item.next] : [item.role, item.commitment];
-  return { sourceLine: item.sourceLine, basis: item.basis, project: item.project, text: parts.filter(Boolean).join("、") };
+  const common = { sourceLine: item.sourceLine, basis: item.basis, project: item.project };
+  if ("purpose" in item) {
+    const parts = [item.project, item.purpose, item.role, item.stage, item.next];
+    const description = parts.map(part => part && singleAnswer(part)).filter(Boolean).join("、");
+    return { ...common, text: externalText(description, 120) };
+  }
+  return { ...common, text: [item.role, item.commitment].filter(Boolean).join("、") };
 }
 
 export async function readIntroduction(env: Env, key: Question, lines: string[], limit: number) {
