@@ -49,6 +49,26 @@ export function addSpokenStarts(rows: CallReviewRow[], starts: readonly SpokenSt
 /** 1 つの作業について、裏の取れた手順とプロジェクト。sure は、手順のすべてに本人のはっきりした言葉があること。 */
 export interface WorkDetail { outline?: Outline; sure: boolean; project?: string }
 
+export function addNoDeadlines(rows: CallReviewRow[], tasks: readonly PlanningTask[], { callId, noDeadline, confirmedKeys }: {
+  callId: string; noDeadline: ReadonlySet<string>; confirmedKeys: ReadonlySet<string>;
+}) {
+  for (const key of noDeadline) {
+    const task = tasks.find(t => t.id === key);
+    if (task && confirmedKeys.has(itemKey("plan", task.title))) continue;
+    let row = task ? plansOf(rows, task.id).find(plan => !plan.detail.needsConfirmation && !plan.detail.candidateId)
+      : rows.find(item => item.item_group === "task" && titleKey(item.title) === key);
+    if (!row && task?.status === "open") {
+      row = { call_id: callId, item_group: "plan", title: task.title, detail: itemDetail.parse({ taskId: task.id, taskTitle: task.title }) };
+      rows.push(row);
+    }
+    if (!row || row.detail.intake === "drop") continue;
+    row.detail.noDeadline = { previousDueAt: task?.due_at ?? null };
+    row.detail.dueAt = null;
+    delete row.detail.invalidDue;
+    row.detail.summaryFromApproval = true;
+  }
+}
+
 /** 話に出た候補の採否を 1 件ずつ足す。引き受けた候補には、通話で決まった締切・開始・手順・プロジェクトを一緒に入れる。 */
 export function addCandidates(rows: CallReviewRow[], candidates: readonly PlanningTask[], { callId, confirmedKeys, decisions, starts, requested, dueOf, workOf }: {
   callId: string; confirmedKeys: ReadonlySet<string>;

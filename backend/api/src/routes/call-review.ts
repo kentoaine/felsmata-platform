@@ -41,12 +41,12 @@ import { listTasks } from "../tasks/task-data";
 import { loadCallWeights } from "../tasks/task-plan";
 import { deleteConversation } from "../calls/voice-cleanup";
 import { loadProfile } from "../profile-data";
-import { addCandidates, addSpokenStarts, addWorkDetails, type WorkDetail } from "../calls/review/agreed-rows";
+import { addCandidates, addNoDeadlines, addSpokenStarts, addWorkDetails, type WorkDetail } from "../calls/review/agreed-rows";
 import { candidateDecisions } from "../calls/review/candidate-decisions";
 import {
   MAX_EXTRACTED_ITEMS, notedItem, confirmedItem, extraction, type Extracted, spokenWorks, withMissedAnswer, extractionPrompt,
 } from "../calls/review/extraction";
-import { itemKey, type ReviewRow, itemDetail, isRestNote, localRest, mergeReviewItems } from "../calls/review/items";
+import { deviceReviewItem, itemKey, type ReviewRow, itemDetail, isRestNote, localRest, mergeReviewItems } from "../calls/review/items";
 import { deadlineReplies, spokenDeadlines } from "../calls/review/spoken-deadlines";
 import { spokenStarts, taskNamed } from "../calls/review/spoken-starts";
 import { confirmedOutline, confirmedProject, loadProjects } from "../calls/review/spoken-works";
@@ -140,7 +140,7 @@ export const callReview = new Hono<AppEnv>()
     if (started.ended_at) {
       // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。静かな日も置き直さない。
       const [items] = await Promise.all([
-        db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow),
+        db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, deviceReviewItem),
         forgetVoice,
         closeBrain(),
       ]);
@@ -193,18 +193,24 @@ export const callReview = new Hono<AppEnv>()
     const nothingSaid = caller?.hasContent === false && !(caller.nods && noted.length);
     const names = [...open, ...pending].map(nameOf);
     const day = localDate(at, c.env.TIME_ZONE);
-    const knownDue = spokenDeadlines(deadlineReplies(lines, names), names, day, c.env.TIME_ZONE);
+    const knownReplies = deadlineReplies(lines, names);
+    const knownDue = spokenDeadlines(knownReplies.replies, names, day, c.env.TIME_ZONE);
     const newDue = (due: number | undefined, previous?: string | null) =>
       caller && due && due > at && due !== Date.parse(previous ?? "") ? localIso(due, c.env.TIME_ZONE) : null;
     const decisions = candidateDecisions(lines, candidates.map(nameOf), open.map(nameOf));
+    for (const task of candidates) {
+      if (knownReplies.noDeadline.has(task.id) && !decisions.has(task.id)) decisions.set(task.id, "adopt");
+    }
+    const reviewedTasks = checkedCall ? candidates : [...open, ...candidates];
     const settled = starts.length > 0 || decisions.size > 0
-      || (!!caller && (checkedCall ? candidates : [...open, ...candidates]).some(task => knownDue(nameOf(task))));
+      || reviewedTasks.some(task => knownReplies.noDeadline.has(task.id) || (caller && knownDue(nameOf(task))));
     const nothingToRead = !settled && (nothingSaid || quietOnly || (progress?.only && !noted.length) || repeated);
     if (prompt?.options || previous || nothingToRead) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [...plans];
       addSpokenStarts(review, starts, { callId, open, confirmedKeys });
       addCandidates(review, candidates, { callId, confirmedKeys, decisions, starts, dueOf: task => newDue(knownDue(nameOf(task)), task.due_at) });
+      addNoDeadlines(review, reviewedTasks, { callId, confirmedKeys, noDeadline: knownReplies.noDeadline });
       let keep: z.infer<typeof storedPrompt> | null = null;
       if (spoken && (!spoken.local || local)) {
         const { record: dayAnswer, label } = spoken;
@@ -341,7 +347,7 @@ export const callReview = new Hono<AppEnv>()
     });
     const titles = linked.filter(row => row.item_group !== "memory").map(row => row.title);
     const works = [...names, ...linked.flatMap(row => row.item_group === "task" ? [{ key: titleKey(row.title), name: row.title }] : [])];
-    const replies = deadlineReplies(lines, works);
+    const { replies, noDeadline } = deadlineReplies(lines, works);
     const decision = caller && taskSpeech(replies, titles, day, c.env.TIME_ZONE);
     const deadlineOf = spokenDeadlines(replies, works, day, c.env.TIME_ZONE);
     const saidDue = (key: string, name: string, previous?: string | null) => newDue(deadlineOf({ key, name }), previous);
@@ -388,9 +394,11 @@ export const callReview = new Hono<AppEnv>()
     addSpokenStarts(rows, starts, { callId, open, confirmedKeys });
     addCandidates(rows, candidates, { callId, confirmedKeys, decisions, starts, requested, workOf,
       dueOf: task => saidDue(task.id, task.title, task.due_at) });
+    addNoDeadlines(rows, reviewedTasks, { callId, confirmedKeys, noDeadline });
     addWorkDetails(rows, open, { callId, workOf });
     if (checkpoint) rows.push(checkpoint);
-    const summaryFromApproval = approvalOnly || checkedCall || starts.length > 0 || rows.some(row => row.detail.intake) || !!checkpoint || revised || !!question || checkEstimates || correctedTask
+    const summaryFromApproval = approvalOnly || checkedCall || starts.length > 0 || rows.some(row => row.detail.intake || row.detail.noDeadline)
+      || !!checkpoint || revised || !!question || checkEstimates || correctedTask
       || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
       || rows.some(row => row.detail.invalidDue || (row.item_group === "plan" && !row.detail.taskId && row.detail.dueAt))
       || ("summary" in result && !suitableMemory(result.summary))
@@ -460,7 +468,7 @@ export const callReview = new Hono<AppEnv>()
       review.push({ call_id: callId, item_group: task ? "task" : "memory", title,
         detail: itemDetail.parse(task ? {} : { memoryChange, memoryInfo, lasting: true }) });
     }
-    const { call, items } = await saveReview(db, started, input.conversationId, review, "summary" in result || plans.length ? {
+    const { call, items } = await saveReview(db, started, input.conversationId, review, "summary" in result || plans.length || review.some(row => row.detail.noDeadline) ? {
       ...(question ? { missed_call: null } : {}),
       summary: summaryFromApproval || !("summary" in result) ? "" : result.summary.slice(0, 400),
     } : undefined);
@@ -554,7 +562,7 @@ export const callReview = new Hono<AppEnv>()
     // 確認画面を閉じた・アプリが落ちた・通話が外から切れたときに、まだ確かめていない項目をあとから出す。
     const since = new Date(Date.now() - PENDING_REVIEW_MS).toISOString();
     const db = c.var.db;
-    const items = await db.select("fm_call_items", `select=*&accepted=is.null&created_at=gt.${since}&order=created_at.asc&limit=60`, callItemRow);
+    const items = await db.select("fm_call_items", `select=*&accepted=is.null&created_at=gt.${since}&order=created_at.asc&limit=60`, deviceReviewItem);
     const incompatible = new Set(items.filter((i) => incompatibleReview(c.req, i)).map((i) => i.call_id));
     const callIds = [...new Set(items.map((item) => item.call_id))].filter((id) => !incompatible.has(id));
     const rows = callIds.length > 0 ? await db.select("fm_calls", `select=*&id=in.(${callIds.join(",")})&order=started_at.desc`, callRow) : [];

@@ -9,7 +9,7 @@ import { listTasks, listTaskTrees } from "../../tasks/task-data";
 import { decomposeTaskTree } from "../../tasks/task-decomposition";
 import { logUpstreamStatus } from "../../upstream-log";
 import { syncTaskContact } from "../scheduling/task-contact";
-import { type ReviewRow, itemDetail } from "./items";
+import { type ReviewRow, deviceReviewItem, itemDetail } from "./items";
 import { outlineAssumptions } from "./spoken-works";
 
 const SHORT_MEMORY_MS = 7 * 86_400_000;
@@ -37,7 +37,7 @@ export async function summarizeApprovedTasks(db: Db, callId: string, timeZone: s
 export async function saveReview(db: Db, started: CallRow, conversationId: string | undefined | null,
   review: (ReviewRow & { call_id: string })[], end?: { summary: string; missed_call?: null; day_question?: z.infer<typeof storedPrompt> | null }) {
   await db.remove("fm_call_items", `call_id=eq.${started.id}&accepted=is.null`);
-  const items = review.length > 0 ? await db.insert("fm_call_items", review, callItemRow) : [];
+  const items = review.length > 0 ? await db.insert("fm_call_items", review, deviceReviewItem) : [];
   if (!end) return { call: started, items };
   const [call] = await db.update("fm_calls", `id=eq.${started.id}`, {
     ...(conversationId ? { conversation_id: conversationId } : {}),

@@ -151,7 +151,7 @@ export function callQuestion(plan: DayPlan, now: number) {
   return q?.contact && (q.expiresAt === undefined || q.expiresAt > now) ? q : undefined;
 }
 
-function spokenQuestion(q: Question, { plan, tasks, timeZone, now }: CallContextInput, text: ReturnType<typeof callText>) {
+function spokenQuestion(q: Question, { plan, tasks, subjects, timeZone, now }: CallContextInput, text: ReturnType<typeof callText>) {
   if (q.topic === "context") {
     const when = q.text.replace(/^(?:「[^」]*」|作業)と聞いたけど、/u, "");
     return when.replace(/を空ける？$/u, "は空けとく？");
@@ -173,6 +173,7 @@ function spokenQuestion(q: Question, { plan, tasks, timeZone, now }: CallContext
     return `${name}、余裕をみると締切までに${String(row.shortageMinutes)}分足りん見込み。どうしよか？`;
   }
   if (q.options.some(option => option.id.startsWith("due-"))) {
+    if (!task.due_at && subjects?.some(t => t.id === task.id && t.no_deadline_confirmed)) return;
     if (!task.due_at) return `${name}、締切の日は決まっとる？`;
     const due = Date.parse(task.due_at);
     const date = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "long", day: "numeric" }).format(due);

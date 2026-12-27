@@ -1,5 +1,5 @@
 import { asksDeadline } from "../../planning/answer-deadline";
-import { compact } from "../../planning/placement-rule";
+import { compact, unclear } from "../../planning/placement-rule";
 import { titleKey } from "../../tasks/task-actions";
 import { callerReply } from "../call-speech";
 import { datedWords, taskSpeech } from "../call-task-speech";
@@ -8,14 +8,26 @@ import { eventWord } from "./spoken-times";
 import { mentionedWorks, type WorkName } from "./work-names";
 
 const asks = /[?]$|(?:いつ|何日|何曜日?|いつまで)(?:や|かな|やろう?|です|でしょう)*$/u;
+const deadline = /^(?:締め?切り?|期限|納期|提出日)(?:は|が|って|も)?/u;
+const none = /^(?:特に|とくに|別に)?(?:ない|無い|なし|無し|ありません|あらへん)(?:です|だ|や)?[よねでなわ]*$/u;
 
-function dueClause(clause: string, works: readonly WorkName[], asked: string | undefined) {
+function dueClause(clause: string, works: readonly WorkName[], asked: string | undefined, noDeadline: Set<string>, uncertain: boolean) {
   const [mention, another] = mentionedWorks(clause, works);
-  const name = works.find(work => work.key === (mention?.key ?? asked))?.name;
-  const due = asksDeadline.test(clause) || clause.includes("まで");
-  if (another || !name || (!due && !asked) || !datedWords(clause).length || /から|開始|始め/u.test(clause)
-    || (!due && (eventWord.test(clause) || clause.includes("やる"))) || (due && clause.includes(compact(name)))) return clause;
+  const key = mention?.key ?? asked;
+  const name = works.find(work => work.key === key)?.name;
+  if (another || !name || !key) return clause;
   const rest = mention ? clause.slice(0, mention.start) + "、" + clause.slice(mention.end) : clause;
+  const answer = rest.replace(/^[「」、はがのもに]*(?:いや|やっぱり?)?/u, "");
+  if (!uncertain && (deadline.test(answer) || asked === key) && none.test(answer.replace(deadline, ""))) {
+    noDeadline.add(key);
+    return name + "の締切はなし";
+  }
+  if (uncertain || /未定|決まってな|わから|分から|取り消|撤回|違う/u.test(answer)) noDeadline.delete(key);
+  const due = asksDeadline.test(clause) || clause.includes("まで");
+  if ((!due && !asked) || !datedWords(clause).length || /から|開始|始め/u.test(clause)
+    || (!due && (eventWord.test(clause) || /やる|時間[がは]?(?:ない|無い)/u.test(clause)))) return clause;
+  noDeadline.delete(key);
+  if (due && clause.includes(compact(name))) return clause;
   return name + "の締切は" + rest.replace(/^[、はがのも]*(?:(?:締め?切り?|期限|提出日?)[はがも]?)?/u, "");
 }
 
@@ -25,8 +37,9 @@ function dueClause(clause: string, works: readonly WorkName[], asked: string | u
  */
 export function deadlineReplies(lines: readonly string[], works: readonly WorkName[]) {
   const replies: string[] = [];
+  const noDeadline = new Set<string>();
   let topic: string | undefined;
-  let asked: { work?: string; stated?: string } | undefined;
+  let asked: { work?: string; stated?: string; none: boolean } | undefined;
   const heard = (text: string) => {
     const [work, another] = mentionedWorks(text, works);
     if (work) topic = another ? undefined : work.key;
@@ -36,26 +49,38 @@ export function deadlineReplies(lines: readonly string[], works: readonly WorkNa
     if (speaker === "character") {
       const questions = text.split(/(?<=[。!?])/u).map(sentence => sentence.replace(/[。!]$/u, "")).filter(sentence => asks.test(sentence));
       const question = questions.at(-1) ?? "";
-      if (!asksDeadline.test(question)) {
+      if (!asksDeadline.test(question) && !/までで(?:合ってる|合うとる|いい|ええ)\?$/u.test(question)) {
         heard(text);
         asked = undefined;
         continue;
       }
       if (!heard(question)) heard(text);
       const [stated, another] = datedWords(question);
-      asked = { work: topic, ...(stated && !another ? { stated } : {}) };
+      asked = { work: topic, none: /(?:締め?切り?|期限|納期|提出日)[はが]?(?:なし|無し|ない|無い)(?:で(?:合ってる|合うとる|いい|ええ))?\?$/u.test(question),
+        ...(stated && !another ? { stated } : {}) };
       continue;
     }
     const spoken = said.flatMap(line => callerReply("本人:" + line) ?? []);
     const name = works.find(work => work.key === asked?.work)?.name;
-    if (name && asked?.stated && !spoken.some(reply => datedWords(reply).length) && replyVerdict(text, { askedAbility: true }) === "yes") {
-      replies.push(name + "の締切は" + asked.stated);
+    if (name && asked?.work && !spoken.some(reply => datedWords(reply).length) && replyVerdict(text, { askedAbility: true }) === "yes") {
+      if (asked.stated) {
+        noDeadline.delete(asked.work);
+        replies.push(name + "の締切は" + asked.stated);
+      } else if (asked.none) noDeadline.add(asked.work);
     }
-    for (const reply of spoken) replies.push(clauses(reply).map(clause => dueClause(clause, works, asked?.work)).join("、"));
+    for (const reply of spoken) {
+      const uncertain = unclear.test(reply);
+      const [named, another] = mentionedWorks(reply, works);
+      const subject = another ? undefined : named?.key ?? asked?.work;
+      replies.push(clauses(reply).map(clause => {
+        const target = deadline.test(clause) || subject === asked?.work ? subject : undefined;
+        return dueClause(clause, works, target, noDeadline, uncertain);
+      }).join("、"));
+    }
     heard(text);
     asked = undefined;
   }
-  return replies;
+  return { replies, noDeadline };
 }
 
 /** 作業を名指しして言った締切だけを返す。名前の無い「明日まで」や、同じ題名が 2 件ある作業には付けない。 */

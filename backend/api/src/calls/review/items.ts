@@ -8,7 +8,7 @@ import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import { callWeight, lastWeightOnly, reflectWeight, type CurrentWeight } from "../call-weight";
 import { memoryChange } from "../../memory/life-context";
 import { memoryInfo } from "../../memory/memory-call";
-import type { CallItemRow, PlanningTask } from "../../models";
+import { callItemRow, type CallItemRow, type PlanningTask } from "../../models";
 import { missedRule } from "../scheduling/ring-history";
 import { titleKey } from "../../tasks/task-actions";
 import { hasCountUnit } from "../../tasks/task-kind-text";
@@ -21,6 +21,11 @@ export function itemKey(group: CallItemRow["item_group"], title: string): string
 }
 
 export type ReviewRow = { item_group: CallItemRow["item_group"]; title: string; detail: z.infer<typeof itemDetail> };
+
+export const deviceReviewItem = callItemRow.transform(item => {
+  const { noDeadline, ...detail } = item.detail;
+  return noDeadline ? { ...item, title: item.title + "（締切なし）", detail } : item;
+});
 
 function rowOf(item: Extracted, timeZone: string, weights: readonly CurrentWeight[]): ReviewRow {
   const group = item.group === "task" && item.taskId ? "plan" : item.group;
@@ -70,6 +75,7 @@ export const itemDetail = z.object({
   outline: outline.optional(),
   project: projectName.optional(),
   summaryFromApproval: z.literal(true).optional(),
+  noDeadline: z.object({ previousDueAt: z.string().nullable() }).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   invalidDue: z.boolean().optional(),
   startAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),

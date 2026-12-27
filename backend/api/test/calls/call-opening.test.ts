@@ -128,6 +128,17 @@ it("記録のある締切はいつかと聞き直さず、変更は承認待ち�
   expect(call.call_goal).toContain("承認");
 });
 
+it("以前に作られた締切の問いも、締切なしと確認した後は聞かない", async () => {
+  const task = draft(null);
+  task.fm_task_questions.push({ id: crypto.randomUUID(), position: 0, question: "締切はいつ？", options: ["今日9時10分", "明日17時"] });
+  const input = await context({ tasks: [task], questions: { pending: [], answered: new Map() } });
+  expect(buildCallVariables(input).question_text).toContain("締切の日");
+  const call = buildCallVariables({ ...input, subjects: [{ ...task, no_deadline_confirmed: true }] });
+  expect(call.question_text).toBe("なし");
+  expect(call.opening_line).not.toMatch(/締切|期限/u);
+  expect(JSON.parse(call.question_options)).toEqual([]);
+});
+
 it("日付だけの締切には便宜上の23時59分を読み上げず、期限を過ぎた問いは使わない", async () => {
   const task = draft(instant("23:59"));
   task.fm_task_questions.push({ id: crypto.randomUUID(), position: 0, question: "締切はいつ？", options: ["今日9時10分", "明日17時"] });

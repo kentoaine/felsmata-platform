@@ -424,9 +424,73 @@ begin
 end
 $$;
 
+do $$
+declare
+  call uuid;
+  task uuid;
+  candidate uuid;
+  ignored uuid;
+  other_task uuid;
+  change uuid;
+  adopt uuid;
+  skip uuid;
+  stale uuid;
+  original timestamptz := '2026-12-29 18:00+09';
+begin
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
+  insert into public.fm_tasks(title) values ('別の人の原稿') returning id into other_task;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', true);
+  insert into public.fm_tasks(title) values ('原稿') returning id into task;
+  insert into public.fm_tasks(title,status,due_at) values ('図版','inbox',original) returning id into candidate;
+  insert into public.fm_tasks(title) values ('見送り') returning id into ignored;
+  insert into public.fm_calls(kind) values ('intake') returning id into call;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','原稿',
+    jsonb_build_object('taskId',task,'noDeadline',jsonb_build_object('previousDueAt',null))) returning id into change;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','図版',
+    jsonb_build_object('taskId',candidate,'intake','adopt','noDeadline',jsonb_build_object('previousDueAt',original))) returning id into adopt;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','見送り',
+    jsonb_build_object('taskId',ignored,'noDeadline',jsonb_build_object('previousDueAt',null))) returning id into skip;
+  if exists (select from public.fm_tasks where id in (task,candidate,ignored) and no_deadline_confirmed)
+    then raise exception '承認前に締切なしを反映した'; end if;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','別の人の原稿',
+    jsonb_build_object('taskId',other_task,'noDeadline',jsonb_build_object('previousDueAt',null))) returning id into stale;
+  begin
+    perform public.fm_apply_call_review(call,array[change,stale],'[]','[]','[]','[]','[]','{}',true);
+    raise exception '別の人のタスクに締切なしを反映できた';
+  exception when sqlstate 'PT409' then null;
+  end;
+  update public.fm_tasks set due_at=original where id=ignored;
+  begin
+    perform public.fm_apply_call_review(call,array[change,skip],'[]','[]','[]','[]','[]','{}',true);
+    raise exception '確認中に設定された締切を上書きできた';
+  exception when sqlstate 'PT409' then null;
+  end;
+  if exists (select from public.fm_tasks where id=task and no_deadline_confirmed)
+    then raise exception '承認に失敗した変更の一部が残った'; end if;
+  for attempt in 1..2 loop
+    if public.fm_apply_call_review(call,array[change,adopt],'[]','[]','[]','[]','[]','{}',true) is distinct from 2
+      then raise exception '締切なしの承認か再送に失敗した'; end if;
+  end loop;
+  if (select count(*) from public.fm_tasks where id in (task,candidate) and status='open' and no_deadline_confirmed and due_at is null) <> 2
+    or not exists (select from public.fm_tasks where id=ignored and not no_deadline_confirmed and due_at=original)
+    then raise exception '承認した作業と引き受けた候補だけに締切なしが付かない'; end if;
+  update public.fm_tasks set due_at=original where id=task;
+  update public.fm_tasks set due_at=null where id=task;
+  perform public.fm_apply_call_review(call,array[change,adopt],'[]','[]','[]','[]','[]','{}',true);
+  if exists (select from public.fm_tasks where id=task and no_deadline_confirmed)
+    then raise exception '締切設定後に古い締切なしの印が復活した'; end if;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
+  if exists (select from public.fm_tasks where id in (task,candidate))
+    or not exists (select from public.fm_tasks where id=other_task and not no_deadline_confirmed)
+    then raise exception '別の人の締切なしの印を読めたか変更した'; end if;
+end
+$$;
+
 set local role anon;
 do $$
 begin
+  if has_column_privilege(current_user, 'public.fm_tasks', 'no_deadline_confirmed', 'select,insert,update')
+    then raise exception 'anon に締切なしの列の権限がある'; end if;
   if has_function_privilege(current_user, 'public.fm_apply_call_review(uuid,uuid[],jsonb,jsonb,jsonb,jsonb,jsonb,text[],boolean)', 'execute') then
     raise exception 'anon に反映の実行権限がある';
   end if;

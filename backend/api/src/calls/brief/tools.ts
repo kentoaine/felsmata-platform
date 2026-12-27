@@ -47,10 +47,10 @@ export function toolMaterial(input: BriefInput): ToolMaterial {
 }
 
 export function detail(subject: BriefTask) {
-  const { ref, title, status, project, goal, deliverable, preparation, dueAt } = subject;
+  const { ref, title, status, project, goal, deliverable, preparation, dueAt, noDeadlineConfirmed } = subject;
   const actions = subject.actions.map(({ title, parent, doneWhen, preparation, progress }) =>
     ({ title, parent, doneWhen, preparation, progress }));
-  return { task: ref, title, status, project, goal, deliverable, preparation, dueAt, actions };
+  return { task: ref, title, status, project, goal, deliverable, preparation, dueAt, noDeadlineConfirmed, actions };
 }
 
 export function withCalendar(engine: EngineInput, elapsed: number, busy: FreeWindow[]): EngineInput {

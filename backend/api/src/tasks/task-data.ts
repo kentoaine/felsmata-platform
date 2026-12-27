@@ -22,6 +22,7 @@ export function listTasks(db: Db, filter: string) {
 }
 
 const callTask = taskRow.pick({ id: true, title: true, status: true, goal: true, due_at: true, project: true, brief: true }).extend({
+  no_deadline_confirmed: z.boolean().optional(),
   fm_task_nodes: nodeRow.pick({ id: true, done_criteria: true }).array().optional(),
   fm_task_preparations: planningTask.shape.fm_task_preparations,
 });
@@ -29,7 +30,7 @@ export type CallTask = z.infer<typeof callTask>;
 
 export async function listCallTasks(db: Db) {
   const read = (project: boolean) => db.selectAll("fm_tasks",
-    `select=id,title,status,goal,due_at,brief${project ? ",project" : ""},fm_task_nodes(id,done_criteria),fm_task_preparations(node_id,summary)`
+    `select=id,title,status,goal,due_at,brief${project ? ",project,no_deadline_confirmed" : ""},fm_task_nodes(id,done_criteria),fm_task_preparations(node_id,summary)`
     + "&fm_task_nodes.archived_at=is.null&status=in.(open,inbox)&completed_at=is.null&order=due_at.asc.nullslast,created_at.asc,id.asc", callTask);
   try {
     return await read(true);

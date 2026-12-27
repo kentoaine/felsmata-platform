@@ -224,6 +224,21 @@ it("通話中の案と返事が確認画面に残り、提示しなかった枠�
   ] });
 });
 
+it("締切なしと確認済みの作業と候補を聞き直さず、未確認のものと道具でも区別する", async () => {
+  const { start, task: work, tasks, db } = await setup();
+  Object.assign(work, { due_at: null, no_deadline_confirmed: true });
+  tasks.push(Object.assign(taskRow({ status: "inbox", title: "案内の印刷", due_at: null }), { no_deadline_confirmed: true }),
+    taskRow({ status: "inbox", title: "会場の確認", due_at: null }));
+  const { post, variables } = await start({ kind: "intake" });
+  const brief = z.object({ background: z.string().array(), unknowns: z.string().array() }).parse(JSON.parse(z.string().parse(variables.call_brief)));
+  expect(brief.background.filter(text => text.includes("締切なし"))).toHaveLength(2);
+  expect(brief.unknowns.filter(text => text.includes("締切"))).toEqual(["「会場の確認」の締切の有無と期限"]);
+  expect(await (await post("task_detail")).json()).toMatchObject({ title: "原稿", noDeadlineConfirmed: true });
+  expect(await (await post("task_detail", { task: "t2" })).json()).toMatchObject({ title: "案内の印刷", noDeadlineConfirmed: true });
+  expect(await (await post("task_detail", { task: "t3" })).json()).not.toHaveProperty("noDeadlineConfirmed");
+  expect(db.mock.calls.some(([url]) => url.searchParams.get("select")?.includes("no_deadline_confirmed"))).toBe(true);
+});
+
 it("候補確認の冒頭に対する「うん」はその一件だけを採用の確認に回す", async () => {
   const { start, tasks, bindings } = await setup();
   const candidate = taskRow({ status: "inbox", project: "企画展", title: "案内の掲示", due_at: instant("18:00") });

@@ -491,6 +491,40 @@ describe("通話で決まった締切", () => {
     const { dues } = await run("キャラクター: 考察の締切はいつ？\n本人: 月末", ["考察", "図版を作る"], new Response(null, { status: 429 }));
     expect(dues).toEqual([["考察", "2026-12-31T23:59:00+09:00"]]);
   });
+
+  it.each(["締切は無い", "ない", "特にありません", "締め切りなしです"])("明言した「%s」を確認に出し、印は端末に渡さない", async reply => {
+    const { db, sent, tasks, items } = await run("キャラクター: 考察の期限はある？\n本人: " + reply,
+      ["考察", "図版を作る"], new Response(null, { status: 429 }));
+    expect(items).toMatchObject([{ item_group: "plan", title: "考察（締切なし）", detail: { taskId: tasks[0]?.id, dueAt: null } }]);
+    expect(items[0]?.detail).not.toHaveProperty("noDeadline");
+    expect(sent.find(row => row.table === "fm_call_items" && row.method === "POST")?.body)
+      .toMatchObject([{ detail: { noDeadline: { previousDueAt: null } } }]);
+    expect(sent.some(row => row.table === "fm_tasks" && row.method === "PATCH")).toBe(false);
+    const replay = await finish(db, { transcript: "" });
+    expect(await replay.json()).toMatchObject({ items });
+    const applied = await postCall(db, "apply", { acceptedIds: items.map(item => item.id) });
+    expect(applied.status).toBe(200);
+    expect(applyCalls(sent)).toMatchObject([{ p_item_ids: [items[0]?.id], p_plans: [] }]);
+  });
+
+  it.each(["まだ決まってない", "たぶんない", "ないと思う", "今日は時間がない", "締切なし？", "わからない", "ない、いや、まだ未定"])(
+    "「%s」は締切なしの確認にしない", async reply => {
+      expect((await run("キャラクター: 考察の締切はいつ？\n本人: " + reply, ["考察"])).items).toEqual([]);
+    });
+
+  it("話題の作業と別の作業への答えを分け、後で言い直した締切を使う", async () => {
+    const { items } = await run(["キャラクター: 考察の締切はいつ？", "本人: 図版の締切はなし",
+      "キャラクター: 考察の期限は？", "本人: ない、いや、来週の金曜"].join("\n"), ["考察", "図版"]);
+    expect(items).toHaveLength(2);
+    expect(items.find(row => row.title === "図版（締切なし）")?.detail.dueAt).toBeNull();
+    expect(items.find(row => row.title === "考察")?.detail.dueAt).toBe("2026-12-18T23:59:00+09:00");
+  });
+
+  it("同名や複数の作業への短い返事と、締切を聞いていない返事には印を付けない", async () => {
+    expect((await run("キャラクター: 図版の期限は？\n本人: ない", ["図版", "図版"])).items).toEqual([]);
+    expect((await run("キャラクター: 考察と図版の期限は？\n本人: ない", ["考察", "図版"])).items).toEqual([]);
+    expect((await run("キャラクター: 考察で困ることはある？\n本人: ない", ["考察"])).items).toEqual([]);
+  });
 });
 
 describe("候補の採否と、通話で話した小さい一歩", () => {
@@ -541,6 +575,18 @@ describe("候補の採否と、通話で話した小さい一歩", () => {
     const tasks = [candidate("有機化学レポート")];
     const { items } = await run({ tasks, fail: true, transcript: "キャラクター: 有機化学レポートは自分の用件で合うとる？\n本人: うん" });
     expect(items).toMatchObject([{ detail: { intake: "adopt", taskId: tasks[0]?.id } }]);
+  });
+
+  it("引き受けた候補の「締切なし」を採用とまとめる。古い版に採否を出さない", async () => {
+    const task = candidate("案内の印刷", "2026-12-18T11:00:00+09:00");
+    const transcript = "キャラクター: 案内の印刷は自分の用件？\n本人: うん\nキャラクター: 期限はある？\n本人: 締切はないよ";
+    const { items, sent } = await run({ tasks: [task], transcript, fail: true });
+    expect(items).toMatchObject([{ item_group: "plan", title: "案内の印刷（締切なし）",
+      detail: { taskId: task.id, intake: "adopt", dueAt: null } }]);
+    expect(items[0]?.detail).not.toHaveProperty("noDeadline");
+    expect(sent.find(row => row.table === "fm_call_items" && row.method === "POST")?.body)
+      .toMatchObject([{ detail: { noDeadline: { previousDueAt: task.due_at } } }]);
+    expect((await run({ tasks: [task], transcript, supported: false })).items).toEqual([]);
   });
 
   it("候補と同じ作業を新しいタスクにせず、返事がはっきりしなければ最初は切で出す", async () => {

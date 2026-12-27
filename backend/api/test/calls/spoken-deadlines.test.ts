@@ -5,7 +5,7 @@ import { deadlineReplies, spokenDeadlines } from "../../src/calls/review/spoken-
 const works = ["有機化学レポートの考察", "英語レポート", "メールの返信"].map((name, index) => ({ key: String(index), name }));
 
 function read(...lines: string[]) {
-  const replies = deadlineReplies(lines, works);
+  const { replies } = deadlineReplies(lines, works);
   const due = spokenDeadlines(replies, works, "2026-12-10", "Asia/Tokyo");
   return Object.fromEntries(works.flatMap(work => {
     const at = due(work);
@@ -14,6 +14,22 @@ function read(...lines: string[]) {
 }
 
 describe("通話で言った締切", () => {
+  it.each([
+    ["本人: 英語レポートに締切はない", ["1"]],
+    ["本人: 英語レポート、締切なし", ["1"]],
+    ["キャラクター: 考察の締切は？\n本人: 英語レポート、締切なし", ["1"]],
+    ["キャラクター: 考察の締切は？\n本人: 英語レポートとメールの返信、締切なし", []],
+    ["キャラクター: 英語レポートは締切なしで合ってる？\n本人: うん", ["1"]],
+    ["キャラクター: 英語レポートは締切なしで合ってる？\n本人: うーん", []],
+    ["キャラクター: 英語レポートの締切は？\n本人: たぶん、ない", []],
+    ["キャラクター: 英語レポートの締切は？\n本人: ない、かも", []],
+    ["キャラクター: 英語レポートの締切は？\n本人: ない\n本人: でも違うかも", []],
+    ["キャラクター: 英語レポートの締切は？\n本人: ない\nキャラクター: 英語レポートは月末まででいい？\n本人: はい", []],
+    ["キャラクター: 英語レポートの締切は？\n本人: 月末\n本人: やっぱり締切なし", ["1"]],
+  ] as const)("質疑と訂正を反映して明確な締切なしだけを残す %s", (transcript, keys) => {
+    expect([...deadlineReplies(transcript.split("\n"), works).noDeadline]).toEqual(keys);
+  });
+
   it.each<[string, string]>([
     ["来週の金曜", "12-18T23:59"], ["金曜まで", "12-11T23:59"], ["月末", "12-31T23:59"], ["来月末やで", "01-31T23:59"],
     ["来月の5日", "01-05T23:59"], ["あさっての17時", "12-12T17:00"], ["うん、来週の金曜", "12-18T23:59"],

@@ -32,6 +32,7 @@ export interface BriefTask {
   deliverable?: string;
   preparation?: string;
   dueAt?: string;
+  noDeadlineConfirmed?: boolean;
   plannedAt?: string;
   paused?: boolean;
   started?: boolean;
@@ -99,6 +100,10 @@ function unclear(task: BriefTask) {
     && (!task.actions.length || (task.actions.length === 1 && task.actions[0]?.title === task.title));
 }
 
+function unknownDeadline(task: BriefTask) {
+  return !task.dueAt && !task.noDeadlineConfirmed;
+}
+
 function candidateStep(task: BriefTask): BriefStep {
   return { say: label(task) + "が候補にあるよ。", ask: "これ、自分の用件で合うとる？" };
 }
@@ -151,7 +156,7 @@ function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: 
   if (first) {
     steps.push(suggestion(first, input));
     const row = plan?.decision.outlooks.find(o => o.taskId === first.taskId);
-    if (row) steps.push(outlookStep(row));
+    if (row && !open.find(task => task.id === first.taskId)?.noDeadlineConfirmed) steps.push(outlookStep(row));
   } else if (open.length) steps.push({ say: "明日以降の置き先はまだ決まっとらんよ。" });
   return [...steps, { say: closing }];
 }
@@ -195,12 +200,13 @@ export function buildCallBrief(input: BriefInput): CallBrief {
     const name = label(task);
     const deadline = due(task, timeZone);
     const action = task.actions[0];
-    const details = [task.status === "inbox" ? "候補" : "未完了", deadline && "締切 " + deadline, task.goal,
+    const details = [task.status === "inbox" ? "候補" : "未完了", deadline && "締切 " + deadline,
+      task.noDeadlineConfirmed && "締切なし（本人確認済み）", task.goal,
       task.deliverable, action?.parent, action?.title, action?.doneWhen, action?.progress && "記録" + String(action.progress) + "%",
       task.preparation, action?.preparation].filter(Boolean);
     background.push(task.ref + " " + name + "（" + details.join("、") + "）");
     if (task.status === "inbox") unknowns.add(name + "が本人の用件か" + (deadline ? "、候補の締切で合うか" : ""));
-    if (!deadline) unknowns.add(name + "の締切の有無と期限");
+    if (unknownDeadline(task)) unknowns.add(name + "の締切の有無と期限");
     if (unclear(task)) unknowns.add(name + "の終わりの形");
   }
   const active = open.filter(t => !t.paused && !t.started);
@@ -239,7 +245,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         return [
           { say: (projects.size ? String(projects.size) + "件のプロジェクトから、" : "") + "候補が" + String(inbox.length) + "件あるよ。",
             ask: first ? label(first) + "は自分の用件で合うとる？" : extra },
-          ...(first ? [{ say: "同じプロジェクトから一件ずつ、本人の用件か、締切、曖昧なら終わりの形を順に確認する。" },
+          ...(first ? [{ say: "同じプロジェクトから一件ずつ、本人の用件か、未確認の締切、曖昧なら終わりの形を順に確認する。" },
             { say: "候補はここまでやよ。", ask: extra }] : []),
           { say: closing },
         ];
@@ -262,9 +268,9 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         const vague = active.find(unclear);
         if (vague) return [
           { say: label(vague) + "は終わりの形がまだ決まっとらんね。", ask: "何ができたら一区切りにする？" },
-          { say: "締切を確かめ、find_times で小さい一歩を一案だけ出す。", ask: "この一歩から始めよか？" },
+          { say: (unknownDeadline(vague) ? "締切を確かめ、" : "") + "find_times で小さい一歩を一案だけ出す。", ask: "この一歩から始めよか？" },
         ];
-        const undated = active.find(t => !t.dueAt);
+        const undated = active.find(unknownDeadline);
         if (undated) return [{ say: label(undated) + "は締切が空欄やよ。", ask: "期限はある？" }];
         return [fallback];
       }
