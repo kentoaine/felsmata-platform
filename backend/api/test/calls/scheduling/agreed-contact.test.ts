@@ -110,6 +110,36 @@ it.each(["始める", "今はしない"])("電話が切でも開始の通知で�
   expect(sends).not.toHaveBeenCalled();
 });
 
+it.each(["継続", "静かな日", "完了"])("電話を切にして開始と重なった朝は、通知だけを45分後へ回す。再同期後は %s", async state => {
+  const { object } = scheduler(await env("OVERLAP"));
+  const urgent = { ...plan, blocks: [{ ...block, mustToday: true }] };
+  await object.setDevice(token, "production");
+  await object.setDevice(token, "production", "push");
+  await object.setRules(rules({ morningMinutes: 515, ladder: { plan: urgent } }));
+  await object.setTaskContact(true, start);
+  await object.setAgreed([block.start]);
+  await object.setRingForCalls(false, start + 1);
+  const sends = apns(200);
+  vi.setSystemTime(at(35));
+  await object.alarm();
+  expect(sends).toHaveBeenCalledOnce();
+  expect(sends.mock.calls[0]?.[1].body).toContain('"callKind":"nudge"');
+  const deferred = [{ at: iso(80), kind: "morning" }];
+  expect(await object.scheduled()).toEqual(deferred);
+  vi.setSystemTime(at(40));
+  await object.setRules({ ...rules({ morningMinutes: 515 }), ringForCalls: false, ringUpdatedAt: at(40), agreedPlan: plan });
+  expect(await object.scheduled()).toEqual(deferred);
+  if (state === "静かな日") await object.quietFromCall(crypto.randomUUID(), Date.now());
+  if (state === "完了") await object.setTaskContact(false, Date.now());
+  vi.setSystemTime(at(80));
+  await object.alarm();
+  await object.alarm();
+  expect(sends).toHaveBeenCalledTimes(state === "継続" ? 2 : 1);
+  if (state === "継続") expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"morning"');
+  for (const [, init] of sends.mock.calls) expect(new Headers(init.headers).get("apns-push-type")).toBe("alert");
+  expect(await object.scheduled()).toEqual([]);
+});
+
 it.each([["normal", 30], ["gentle", 60]] as const)("間隔または上限で電話できない %s の次の合意は通知で届ける", async (intensity, gap) => {
   const first = { ...block, start: at(0), actionId: crypto.randomUUID(), taskId: crypto.randomUUID() };
   const second = { ...block, start: at(gap) };

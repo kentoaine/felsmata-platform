@@ -326,7 +326,7 @@ export class CallScheduler extends DurableObject<Env> {
     return calls.filter(call => {
       if (call.test) return true;
       if (!onboarded) return false;
-      if (isAnchor(call.kind)) return (enabled || !call.retry) && call.at < anchorUntil;
+      if (isAnchor(call.kind)) return (enabled || call.retry !== true) && call.at < anchorUntil;
       if (call.subject?.type === "action" && call.subject.taskId) return enabled || call.subject.agreed || call.at < anchorUntil;
       return enabled && (call.subject || call.at < until);
     });
@@ -591,7 +591,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (!permission.onboarded) return "skip";
     if (rules && call.subject?.type === "action") rules = actionRules(rules);
     if (!permission.enabled) {
-      if (!rules || call.retry) return "skip";
+      if (!rules || call.retry === true) return "skip";
       const date = planDateFor(new Date(now).toISOString(), rules.timeZone);
       const quiet = [quietPlanDate, rules.ladder?.quietDate].some(day => day === date || day === localDate(now, rules.timeZone));
       if (quiet) return "skip";
@@ -881,7 +881,8 @@ export class CallScheduler extends DurableObject<Env> {
   private async replan(
     kept: ScheduledCall[], now: number, { earlyEnd, due = [] }: { earlyEnd?: number; due?: ScheduledCall[] } = {},
   ): Promise<void> {
-    if (!(await this.permission()).onboarded) return this.save(kept.filter(call => call.test));
+    const permission = await this.permission();
+    if (!permission.onboarded) return this.save(kept.filter(call => call.test));
     const rules = await this.rules();
     const reminders = rules && actionRules(rules);
     const focusStarts = (await this.ctx.storage.get<FocusStart[]>("focusStarts")) ?? [];
@@ -930,7 +931,7 @@ export class CallScheduler extends DurableObject<Env> {
       }
       if (!isAnchor(call.kind)) return [];
       if (call.retry === true && rules?.ladder) return [];
-      if (call.retry === "notify" && !rules?.ladder) return [];
+      if (call.retry === "notify" && !rules?.ladder && permission.enabled) return [];
       if (!rules || (call.kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return [];
       if (call.reconsiderFrom !== undefined && call.date) {
         if (call.date <= (done[call.kind] ?? "")) return [];
