@@ -49,8 +49,12 @@ struct ReviewItem: Identifiable, Equatable {
     let isRest: Bool
     private(set) var plannedStart: Date?
     let memoryChange: MemoryChangeDTO?
+    let memoryQuestion: String?
     private(set) var canApply = true
     private(set) var isProgress = false
+    private(set) var candidateID: UUID?
+    private(set) var needsConfirmation = false
+    var verifiedProposal: Bool { candidateID != nil && !needsConfirmation }
     var pause: CallProgressPause?
     var on = true {
         didSet { if !on { pause?.selected = false } }
@@ -67,6 +71,13 @@ struct ReviewItem: Identifiable, Equatable {
     init?(_ item: CallItemDTO, calendar: Calendar = .current, blocks: [LifeBlock] = [],
           readEvents: ((Date, Date) -> [BusyInterval])? = nil) {
         guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
+        if let id = item.detail.candidateId {
+            let detail = item.detail
+            guard group == .plan, detail.taskId != nil, detail.actionProgress == nil,
+                  detail.restMinutes == nil, detail.oneOff == nil, detail.invalidDue != true,
+                  detail.startAt.flatMap(Timestamp.parse) != nil || detail.dueAt.flatMap(Timestamp.parse) != nil else { return nil }
+            candidateID = id
+        }
         let count = item.detail.actionCount
         if let count {
             guard count > 0, group != .memory, item.detail.oneOff == nil, item.detail.restMinutes == nil else { return nil }
@@ -77,7 +88,15 @@ struct ReviewItem: Identifiable, Equatable {
         id = item.id
         self.group = group
         weight = group == .memory ? item.detail.weight : nil
-        memoryChange = item.detail.memoryChange
+        memoryQuestion = item.detail.memoryInfo?.question
+        if let previous = item.detail.memoryInfo?.replacement {
+            guard previous.target == .memory else { return nil }
+            let change = item.detail.memoryChange ?? .init(action: .update, id: previous.id, before: previous.before)
+            guard change.action == .update, change.id == previous.id, change.before == previous.before else { return nil }
+            memoryChange = change
+        } else {
+            memoryChange = item.detail.memoryChange
+        }
         isRest = item.detail.restMinutes != nil
         if let progress = item.detail.actionProgress {
             let action = progress.actionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,7 +222,8 @@ struct ReviewItem: Identifiable, Equatable {
         case .task: note = [count.map(TaskCopy.agreed), start, due, item.detail.category].compactMap { $0 }.joined(separator: "・")
         case .plan:
             canApply = due == nil || item.detail.taskId != nil || item.detail.taskTitle != nil
-            on = canApply
+            needsConfirmation = item.detail.needsConfirmation == true
+            on = canApply && !needsConfirmation
             let warning = canApply ? nil : "対象が不明で反映できません"
             note = [count.map(TaskCopy.agreed), start, due, warning].compactMap { $0 }.joined(separator: "・")
         case .memory: note = ""
@@ -249,6 +269,7 @@ extension Store {
     func reviewItems(_ rows: [CallItemDTO], for call: CallDTO?) -> [ReviewItem] {
         let unique = rows.count { $0.detail.actionProgress != nil } == 1
         return rows.compactMap { row in
+            guard row.detail.candidateId == nil || row.callId == call?.id else { return nil }
             var item = ReviewItem(row, blocks: lifeBlocks, readEvents: { [sources] in sources.events($0, $1) })
             if unique, let call, item?.isProgress == true {
                 item?.pause = CallProgressPause(row, call: call, store: self)
@@ -278,7 +299,7 @@ struct ReviewSelection {
         memories = personal.filter { $0.memoryChange == nil }.map(\.title)
         memoryChanges = personal.compactMap { item in
             guard let change = item.memoryChange else { return nil }
-            return MemoryIndex.Change(before: change.before, after: change.action == .remove ? nil : item.title)
+            return MemoryIndex.Change(before: change.before, after: change.action == .remove ? nil : item.title, beforeID: change.id)
         }
     }
 }
@@ -305,6 +326,7 @@ struct CallProgressPauseRow: View {
 struct MemoryChangeRow: View {
     let change: MemoryChangeDTO
     let title: String
+    var question: String?
 
     var symbol: String {
         switch change.action {
@@ -317,24 +339,25 @@ struct MemoryChangeRow: View {
     var spoken: String {
         switch change.action {
         case .add: "追加、\(title)"
-        case .update: "変更、\(change.before ?? "")から、\(title)へ"
+        case .update: question ?? "変更、\(change.before ?? "")から、\(title)へ"
         case .remove: "削除、\(change.before ?? title)"
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        Group {
             if change.action == .update, let before = change.before {
-                Text(before).font(.caption).foregroundStyle(Theme.text2)
+                MemoryReplacementLabel(before: before, after: title, question: question)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: symbol)
+                        .foregroundStyle(change.action == .remove ? Theme.caution : Theme.lavender)
+                        .frame(width: 16)
+                    Text(title)
+                }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: symbol)
-                    .foregroundStyle(change.action == .remove ? Theme.caution : Theme.lavender)
-                    .frame(width: 16)
-                Text(title)
-            }
-            .font(.subheadline.weight(.semibold))
         }
+        .font(.subheadline.weight(.semibold))
         .monospacedDigit()
         .padding(.vertical, 8)
         .fixedSize(horizontal: false, vertical: true)

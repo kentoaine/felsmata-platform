@@ -3,14 +3,14 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { confirmedTime, taskSpeech } from "../call-task-speech";
+import { confirmedTime, taskSpeech } from "../calls/call-task-speech";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { derivedIds } from "../hash";
 import { HttpError } from "../http";
-import { indexAfterSave } from "../memory-background";
+import { indexAfterSave } from "../memory/memory-background";
 import { taskWithSteps } from "../models";
-import { askStructured } from "../openai";
+import { askStructured } from "../ai/openai";
 
 const MAX_TASKS = 10;
 const ZONE = "Asia/Tokyo";

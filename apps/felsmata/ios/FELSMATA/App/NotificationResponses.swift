@@ -26,8 +26,12 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             await model.readyStore()?.openQuestion(from: request)
             return
         }
-        guard let start = FocusReminders.start(from: response) else { return }
-        model.startFocus(from: start)
+        guard request.content.categoryIdentifier == FocusReminders.category,
+              let store = await model.readyStore(),
+              let intent = FocusReminders.intent(for: request, action: action, owner: store.database.owner) else { return }
+        if !store.isLoaded { await model.refresh(.load) }
+        guard model.store === store, store.isLoaded else { return }
+        await store.respondToReminder(intent)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -44,8 +48,14 @@ extension AppModel {
         do { try await opened.loadProfileIfNeeded() } catch { return }
         guard store === opened, prompt.owner == opened.suggestionOwner,
               opened.maySuggest(prompt.start, at: opened.sources.now()) else { return }
-        if reaction != .declined { opened.tab = .home }
         opened.placeSuggestions.show(prompt)
-        if let reaction { await opened.respond(to: prompt, with: reaction) }
+        if let reaction {
+            if reaction == .accepted { opened.tab = .home }
+            await opened.respond(to: prompt, with: reaction)
+        } else if opened.confirmations.place?.id == prompt.id {
+            opened.openConfirmations()
+        } else {
+            opened.tab = .home
+        }
     }
 }

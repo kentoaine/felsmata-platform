@@ -77,6 +77,7 @@ it("朝4時で計画日を分け、休憩を除いた実績を1度だけ上限�
     { ...sample, load: "heavy" }, focus, { ...focus, load: "light", actionId: "b", activeSeconds: 301 });
   expect(result.doneMinutesToday).toBe(35);
   expect(result.doneHeavyMinutesToday).toBe(30);
+  expect(result.heavySecondsToday).toEqual(new Map([["a", 1800]]));
   expect(result.places[0]?.total).toBe(4);
   expect(result.times.map(t => t.startMinute)).toContain(1560);
 });

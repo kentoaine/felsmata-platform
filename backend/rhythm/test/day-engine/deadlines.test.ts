@@ -46,7 +46,7 @@ it("明日の空き600分を通常225分、重い作業135分までとし、締�
 it("重い分の余力を使い切っても、軽い分の見通しは全体の上限で計算する", () => {
   const days = [day(), day(1)];
   const result = estimate({
-    days, doneMinutesToday: 180, doneHeavyMinutesToday: 180,
+    days, doneMinutesToday: 180, doneHeavyMinutesToday: { cognitive: 180, physical: 180 },
     tasks: [task("a", at(40), action("a", 120, 3)), task("b", at(41), action("b", 100, 1))],
   });
   expect(result[0]).toMatchObject({ must: 15, summary: { shortageMinutes: 15 } });

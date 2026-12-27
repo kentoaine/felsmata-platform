@@ -3,7 +3,8 @@ import { gaps, withoutInterval, type Interval } from "../day.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import { ceilTo, MINUTE } from "../time.js";
 import { workFrom, type Workday } from "./bands.js";
-import { cutoff, dueSoon, duration } from "./deadlines.js";
+import { duration } from "./budget.js";
+import { cutoff, dueSoon } from "./deadlines.js";
 import { BREAK, roomInGap } from "./pacing.js";
 import { minimumPiece, needOf, pieceFor, RUN_MINUTES, SHORT_ACTION } from "./piece.js";
 import type { Band, EngineInput, EngineTask, Placed, Reason } from "./types.js";
@@ -17,6 +18,7 @@ export interface Request {
   budget: number;
   harder: boolean;
   firstFit?: boolean;
+  latestFit?: boolean;
   comfortable?: boolean;
   until?: number;
   fixed?: EngineInput["agreed"][number];
@@ -42,7 +44,7 @@ function reasons(choice: Choice, day: Workday, request: Request, now: number): R
   if (choice.suits) facts.push({ kind: choice.suits === "place" ? "suits_place" : "suits_time" });
   if (task.dueAt !== null && dueSoon(task, now)) facts.push({ kind: "due_soon", dueAt: task.dueAt });
   if (day.short) facts.push({ kind: "short_rest" });
-  if (day.rest === "unknown") facts.push({ kind: "unknown_rest" });
+  if (day.capacity.missing.includes("sleep")) facts.push({ kind: "unknown_rest" });
   return facts.slice(0, 2);
 }
 
@@ -93,11 +95,17 @@ export function latestWorkStart(free: FreeWindow[], until: number, minutes: numb
   return -Infinity;
 }
 
+export function freeAtPlace(input: EngineInput, day: Workday, action: ActionWork) {
+  return action.place && input.places
+    ? input.places.filter(span => span.kind !== action.place).reduce<FreeWindow[]>(withoutInterval, day.free) : day.free;
+}
+
 export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], request: Request): Placed | undefined {
   const { task, action, fixed, must, budget, harder } = request;
   const need = needOf(action);
   const times = input.times[need];
-  const previous = blocks.filter(b => b.taskId === task.id);
+  const previous = request.latestFit ? [] : blocks.filter(b => b.taskId === task.id
+    && (!action.after || b.actionId === action.id || action.after.includes(b.actionId)));
   const parts = previous.filter(b => b.actionId === action.id);
   const remaining = action.minutes - parts.reduce((sum, b) => sum + duration(b), 0);
   const minimum = minimumPiece(action, remaining);
@@ -108,27 +116,30 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
     ...declined.map(d => d.until), fixed?.start ?? workFrom(input));
   const until = Math.min(cutoff(task), request.until ?? Infinity);
   if (remaining <= 0 || budget < minimum || from >= until || (fixed && fixed.start < from)) return;
-  const available = action.place && input.places
-    ? input.places.filter(span => span.kind !== action.place).reduce<FreeWindow[]>(withoutInterval, day.free) : day.free;
+  const available = freeAtPlace(input, day, action);
   const busy = blocks.map<Interval>(b => [b.start, b.end]);
   const open = busy.length
     ? available.flatMap(w => gaps(busy, w.start, w.end, 0).map(([start, end]) => ({ start, end }))) : available;
   const free = !must && !fixed && times ? times.avoid.reduce(withoutInterval, open) : open;
-  const latest = latestStart(request, free, previous, until);
+  const latest = request.latestFit ? Infinity : latestStart(request, free, previous, until);
   const lighterUntil = input.ease.lighterUntil ?? -Infinity;
   const light = parts.length ? 0 : lighterBudget(request);
   const target = must ? Math.min(remaining, budget) : remaining;
   const keepWhole = !fixed && action.minutes <= SHORT_ACTION && budget >= target && input.now >= lighterUntil;
+  const preferenceBonus = times?.suits.length || times?.tendencies?.length ? 0.3 : 0;
   let best: Choice | undefined;
   windows: for (const gap of free) {
     const first = fixed?.start ?? ceilTo(Math.max(from, gap.start), 5);
     const last = Math.min(gap.end, until);
     if (first < gap.start || last - first < minimum * MINUTE) continue;
     const gapMinutes = (gap.end - Math.max(input.now, gap.start)) / MINUTE;
+    const maxScore = Math.round((1 + (gapMinutes <= SHORT_ACTION ? 0.3 : 0) + preferenceBonus) * MINUTES_PER_POINT);
     const roomAt = roomInGap(day, blocks, gap, need);
     for (let start = first; start + minimum * MINUTE <= last; start += 5 * MINUTE) {
       if (fixed && start !== fixed.start) break;
       if (best && start > latest) break;
+      if (!request.latestFit && best && (!keepWhole || duration(best) === target)
+        && best.score >= maxScore - (start - input.now) / MINUTE) break;
       const max = Math.min(budget, remaining, fixed?.minutes ?? Infinity, start < lighterUntil ? light : Infinity);
       if (max <= 0) continue;
       const lastChance = urgent && !previous.length && start >= day.windDown - 90 * MINUTE;
@@ -138,10 +149,18 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         if (segment.start >= last || segment.start >= start + max * MINUTE) break;
         if (segment.band < band) band = segment.band;
         const room = Math.min(max, (Math.min(segment.end, last) - start) / MINUTE, roomAt(start, band));
-        const piece = pieceFor(action, { remaining, room, band, short: day.short, must, allowStarter, lastChance });
+        const piece = pieceFor(action, {
+          remaining, room, band, short: day.short, must, allowStarter, lastChance, fromEnd: request.latestFit,
+        });
         if (!piece || (request.comfortable && piece.stretch) || (fixed && !fixed.startOnly && piece.minutes !== fixed.minutes)) continue;
         const end = start + piece.minutes * MINUTE;
         if (end <= segment.start || (fixed && end <= input.now)) continue;
+        if (request.latestFit) {
+          if (!best || end > best.end || (end === best.end && start < best.start)) {
+            best = { start, end, score: 0, starter: piece.starter, avoided: false };
+          }
+          continue;
+        }
         const avoided = times?.avoid.some(w => w.start < end && start < w.end) ?? false;
         const suits = times?.suits.find(w => w.start <= start && end <= w.end);
         const learned = !suits && !avoided ? times?.tendencies?.filter(w => w.start <= start && end <= w.end) : undefined;

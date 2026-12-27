@@ -1,0 +1,111 @@
+.meeting-days { display: flex; flex-wrap: wrap; gap: 20px 16px; }
+.meeting-days > section { flex: 1 1 320px; min-width: 0; display: grid; grid-template-rows: auto 1fr; }
+.meeting-days > section:has(.meeting-card:nth-child(2)) { flex-basis: 100%; }
+.meeting-day { display: flex; align-items: baseline; gap: 10px; margin-block: 4px 12px; }
+.decline-suggestions { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.meetings-page > .decline-suggestions {
+  padding: 16px 20px 8px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface);
+}
+.decline-suggestions header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding-bottom: 8px; }
+.decline-suggestions a {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px;
+  min-height: 48px; padding-block: 8px; border-top: 1px solid var(--line); text-decoration: none;
+}
+.decline-suggestions a:hover { background: var(--surface-2); }
+.decline-suggestions a > span:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; min-width: 0; }
+.decline-suggestions time { font-size: var(--caption); color: var(--text-2); }
+.decline-suggestions a small { width: 100%; }
+.decline-suggestions a > span:last-child { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--action); }
+.decline-suggestions svg { flex: none; }
+.meeting-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.meeting-card {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 20px; overflow-wrap: anywhere;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+}
+.meeting-card time { font-size: 22px; font-weight: 700; line-height: 1.4; }
+.meeting-card h3 { font-size: var(--team-name); }
+.meeting-people span { display: inline-block; max-width: 100%; }
+.meeting-attendance { border-top: 1px solid var(--line); }
+.meeting-attendance summary { cursor: pointer; padding-block: 10px; min-height: 44px; font-weight: 600; }
+.meeting-attendance small { display: block; }
+.meeting-attendance fieldset { min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
+.meeting-attendance .task-choices button { min-height: 44px; padding-inline: 12px; }
+.meeting-attendance button[aria-pressed=true] { font-weight: 700; background: var(--action-soft); }
+.meeting-attendance :is([role=status], [role=alert]):not(:empty) { margin-top: 8px; }
+.meeting-link {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; font-size: var(--meta);
+  color: var(--text-2); background: var(--neutral-soft); border-radius: var(--radius-small);
+}
+.meeting-link svg { width: 16px; height: 16px; }
+a.meeting-link { color: var(--text); background: var(--blue-soft); text-decoration: none; }
+a.meeting-link:hover { text-decoration: underline; }
+.meeting-card .task-actions { margin-top: auto; padding-top: 8px; }
+.meeting-card .task-actions small, .meeting-editor .meeting-delete { margin-inline-end: auto; }
+.meeting-card .muripo { background: transparent; border-color: var(--action); color: var(--action); font-weight: 600; }
+.meeting-card .muripo:hover { outline: 1px solid var(--action); }
+.meeting-card .task-actions button:hover { color: var(--text); }
+.meeting-empty { display: grid; justify-items: start; }
+.meeting-actions { justify-content: start; }
+.meeting-actions button, .calendar-import .task-actions button { min-height: 44px; }
+.calendar-import[open] { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.calendar-import h2 { margin: 0; }
+.calendar-choices { min-height: 80px; overflow-y: auto; padding-inline: 4px; }
+.calendar-choices label { display: flex; align-items: start; gap: 12px; min-height: 44px; }
+.calendar-choices label:has(:enabled) { cursor: pointer; }
+.calendar-choices input { margin-top: 6px; flex: none; }
+.calendar-choices span { display: grid; gap: 2px; min-width: 0; }
+.calendar-choices label:has(:disabled) strong { color: var(--text-2); }
+.meeting-editor :is(input, strong) { min-width: 0; overflow-wrap: anywhere; }
+.meeting-editor .task-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.meeting-editor .task-choices { max-height: 220px; overflow-y: auto; }
+.task-page.muripo-page { max-width: 800px; gap: 16px; }
+.muripo-page > header p { margin-top: 8px; color: var(--text-2); font-size: var(--caption); }
+.muripo-meeting { gap: 4px; }
+.muripo-meeting time, .muripo-meeting [role=status] { color: var(--text-2); font-size: var(--body); font-weight: 400; }
+.muripo-meeting h2 { font-size: 20px; }
+.muripo-editor { gap: 16px; padding: 20px; overflow-wrap: anywhere; }
+.muripo-assist { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.muripo-assist summary { cursor: pointer; min-height: 44px; padding-block: 8px; color: var(--text-2); }
+.muripo-assist[open] > * + * { margin-block: 8px; }
+.muripo-tasks a { display: inline-flex; align-items: center; gap: 6px; color: var(--action); min-height: 44px; }
+.muripo-tasks svg { width: 18px; }
+.muripo-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 16px; }
+.muripo-controls .task-actions { margin-inline-start: auto; }
+.muripo-controls [role=status] strong { color: var(--action); margin-inline-end: 8px; }
+.muripo-controls fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.muripo-controls legend { color: var(--text-2); font-size: var(--caption); padding: 0 0 6px; }
+.muripo-controls label, .muripo-editor .share-consent label {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer;
+}
+.muripo-controls label { border: 1px solid var(--line); padding: 6px 10px; border-radius: var(--radius-button); }
+.muripo-controls label:has(:checked) { background: var(--action-soft); border-color: var(--action); }
+.muripo-controls input { margin: 0; }
+.muripo-targets { width: 100%; align-items: stretch; }
+.muripo-targets label { flex: 1 1 auto; min-width: min(180px, 100%); max-width: 100%; }
+.muripo-targets span, .muripo-editor .task-actions button { text-wrap: balance; }
+.muripo-targets small { margin-inline-start: auto; flex: none; }
+.muripo-editor .task-choices a { color: var(--action); display: inline-flex; align-items: center; min-height: 44px; }
+.muripo-editor .task-choices button { min-height: 44px; }
+.muripo-editor .task-actions button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+.muripo-editor .task-actions .muripo-create, .muripo-editor .share-consent .task-actions button:first-child:enabled {
+  border-color: var(--action); color: var(--action);
+}
+.muripo-editor .task-actions .primary { min-height: 48px; min-width: 128px; }
+.muripo-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; scroll-margin-top: 16px; }
+.muripo-writing { display: grid; gap: 8px; }
+.muripo-writing .task-spread { min-height: 44px; }
+.muripo-writing label { font-weight: 600; }
+.muripo-writing textarea {
+  width: 100%; min-width: 0; resize: vertical; min-height: 120px; padding: 12px 16px; font: inherit; font-size: var(--team-name);
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--track); border-radius: var(--radius-button);
+}
+.muripo-writing textarea::placeholder { color: var(--text-2); }
+.muripo-source { font-size: var(--caption); padding: 2px 10px; border-radius: var(--radius-small); background: var(--neutral-soft); }
+.muripo-source.sarashina { background: var(--lavender-soft); }
+@media (max-width: 520px) {
+  .meeting-editor, .calendar-import, .muripo-editor, .muripo-meeting { padding: 16px; }
+  .muripo-controls fieldset { gap: 6px; }
+  .muripo-controls label { font-size: var(--account-name); padding-inline: 8px; gap: 4px; }
+  .muripo-editor .task-actions button { flex: 1 1 auto; }
+  .muripo-editor .share-consent .task-actions button { width: 100%; }
+}

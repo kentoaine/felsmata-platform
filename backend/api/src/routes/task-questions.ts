@@ -1,14 +1,15 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { asksDeadline, deadlineFrom } from "../answer-deadline";
-import { saveAnswer } from "../day-answers";
+import { asksDeadline, deadlineFrom } from "../planning/answer-deadline";
+import { saveAnswer } from "../planning/day-answers";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
-import { indexAfterSave } from "../memory-background";
-import { oneTask } from "../task-data";
-import { decomposeTaskTree } from "../task-decomposition";
-import { closeQuestion, freeAnswer, QUESTION_LIMITS } from "../task-questions";
+import { indexAfterSave } from "../memory/memory-background";
+import { captureNotes, methodQuestion } from "../memory/memory-notes";
+import { oneTask } from "../tasks/task-data";
+import { decomposeTaskTree } from "../tasks/task-decomposition";
+import { closeQuestion, freeAnswer, QUESTION_LIMITS } from "../tasks/task-questions";
 
 const ids = z.object({ id: z.uuid().toLowerCase(), questionId: z.uuid().toLowerCase() });
 const freeText = z.string().trim().min(1).max(QUESTION_LIMITS.answer).regex(/^[^\p{Cc}\p{Cs}]+$/u);
@@ -41,10 +42,11 @@ export const questions = new Hono<AppEnv>()
           task: { id: task.id, updated_at: task.updated_at, due_at },
           question: "option" in input ? { id: questionId, option: input.option } : { id: questionId, answer: chosen },
         },
-      });
+      }, c.env);
       return c.json(await oneTask(db, id));
     }
     if (!(await closeQuestion(db, questionId, chosen))) throw new HttpError(409, "question_closed");
+    if (methodQuestion.test(question.question)) await captureNotes(db, c.env, { source: "answer", ids: [questionId] });
     await decomposeTaskTree(db, c.env, task, { answered: true });
     indexAfterSave(c);
     return c.json(await oneTask(db, id));

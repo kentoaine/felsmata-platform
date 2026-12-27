@@ -9,4 +9,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: node --test scripts/ios-swift-files.test.mjs
       - run: node scripts/check-swift-file-length.mjs

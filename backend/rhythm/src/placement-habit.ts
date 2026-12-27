@@ -37,6 +37,7 @@ export interface PlacementHabit {
   breakdownSuggestions: { taskId: string; actionId: string }[];
   doneMinutesToday: number;
   doneHeavyMinutesToday: number;
+  heavySecondsToday?: ReadonlyMap<string, number>;
   undatedToday?: { minutes: number; completedWithoutTimer: boolean };
 }
 
@@ -76,7 +77,8 @@ export function placementHabit({ now, timeZone, samples }: PlacementHabitInput):
   const focused = new Set(valid.filter(s => s.activeSeconds !== undefined).map(key));
   const startedAt = new Map(valid.filter(s => s.kind === "started" && s.place).map(s => [key(s), s.place]));
   const timedToday = new Set(valid.filter(s => s.at >= start && s.activeSeconds !== undefined).map(s => s.actionId));
-  let seconds = 0, heavySeconds = 0, undatedSeconds = 0;
+  const heavySecondsToday = new Map<string, number>();
+  let seconds = 0, undatedSeconds = 0;
   let completedWithoutTimer = false;
   for (const sample of valid) {
     const { taskId, actionId, at, load, kind, reason, activeSeconds = 0 } = sample;
@@ -89,7 +91,9 @@ export function placementHabit({ now, timeZone, samples }: PlacementHabitInput):
     if (at >= start) {
       seconds += activeSeconds;
       if (sample.undated) undatedSeconds += activeSeconds;
-      if (load === "heavy") heavySeconds += activeSeconds;
+      if (load === "heavy" && activeSeconds > 0) {
+        heavySecondsToday.set(actionId, (heavySecondsToday.get(actionId) ?? 0) + activeSeconds);
+      }
     }
     const positive = kind === "started" || kind === "completed";
     if (!positive && reason === "not_feeling" && at >= (lastWorked.get(actionId) ?? since)) {
@@ -113,7 +117,8 @@ export function placementHabit({ now, timeZone, samples }: PlacementHabitInput):
     breakdownSuggestions: [...reluctance].filter(([, entry]) => entry.count >= 3)
       .map(([actionId, { taskId }]) => ({ actionId, taskId })).sort((a, b) => a.actionId.localeCompare(b.actionId)),
     doneMinutesToday: Math.floor(seconds / 60),
-    doneHeavyMinutesToday: Math.floor(heavySeconds / 60),
+    doneHeavyMinutesToday: Math.floor([...heavySecondsToday.values()].reduce((sum, value) => sum + value, 0) / 60),
+    ...(heavySecondsToday.size ? { heavySecondsToday } : {}),
     ...(undatedSeconds || completedWithoutTimer
       ? { undatedToday: { minutes: Math.floor(undatedSeconds / 60), completedWithoutTimer } } : {}),
   };

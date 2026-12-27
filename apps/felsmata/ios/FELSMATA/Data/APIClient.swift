@@ -82,10 +82,8 @@ struct APIClient: Sendable {
         _ = try await perform("DELETE", path, body: nil)
     }
 
-    func introductionSpeech(_ id: UUID, topic: String?) async throws -> Data {
-        struct Input: Encodable { let topic: String? }
-        return try await perform("POST", "/v1/mcp/introductions/\(id.uuidString)/speech",
-                                 body: Self.encoder.encode(Input(topic: topic)), timeout: 14, audio: true)
+    func audio<Body: Encodable>(_ path: String, _ body: Body) async throws -> Data {
+        try await perform("POST", path, body: Self.encoder.encode(body), timeout: 14, audio: true)
     }
 
     private func perform(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30,
@@ -143,9 +141,19 @@ enum Timestamp {
         formatter.string(from: date)
     }
 
-    /// 端末の暦での日付（yyyy-MM-dd）。
-    static func day(_ date: Date, calendar: Calendar = .current) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+    static var localCalendar: Calendar { gregorian(.current) }
+
+    private static func gregorian(_ calendar: Calendar) -> Calendar {
+        guard calendar.identifier != .gregorian else { return calendar }
+        var civil = Calendar(identifier: .gregorian)
+        civil.timeZone = calendar.timeZone
+        civil.firstWeekday = calendar.firstWeekday
+        return civil
+    }
+
+    /// 記録の日付は端末の時間帯を使い、読み書きともに西暦でそろえる。
+    static func day(_ date: Date, calendar: Calendar = localCalendar) -> String {
+        let parts = gregorian(calendar).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
@@ -163,9 +171,9 @@ enum Timestamp {
         day(date.addingTimeInterval(-4 * 3600), calendar: calendar)
     }
 
-    static func date(day: String, calendar: Calendar = .current) -> Date? {
+    static func date(day: String, calendar: Calendar = localCalendar) -> Date? {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
-        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        return gregorian(calendar).date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 }

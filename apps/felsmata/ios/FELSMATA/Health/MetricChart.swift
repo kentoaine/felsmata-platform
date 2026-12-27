@@ -32,7 +32,7 @@ struct MetricChart {
     let points: [Point]
     let bands: [[Point]]
 
-    init(values: [DayValue], period: Period, now: Date = .now, calendar: Calendar = .current) {
+    init(values: [DayValue], period: Period, now: Date = .now, calendar: Calendar = Timestamp.localCalendar) {
         let today = calendar.startOfDay(for: now)
         let span = period.daysPerPoint
         let pointCount = 30

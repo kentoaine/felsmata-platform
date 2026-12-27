@@ -2,15 +2,14 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { planDateFor } from "@felsmata/rhythm";
-import { AI_CONSENT_VERSION } from "../ai-consent";
+import { AI_CONSENT_VERSION } from "../ai/ai-consent";
 import type { AppEnv } from "../auth";
-import type { Db } from "../db";
 import { HttpError } from "../http";
-import { indexAfterSave } from "../memory-background";
+import { indexAfterSave } from "../memory/memory-background";
+import { captureNotes } from "../memory/memory-notes";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
-import { schedulerFor } from "../scheduler";
-
-export { AI_CONSENT_VERSION, hasAIConsent, hasStoredAIConsent } from "../ai-consent";
+import { schedulerFor } from "../calls/scheduling/scheduler";
+import { allowsAutomaticCalls, loadProfile } from "../profile-data";
 
 const source = z.enum(["oura", "apple"]);
 const profilePatch = z.object({
@@ -53,18 +52,6 @@ const conditionInput = z.strictObject({
 
 /** 本人の今日の目安。軸の点数・段階や実測値は含めない。 */
 const todayRow = z.object({ score: z.number().int(), level: z.enum(["low", "steady", "good"]), updated_at: z.string() });
-
-export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
-  const [existing] = await db.select("fm_profiles", "select=*", profileRow);
-  if (existing) return existing;
-  const [created] = await db.upsert("fm_profiles", "user_id", { user_id: userId }, profileRow);
-  if (!created) throw new HttpError(502, "database_error");
-  return created;
-}
-
-export function allowsAutomaticCalls(row: Pick<ProfileRow, "onboarded_at" | "ring_for_calls"> | undefined) {
-  return row?.onboarded_at != null && row.ring_for_calls === true;
-}
 
 async function syncCallSettings(c: Context<AppEnv>, row: ProfileRow, at: number, syncAfterSave = false) {
   const enabled = allowsAutomaticCalls(row);
@@ -110,6 +97,9 @@ async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatc
   const profile = await syncCallSettings(c, updated, at, patch.ringForCalls ?? firstCompletion);
   if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(at);
   if (patch.aiConsent?.enabled) indexAfterSave(c);
+  if (patch.lifeContext !== undefined || patch.aiConsent?.enabled || firstCompletion) {
+    await captureNotes(db, c.env, { source: "manual", profile });
+  }
   if (patch.categories && patch.categories.length > 0) {
     await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
   }
@@ -125,6 +115,7 @@ export const profile = new Hono<AppEnv>()
       loadProfile(db, c.var.user.userId),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
     ]);
+    await captureNotes(db, c.env, { source: "manual", profile: me });
     return c.json({ profile: await syncCallSettings(c, me, checkedAt), categories });
   })
   .put("/me", zValidator("json", profilePatch), async (c) => {

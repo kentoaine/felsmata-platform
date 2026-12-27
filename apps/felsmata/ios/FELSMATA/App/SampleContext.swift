@@ -6,7 +6,7 @@ struct SampleContext {
     private(set) var rows: [ContextItemDTO]
     private var ingested: [String: (tasks: [TaskDTO], context: [UUID])] = [:]
 
-    init(now: Date) {
+    init(now: Date, previous: MemoryDTO? = nil) {
         let calendar = Timestamp.planCalendar
         let evening = calendar.startOfDay(for: now).addingTimeInterval(TimeInterval(3 * 86_400 + 18 * 3600))
         rows = [
@@ -18,6 +18,14 @@ struct SampleContext {
             ContextItemDTO(id: UUID(), kind: "commitment", statement: "歯医者", basis: "user_said",
                            structured: .init(start: evening), status: "pending"),
         ]
+        if let previous {
+            let proposal = "端末にメモする"
+            let question = "「\(previous.body)」を「\(proposal)」に更新しますか？"
+            let change = MemoryReplacement(target: .memory, id: previous.id, before: previous.body, relation: "refines")
+            let item = ContextItemDTO(id: UUID(), kind: "work_style", statement: question, basis: "user_said",
+                                      status: "pending", proposedStatement: proposal, replacement: change, question: question)
+            rows.insert(item, at: 0)
+        }
     }
 
     var pending: [ContextItemDTO] { rows.filter { $0.status == "pending" } }
@@ -29,6 +37,11 @@ struct SampleContext {
         if input.accept {
             rows[index].structured = input.structured ?? rows[index].structured
             if ["routine", "commitment"].contains(rows[index].kind), rows[index].structured == nil { return (nil, "structured_required") }
+            if let proposed = rows[index].proposedStatement {
+                rows[index].statement = proposed
+                rows[index].question = nil
+                rows[index].proposedStatement = nil
+            }
         }
         rows[index].status = input.accept ? "accepted" : "rejected"
         return (rows[index], nil)

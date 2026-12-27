@@ -12,7 +12,8 @@ const policies = new Map(Object.entries({
   "worker:deploy-api": [cloudKeys, []],
   "worker:deploy-web": [[...cloudKeys, "SUPABASE_PUBLISHABLE_KEY"], []],
   "deploy:backend": [[], ["withoutWeb"]],
-  "agent:sync-elevenlabs": [["ELEVENLABS_API_KEY"], ["withPrompt"]]
+  "agent:sync-elevenlabs": [["ELEVENLABS_API_KEY"], ["withPrompt"]],
+  "agent:sync-call-brain": [["ELEVENLABS_API_KEY", "CALL_BRAIN_SECRET"], []]
 }));
 const textFlags = ["through", "only"];
 

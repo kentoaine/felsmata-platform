@@ -1,5 +1,5 @@
 import { equal, ok } from "node:assert/strict";
-import { decideDay, type Demand, type EngineInput } from "../../src/index.js";
+import { decideDay, legacyCapacity, type Demand, type EngineInput } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 import { student } from "./student.js";
 
@@ -27,7 +27,7 @@ function workload(index: number): EngineInput {
     return input({ now: at(9), days: Array.from({ length: horizon }, (_, i) => day(i)), tasks });
   }
   const days = Array.from({ length: horizon }, (_, i) => day(i, {
-    rest: index % 2 ? "very_short" : "usual",
+    capacity: legacyCapacity({ rest: i ? "unknown" : index % 2 ? "very_short" : "usual" }),
     free: [window(at(8, 0, i), 230), window(at(13, 0, i), 270), window(at(18, 30, i), 210)],
   }));
   const tasks = Array.from({ length: 30 }, (_, i) => {

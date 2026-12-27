@@ -105,6 +105,7 @@ struct RingTestInput: Encodable {
 struct PushDeviceInput: Encodable {
     var token: String
     var environment: PushEnvironment
+    var deviceId: UUID?
 }
 
 enum PushRegistration: Equatable {

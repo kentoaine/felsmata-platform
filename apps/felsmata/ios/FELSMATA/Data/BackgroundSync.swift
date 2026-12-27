@@ -56,12 +56,11 @@ extension Store {
         if metrics.isEmpty { metrics = try database.metrics() }
         async let prompt: Void = suggestHere(suggestion, now: now)
         lifeBlocks = try database.lifeBlocks()
-        async let calls = writeCallSchedule(now: now)
         lifeRoutine = try database.lifeRoutine()
         readPlanCalendar(now: now)
-        let planned = await refreshPlan(now: now, reloadingTasks: true)
+        let planned = await refreshPlan(now: now, reloadingTasks: true, syncCalls: false)
         await prompt
-        let sent = try await calls
+        let sent = try await writeCallSchedule(now: now)
         return sent && planned
     }
 }

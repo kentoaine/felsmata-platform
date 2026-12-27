@@ -38,7 +38,7 @@ struct HRVSample: Equatable {
         }
     }
 
-    static func record(_ samples: [Self], in rows: inout [String: DailyMetrics], now: Date, calendar: Calendar = .current) {
+    static func record(_ samples: [Self], in rows: inout [String: DailyMetrics], now: Date, calendar: Calendar = Timestamp.localCalendar) {
         let today = Timestamp.day(now, calendar: calendar)
         let first = EaseSignal.dayString(ConditionEstimator.recoveryBaselineDays, before: today)
         let sources = Dictionary(grouping: samples, by: \.sourceID).compactMap { id, records -> Source? in

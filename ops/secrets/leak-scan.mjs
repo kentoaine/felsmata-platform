@@ -29,15 +29,24 @@ export function scanContent(file, content) {
   return findings;
 }
 
+async function trackedContent(repoRoot, file) {
+  const path = join(repoRoot, file);
+  try {
+    const stat = await lstat(path);
+    // Git はシンボリックリンク自体の文字列を追跡する。
+    return stat.isSymbolicLink() ? await readlink(path) : await readFile(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    const { stdout } = await execute("git", ["cat-file", "blob", `:${file}`], { cwd: repoRoot });
+    return stdout;
+  }
+}
+
 export async function scanTrackedFiles(repoRoot) {
   const { stdout } = await execute("git", ["ls-files", "-z"], { cwd: repoRoot });
   const findings = [];
   for (const file of stdout.split("\0").filter(Boolean)) {
-    const path = join(repoRoot, file);
-    const stat = await lstat(path);
-    // Git はシンボリックリンク自体の文字列を追跡する。
-    const content = stat.isSymbolicLink() ? await readlink(path) : await readFile(path);
-    findings.push(...scanContent(file, content));
+    findings.push(...scanContent(file, await trackedContent(repoRoot, file)));
   }
   return findings;
 }

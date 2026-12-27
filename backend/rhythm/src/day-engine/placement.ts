@@ -1,11 +1,14 @@
 import type { ActionWork } from "../action-work.js";
 import { MINUTE } from "../time.js";
 import { workFrom, type PlanningDays, type Workday } from "./bands.js";
+import { addWork, duration, emptyMinutes, remainingBudget, roomForAction, spent, type Minutes } from "./budget.js";
 import { latestWorkStart, selectBlock, type Request } from "./choice.js";
-import { cutoff, deadlines, dueSoon, duration, spent, type Deadline } from "./deadlines.js";
+import { cutoff, deadlines, dueSoon, scarceLoads, type Deadline } from "./deadlines.js";
+import { ancestors, orderedTask } from "./dependencies.js";
+import { comparePlanIds } from "./order.js";
 import { BREAK } from "./pacing.js";
 import { firstPieceMinutes, minimumPiece, needOf, RUN_MINUTES, SHORT_ACTION, SMALLEST_PIECE } from "./piece.js";
-import type { DayDecision, EngineInput, EngineTask, Placed } from "./types.js";
+import type { DayDecision, EngineInput, EngineTask, PendingAction, Placed } from "./types.js";
 
 /** 締切のない作業は、1日に合わせてこの長さまで。1つ目が分けられないときだけ50分まで許す。 */
 const OPTIONAL_MINUTES = 25;
@@ -22,58 +25,86 @@ function finished(blocks: Placed[], action: ActionWork) {
   return blocks.some(b => b.actionId === action.id && !b.part.more);
 }
 
+function waitingFor(blocks: Placed[], action: ActionWork) {
+  return action.after?.some(id => !blocks.some(b => b.taskId === action.taskId && b.actionId === id && !b.part.more));
+}
+
 function remaining(blocks: Placed[], action: ActionWork) {
   return action.minutes - blocks.reduce((sum, b) => sum + (b.actionId === action.id ? duration(b) : 0), 0);
 }
 
 function hasWindow(input: EngineInput, task: EngineTask, action: ActionWork, days: Workday[]) {
+  if (days[0] && days[0].start >= cutoff(task)) return false;
   const request = { task, action, budget: action.minutes, must: true, harder: false, firstFit: true };
   const minimum = minimumPiece(action);
-  return days.some(day => day.free.some(w => duration(w) >= minimum) && selectBlock(input, day, [], request));
+  return days.some(day => (day.capacity.source === "legacy" || roomForAction(day.limits, action) >= minimum)
+    && day.free.some(w => duration(w) >= minimum) && selectBlock(input, day, [], request));
 }
 
-function lastWindowMinutes({ input, days, blocks }: Schedule, task: EngineTask) {
+function prefixBeforeTomorrow(schedule: Schedule, task: EngineTask, action: ActionWork, prefix: number) {
+  const { days, input, blocks } = schedule;
+  const tomorrow = days.future[0];
+  if (!tomorrow || action.splittable || action.minutes <= RUN_MINUTES || days.today.capacity.source === "legacy"
+    || prefix <= 0 || roomForAction(tomorrow.limits, action) < action.minutes) return 0;
+  if (hasWindow(input, task, action, days.future.slice(1))) return 0;
+  const last = selectBlock({ ...input, now: tomorrow.start, ease: {} }, tomorrow, [], {
+    task, action, budget: action.minutes, must: true, harder: false, latestFit: true,
+  });
+  if (!last) return 0;
+  const free = tomorrow.free.reduce((sum, w) => sum + Math.max(0, Math.min(w.end, last.start - BREAK) - w.start), 0);
+  const room = Math.floor(Math.min(free / MINUTE, tomorrow.limits.total - action.minutes));
+  if (!action.after) return Math.max(0, prefix - room);
+  const prior = ancestors(task, action.after);
+  const work = task.actions.reduce((sum, a) => sum + (prior.has(a.id) ? remaining(blocks, a) : 0), 0);
+  return Math.max(0, work - room);
+}
+
+function lastWindowMinutes(schedule: Schedule, task: EngineTask) {
+  const { input, days, blocks } = schedule;
   let prefix = 0, required = 0;
+  const last: string[] = [];
   for (const action of task.actions) {
     const left = remaining(blocks, action);
     if (left <= 0) continue;
     prefix += left;
-    const pending = left === action.minutes ? action : { ...action, minutes: left };
-    if (!hasWindow(input, task, pending, days.hopeful) && hasWindow(input, task, pending, [days.today])) required = prefix;
+    const pending = left === action.minutes ? action : { ...action, minutes: left, continued: true };
+    if (!hasWindow(input, task, pending, days.hopeful) && hasWindow(input, task, pending, [days.today])) {
+      if (action.after) last.push(action.id);
+      else required = prefix;
+    } else required = Math.max(required, prefixBeforeTomorrow(schedule, task, pending, prefix - left));
+  }
+  if (last.length) {
+    const needed = ancestors(task, last);
+    return Math.max(required, task.actions.reduce((sum, a) => sum + (needed.has(a.id) ? remaining(blocks, a) : 0), 0));
   }
   return required;
 }
 
-function extendRun(schedule: Schedule, action: ActionWork, block: Placed) {
+function extendRun(schedule: Schedule, action: PendingAction, block: Placed) {
   if (block.agreed || block.starter || block.part.index === 1) return false;
   const { blocks, days, input } = schedule;
   const index = blocks.findIndex(b => b.actionId === action.id && b.end === block.start);
   const prior = blocks[index];
   if (!prior || prior.agreed || prior.starter || prior.start < (input.ease.lighterUntil ?? -Infinity)) return false;
-  if (prior.part.index === 1 && action.demand.emotional === 3) return false;
+  if (!action.continued && prior.part.index === 1 && action.demand.emotional === 3) return false;
   if (days.today.bands.some(b => b.start < block.end && prior.start < b.end && b.band < block.need)) return false;
   if (prior.reasons.some(r => r.kind === "suits_time" || r.kind === "suits_place")) return false;
   blocks[index] = { ...prior, end: block.end, part: { ...prior.part, more: block.part.more } };
   return true;
 }
 
-type Minutes = ReturnType<typeof spent>;
-
 function roomFor({ input, days: { today }, blocks }: Schedule, action: ActionWork, later?: Minutes) {
-  const used = spent(blocks);
-  const total = today.limit - input.doneMinutesToday - used.total - (later?.total ?? 0);
-  const heavy = today.heavyLimit - input.doneHeavyMinutesToday - used.heavy - (later?.heavy ?? 0);
-  return needOf(action) === 3 ? Math.min(total, heavy) : total;
+  return roomForAction(remainingBudget(input, today.limits, blocks, later), action);
 }
 
 function place(schedule: Schedule, request: Omit<Request, "harder" | "lighterThan">) {
   const { input, days: { today }, blocks, conflicts, lighterThan } = schedule;
   const { action, task, must } = request;
-  if (conflicts.some(c => c.actionId === action.id)) return;
+  if (waitingFor(blocks, action) || conflicts.some(c => c.actionId === action.id)) return;
   const need = needOf(action);
   const room = roomFor(schedule, action);
-  const allowance = must && dueSoon(task, input.now) ? Math.max(room, request.budget) : room;
-  const budget = Math.min(request.budget, allowance);
+  const urgent = today.capacity.source === "legacy" && must && dueSoon(task, input.now);
+  const budget = urgent ? request.budget : Math.min(request.budget, room);
   if (budget <= 0) return;
   const harder = need === 1 && input.tasks.some(t => t.actions.some(a => needOf(a) > 1 && !finished(blocks, a)));
   const block = selectBlock(input, today, blocks, { ...request, budget, harder, lighterThan });
@@ -89,7 +120,9 @@ function reserve(schedule: Schedule, fixed: EngineInput["agreed"][number], must:
   const { input, blocks } = schedule;
   const task = input.tasks.find(t => t.actions.some(a => a.id === fixed.actionId));
   if (!task) return;
+  const needed = task.actions[0]?.after ? ancestors(task, [fixed.actionId]) : undefined;
   for (const action of task.actions) {
+    if (needed && !needed.has(action.id)) continue;
     if (action.id === fixed.actionId) {
       return place(schedule, { task, action, must: must >= fixed.minutes, budget: fixed.minutes, fixed });
     }
@@ -107,11 +140,11 @@ function agreements(schedule: Schedule) {
   const { input, days } = schedule;
   if (!input.agreed.length) return;
   const required = deadlines(input, days, []);
-  const ordered = [...input.agreed].sort((a, b) => a.start - b.start || a.actionId.localeCompare(b.actionId));
+  const ordered = [...input.agreed].sort((a, b) => a.start - b.start || comparePlanIds(a.actionId, b.actionId));
   for (const fixed of ordered) {
     const draft = { ...schedule, blocks: [...schedule.blocks] };
     const row = required.find(d => d.task.actions.some(a => a.id === fixed.actionId));
-    const prior = spent(draft.blocks.filter(b => b.taskId === row?.task.id)).total;
+    const prior = spent(draft.blocks.filter(b => b.taskId === row?.task.id));
     if (reserve(draft, fixed, (row?.must ?? 0) - prior)) schedule.blocks = draft.blocks;
     else schedule.conflicts.push({ actionId: fixed.actionId, start: fixed.start });
   }
@@ -119,8 +152,13 @@ function agreements(schedule: Schedule) {
 
 type FillMode = { must: true; later: Minutes } | { must: false; reduced?: boolean };
 
+function remainingTime({ input, days: { today } }: Schedule, blocks: Placed[]) {
+  return today.capacity.source === "legacy" ? Infinity : today.limits.total - input.doneMinutesToday - spent(blocks);
+}
+
 function fill(schedule: Schedule, task: EngineTask, quota: number, mode: FillMode) {
   const { blocks } = schedule;
+  if (quota <= 0 || remainingTime(schedule, blocks) <= 0) return 0;
   const { must } = mode;
   let added = 0;
   for (const action of task.actions) {
@@ -135,7 +173,10 @@ function fill(schedule: Schedule, task: EngineTask, quota: number, mode: FillMod
         && (!must || roomFor(schedule, action, mode.later) >= left)) budget = left;
       const comfortable = task.dueAt === null || (!must && mode.reduced && (schedule.days.today.short || left > SHORT_ACTION));
       const block = place(schedule, { task, action, must, budget, comfortable });
-      if (!block) return added;
+      if (!block) {
+        if (action.after) break;
+        return added;
+      }
       added += duration(block);
     }
     if (added >= quota) break;
@@ -144,55 +185,55 @@ function fill(schedule: Schedule, task: EngineTask, quota: number, mode: FillMod
 }
 
 function allocation({ task, must }: Deadline, { input, days, blocks, conflicts, lighterThan }: Schedule) {
-  let total = 0, heavy = 0, shortest = Infinity, longest = 0, earliest = input.now;
+  const reserved = emptyMinutes();
+  let shortest = Infinity, longest = 0, earliest = input.now;
   if (must > 0 && cutoff(task) > input.now) {
     for (const action of task.actions) {
       const left = remaining(blocks, action);
       if (left <= 0) continue;
       const minimum = minimumPiece(action, left);
-      const minutes = Math.min(left, must - total);
+      const minutes = Math.min(left, must - reserved.total);
       if (minutes < minimum || conflicts.some(c => c.actionId === action.id)) break;
       const slot = selectBlock(input, days.today, blocks, {
         task, action, budget: minutes, must: true, harder: false, firstFit: true, lighterThan,
       });
       if (!slot) break;
-      if (total === 0) earliest = slot.start;
-      total += minutes;
-      if (needOf(action) === 3) heavy += minutes;
+      if (reserved.total === 0) earliest = slot.start;
+      addWork(reserved, action, minutes, days.today.capacity.source === "legacy");
       shortest = Math.min(shortest, minimum);
       longest = Math.max(longest, minimum);
-      if (total >= must) break;
+      if (reserved.total >= must) break;
     }
   }
-  return { task, must, total, heavy, shortest, longest, earliest, added: 0 };
+  return { task, must, ...reserved, shortest, longest, earliest, added: 0 };
 }
 
 type Allocation = ReturnType<typeof allocation>;
 
-function withLater(rows: Allocation[], after: Minutes = { total: 0, heavy: 0 }) {
-  let { total, heavy } = after;
-  for (const row of rows) {
-    total += row.total;
-    heavy += row.heavy;
-  }
-  return rows.map(row => {
-    total -= row.total;
-    heavy -= row.heavy;
-    return { row, later: { total, heavy } };
-  });
+function withLater(rows: Allocation[], after: Minutes = emptyMinutes()) {
+  const later = { ...after };
+  return [...rows].reverse().map(row => {
+    const reserved = { row, later: { ...later } };
+    later.total += row.total;
+    later.cognitive += row.cognitive;
+    later.physical += row.physical;
+    return reserved;
+  }).reverse();
 }
 
 function rebalance(schedule: Schedule, fixed: Placed[], earlier: Allocation[], current: Allocation, after: Minutes) {
   const requiredGap = (row: Allocation) => row === current ? row.longest : row.shortest;
   const priority = (a: Allocation, b: Allocation) => requiredGap(b) - requiredGap(a) || b.earliest - a.earliest;
   if (!earlier.some(row => priority(current, row) < 0)) return;
-  let minutes = Math.max(current.shortest, current.added + 1), longest = Math.max(RUN_MINUTES, current.longest);
+  let keep = 0, longest = Math.max(RUN_MINUTES, current.longest);
   let separateRuns = Number(current.shortest > RUN_MINUTES / 2);
   for (const row of earlier) {
-    minutes += Math.min(row.must, row.added);
+    keep += Math.min(row.must, row.added);
     longest = Math.max(longest, row.longest);
     if (row.shortest > RUN_MINUTES / 2) separateRuns++;
   }
+  if (keep + current.added >= remainingTime(schedule, fixed)) return;
+  const minutes = keep + Math.max(current.shortest, current.added + 1);
   const from = workFrom(schedule.input), until = cutoff(current.task);
   if (minutes * MINUTE + Math.max(0, separateRuns - 1) * BREAK > until - from) return;
   if (latestWorkStart(schedule.days.today.free, until, minutes, longest) < from) return;
@@ -219,7 +260,21 @@ function placeRequired(schedule: Schedule, fixed: Placed[], due: Deadline[]) {
   return rows;
 }
 
-export function placeDay(input: EngineInput, days: PlanningDays, lighterThan?: Placed) {
+function prioritizeBranches(source: EngineInput, days: PlanningDays, task: EngineTask) {
+  if (!task.actions.some(a => a.after)) return task;
+  const scarce = scarceLoads(task, days);
+  const available = remainingBudget(source, days.today.limits, []);
+  return orderedTask(task, action => {
+    if (roomForAction(available, action) < minimumPiece(action) || !hasWindow(source, task, action, [days.today])) return 3;
+    if (!hasWindow(source, task, action, days.hopeful)) return 0;
+    if ((scarce.cognitive && action.demand.cognitive === 3) || (scarce.physical && action.demand.physical === 3)) return 1;
+    return 2;
+  });
+}
+
+export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: Placed) {
+  const tasks = source.tasks.map(task => prioritizeBranches(source, days, task));
+  const input = { ...source, tasks };
   const schedule: Schedule = { input, days, lighterThan, blocks: [], conflicts: [] };
   agreements(schedule);
   const fixed = [...schedule.blocks];
@@ -227,7 +282,19 @@ export function placeDay(input: EngineInput, days: PlanningDays, lighterThan?: P
   const undated = input.undatedToday?.minutes ?? 0;
   const shares = { near: 0, flexible: -Math.max(0, input.doneMinutesToday - undated) };
   const placed = placeRequired(schedule, fixed, due);
-  for (const [i, d] of due.entries()) shares[d.pace] += d.share - (placed[i]?.added ?? 0);
+  const target = input.targetToday;
+  if (target && !target.step) {
+    const row = placed.find(d => d.task.id === target.taskId);
+    const booked = spent(schedule.blocks.filter(b => b.taskId === target.taskId));
+    if (row && target.minutes > booked) row.added += fill(schedule, row.task, target.minutes - booked, { must: false });
+  }
+  for (const [i, d] of due.entries()) {
+    const row = placed[i];
+    if (row && d.advance > d.must && d.advance > row.added) {
+      row.added += fill(schedule, d.task, d.advance - row.added, { must: false });
+    }
+    shares[d.pace] += d.share - (row?.added ?? 0);
+  }
   for (const [i, d] of due.entries()) {
     const done = placed[i]?.added ?? 0;
     let quota = d.target - done;
@@ -242,11 +309,23 @@ export function placeDay(input: EngineInput, days: PlanningDays, lighterThan?: P
     shares[d.pace] -= fill(schedule, d.task, quota, { must: false, reduced });
   }
   const optionalIDs = new Set(input.tasks.filter(t => t.dueAt === null).map(t => t.id));
-  const booked = spent(fixed.filter(b => optionalIDs.has(b.taskId))).total;
+  const booked = spent(fixed.filter(b => optionalIDs.has(b.taskId)));
   let optional = input.undatedToday?.completedWithoutTimer ? 0 : OPTIONAL_MINUTES - undated - booked;
   for (const task of input.tasks) {
     if (optional <= 0) break;
     if (task.dueAt === null) optional -= fill(schedule, task, optional, { must: false });
+  }
+  if (target?.step) {
+    const { step } = target;
+    const task = input.tasks.find(t => t.id === target.taskId);
+    const action = task?.actions.find(a => a.id === step.actionId);
+    const budget = target.minutes - spent(schedule.blocks.filter(b => b.taskId === target.taskId));
+    if (task && action && budget > 0) {
+      const free = days.today.free.map(w => ({ start: Math.max(w.start, step.start), end: Math.min(w.end, step.end) }))
+        .filter(w => w.start < w.end);
+      const today = { ...days.today, free };
+      place({ ...schedule, days: { ...days, today } }, { task, action, budget, must: false });
+    }
   }
   return { ...schedule, fixed, due };
 }
@@ -267,7 +346,7 @@ export function heldActions(plan: Placement) {
       if (finished(plan.blocks, action)) continue;
       if (!plan.blocks.some(b => b.actionId === action.id)) {
         const declined = plan.input.declined.some(d => d.actionId === action.id && d.until > plan.input.now);
-        const why = waiting ? "waits_previous" : declined ? "declined"
+        const why = (waitingFor(plan.blocks, action) ?? waiting) ? "waits_previous" : declined ? "declined"
           : needsBreakdown(plan, task, action) ? "needs_breakdown" : "no_room";
         held.push({ taskId: task.id, actionId: action.id, why });
       }

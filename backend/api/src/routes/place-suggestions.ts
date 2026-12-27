@@ -2,16 +2,16 @@ import { planDateFor } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
-import { loadEffortRatios } from "../action-works";
+import { loadEffortRatios } from "../tasks/action-works";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
-import { placeKind } from "../memory-context";
-import { loadPlacementHabit } from "../placements";
-import { suggestHere, type OpenFocus, type PastPrompt } from "../place-suggestion";
-import { placementPreferences } from "./memories";
-import { placeTag } from "./plan";
-import { loadProfile } from "./profile";
-import { listTasks } from "./tasks";
+import { placeKind } from "../memory/memory-context";
+import { loadPlacementHabit } from "../planning/placements";
+import { suggestHere, type OpenFocus, type PastPrompt } from "../planning/place-suggestion";
+import { contextFor } from "../memory/memory-search";
+import { placeTag } from "../planning/day-input";
+import { loadProfile } from "../profile-data";
+import { listTasks } from "../tasks/task-data";
 
 const instant = z.iso.datetime({ offset: true });
 const HISTORY_MS = 36 * 60 * 60_000;
@@ -51,7 +51,7 @@ export const placeSuggestions = new Hono<AppEnv>()
     const [profile, tasks, preferences, habit, history, focus, ratios] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       listTasks(db, "status=eq.open"),
-      placementPreferences(db),
+      contextFor(db, { purpose: "plan" }),
       loadPlacementHabit(db, now, timeZone),
       db.selectAll("fm_place_prompts", "select=created_at,plan_date,trigger,place_kind,task_id,node_id,response"
         + `&created_at=gte.${since}&order=created_at.desc`, promptRow),

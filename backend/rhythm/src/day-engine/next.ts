@@ -1,3 +1,4 @@
+import { model } from "../capacity/model.js";
 import { MINUTE } from "../time.js";
 import { workFrom } from "./bands.js";
 import type { Placement } from "./placement.js";
@@ -14,5 +15,5 @@ export function nextFor({ input, days, blocks }: Placement): Next {
     const declined = input.declined.some(d => d.actionId === first.actionId && d.until > now);
     return { kind: !declined && first.start <= now + 5 * MINUTE ? "start" : "wait", block: first };
   }
-  return { kind: now >= days.today.windDown - 30 * MINUTE ? "wind_down" : "clear" };
+  return { kind: now >= days.today.windDown - model.day.windDownBuffer * MINUTE ? "wind_down" : "clear" };
 }

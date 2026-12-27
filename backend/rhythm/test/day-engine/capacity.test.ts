@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { legacyCapacity } from "../../src/index.js";
 import { planningDays } from "../../src/day-engine/bands.js";
 import { pieceFor, type PieceRequest } from "../../src/day-engine/piece.js";
 import { action, at, day, input } from "./fixtures.js";
@@ -19,28 +20,31 @@ it("活動前と寝る準備以降は休み、計画日は朝4時に切り替わ
 
 it("疲れた直後の90分を低以下にし、今日の調整を明日の見積もりに持ち越さない", () => {
   const { today, future } = planningDays(input({
-    now: at(10), days: [day(), day(1)], ease: { tiredAt: at(10), recoveryLow: true },
+    now: at(10), days: [day(0, { capacity: legacyCapacity({ rest: "usual", recoveryLow: true, ease: true }) }), day(1)],
+    ease: { tiredAt: at(10) },
   }));
-  expect(today.limit).toBe(216);
+  expect(today.limits.total).toBe(216);
   expect(today.bands.find(s => s.start <= at(10) && s.end > at(10))).toMatchObject({ band: 1, end: at(11, 30) });
-  expect(future[0]).toMatchObject({ rest: "unknown", limit: 225, heavyLimit: 135 });
-  expect(future[0]?.bands.some(s => s.band === 3)).toBe(false);
+  expect(future[0]).toMatchObject({ limits: { total: 225, cognitive: 135, physical: 135 } });
+  expect(future[0]?.bands).toContainEqual({ start: at(8, 30, 1), end: at(12, 30, 1), band: 3 });
 });
 
 it("抑える日に疲れたと答えても0.8倍は1回。90分後は帯の制限だけを外す", () => {
-  const { today } = planningDays(input({ now: at(9), ease: { easeToday: true, tiredAt: at(9) } }));
-  expect(today.limit).toBe(240);
+  const { today } = planningDays(input({
+    now: at(9), days: [day(0, { capacity: legacyCapacity({ rest: "usual", ease: true }) })], ease: { tiredAt: at(9) },
+  }));
+  expect(today.limits.total).toBe(240);
   expect(today.bands.find(s => s.start === at(9))).toMatchObject({ band: 1, end: at(10, 30) });
   expect(today.bands.find(s => s.start === at(10, 30))?.band).toBe(2);
 });
 
 it("短い日が続いていても端末が短めと判定した日には高を出さず、補正の下限は0.45", () => {
-  const short = planningDays(input({ days: [day(0, { rest: "short" })] })).today;
+  const short = planningDays(input({ days: [day(0, { capacity: legacyCapacity({ rest: "short" }) })] })).today;
   expect(short.bands.every(s => s.band <= 2)).toBe(true);
   const low = planningDays(input({
-    days: [day(0, { rest: "very_short" })], ease: { recoveryLow: true, easeToday: true },
+    days: [day(0, { capacity: legacyCapacity({ rest: "very_short", recoveryLow: true, ease: true }) })],
   })).today;
-  expect(low.limit).toBe(135);
+  expect(low.limits.total).toBe(135);
 });
 
 const request: PieceRequest = {

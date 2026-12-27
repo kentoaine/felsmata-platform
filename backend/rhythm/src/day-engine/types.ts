@@ -1,18 +1,23 @@
 import type { ActionPlace, ActionWork, Demand } from "../action-work.js";
+import type { Capacity } from "../capacity/index.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import type { PlacementHabit } from "../placement-habit.js";
 
 export type Band = 0 | Demand;
-export type Rest = "usual" | "short" | "very_short" | "unknown";
 
 export interface DayWindow {
   date: string;
   free: FreeWindow[];
   freeMinutes: number;
   windDown: number;
+  bedtime?: number;
   dayStart: number;
-  rest: Rest;
+  capacity: Capacity;
+  agreed?: EngineInput["agreed"];
+  times?: EngineInput["times"];
 }
+
+export type PendingAction = ActionWork & { continued?: boolean };
 
 export interface EngineTask {
   id: string;
@@ -20,7 +25,8 @@ export interface EngineTask {
   workUntil?: number;
   notBefore?: number;
   horizonComplete?: boolean;
-  actions: ActionWork[];
+  teamLinked?: boolean;
+  actions: PendingAction[];
 }
 
 export interface EngineInput {
@@ -29,10 +35,13 @@ export interface EngineInput {
   date: string;
   days: DayWindow[];
   tasks: EngineTask[];
+  targetToday?: { taskId: string; minutes: number; step?: FreeWindow & { actionId: string } };
+  calendarChecked?: boolean;
+  preparationAllowed?: boolean;
   agreed: { actionId: string; start: number; minutes: number; startOnly?: boolean }[];
   places?: (FreeWindow & { kind: ActionPlace | "other" })[];
   doneMinutesToday: number;
-  doneHeavyMinutesToday: number;
+  doneHeavyMinutesToday: { cognitive: number; physical: number };
   undatedToday?: PlacementHabit["undatedToday"];
   times: Partial<Record<Demand, {
     suits: (FreeWindow & { source?: "time" | "place" })[];
@@ -40,7 +49,7 @@ export interface EngineInput {
     tendencies?: (FreeWindow & { source: "time" | "place"; weight: number })[];
   }>>;
   declined: { actionId: string; until: number }[];
-  ease: { tiredAt?: number; easeToday?: boolean; recoveryLow?: boolean; lighterUntil?: number };
+  ease: { tiredAt?: number; lighterUntil?: number };
   horizonComplete: boolean;
 }
 
@@ -78,7 +87,32 @@ export interface Outlook {
   remedies: Remedy[];
 }
 
+/** 締切が同じタスクの優先順は入力順。予定日と中間期限は工程の完了日で、分割した作業はそれ以前に始める。未完なら予定日は null。
+ * タスクに不足があれば全工程の余裕は0日。期限は予定日、未完の工程は作業期限とする。 */
+export interface Milestone {
+  taskId: string;
+  goalId: string;
+  plannedDay: string | null;
+  latestDay: string;
+  slackDays: number;
+}
+
+type Adjustment =
+  | { kind: "earlier"; minutesToday: number }
+  | { kind: "place"; toPlace: string; minutesToday: number }
+  | { kind: "scope"; dropIds: string[] }
+  | { kind: "deadline"; extendDays: number }
+  | { kind: "prep" | "split" | "move" | "team" };
+
+export type Alternative = Adjustment & { taskId: string; resolves: boolean; shortageAfter: number };
+export type PlanChange = { taskId: string } & (Adjustment | { kind: "decline"; actionId?: string; until?: number });
+
 export interface DayDecision {
+  capacity: Capacity;
+  milestones: Milestone[];
+  alternatives: Alternative[];
+  /** 探索の上限に達したときだけ、途中のタスクと未探索のタスクを締切順・同点は入力順で返す。 */
+  incompleteAlternativeTaskIds?: string[];
   blocks: Placed[];
   next: Next;
   bands: (FreeWindow & { band: Band })[];
@@ -89,4 +123,9 @@ export interface DayDecision {
   breakdownSuggestions?: { taskId: string; actionId: string }[];
   limitMinutes: number;
   usedMinutes: number;
+}
+
+export interface Projection {
+  decision: DayDecision;
+  futureDecisions: readonly DayDecision[];
 }

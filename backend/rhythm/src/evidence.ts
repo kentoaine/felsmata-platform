@@ -2,10 +2,75 @@ import type { EvidenceKey } from "./types.js";
 
 // 提案の根拠となる文献。
 export const EVIDENCE: Record<EvidenceKey, { citation: string; url: string; claim: string }> = {
+  plews2013: {
+    citation: "Plews et al. 2013",
+    url: "https://pubmed.ncbi.nlm.nih.gov/23852425/",
+    claim: "持久系選手のHRVの解釈では平均化や個人差に注意が必要。単日の値で作業量を決める根拠にはしない。",
+  },
+  saw2016: {
+    citation: "Saw et al. 2016",
+    url: "https://pubmed.ncbi.nlm.nih.gov/26423706/",
+    claim: "競技者の練習負荷の変化を本人の申告が捉えた研究のレビュー。日常の作業量への換算は未検証。",
+  },
+  banks2010: {
+    citation: "Banks et al. 2010",
+    url: "https://pubmed.ncbi.nlm.nih.gov/20815182/",
+    claim: "実験で睡眠を5夜続けて制限した後、1夜の回復睡眠では注意課題の成績が戻りきらなかった。",
+  },
+  lowe2017: {
+    citation: "Lowe et al. 2017",
+    url: "https://pubmed.ncbi.nlm.nih.gov/28757454/",
+    claim: "睡眠制限の実験をまとめた分析で、持続注意や実行機能など課題ごとに成績の変化量が異なった。",
+  },
+  limDinges2010: {
+    citation: "Lim & Dinges 2010",
+    url: "https://pubmed.ncbi.nlm.nih.gov/20438143/",
+    claim: "短期の断眠実験をまとめた分析で、単純な注意課題の見落としは増え、推論の正確さには有意差がなかった。部分的な睡眠不足を作業量に換算する倍率は製品の初期値。",
+  },
+  vanDongen2004: {
+    citation: "Van Dongen et al. 2004",
+    url: "https://pubmed.ncbi.nlm.nih.gov/15164894/",
+    claim: "同じ参加者で断眠実験を繰り返すと、成績の変化に一貫した個人差がみられた。",
+  },
+  buchheit2014: {
+    citation: "Buchheit 2014",
+    url: "https://pubmed.ncbi.nlm.nih.gov/24578692/",
+    claim: "心拍指標は測定誤差や個人内の変化幅を考慮し、本人の申告などと合わせて解釈する。",
+  },
+  altini2021: {
+    citation: "Altini & Plews 2021",
+    url: "https://pubmed.ncbi.nlm.nih.gov/34883936/",
+    claim: "日常のさまざまな状況で安静時心拍とHRVに変化がみられた。数値から原因は特定できない。",
+  },
+  cohen2010: {
+    citation: "Cohen et al. 2010",
+    url: "https://pubmed.ncbi.nlm.nih.gov/20371466/",
+    claim: "長時間の覚醒を繰り返す実験で、睡眠不足が続くと夜間の課題成績の低下が大きかった。",
+  },
+  hilditchMcHill2019: {
+    citation: "Hilditch & McHill 2019",
+    url: "https://pubmed.ncbi.nlm.nih.gov/31692489/",
+    claim: "起床直後の認知課題の成績低下は、前の睡眠不足や起床時刻によって大きくなることがあるとした総説。作業量を抑える時間帯と倍率は製品の初期値。",
+  },
+  monk2005: {
+    citation: "Monk 2005",
+    url: "https://pubmed.ncbi.nlm.nih.gov/15892914/",
+    claim: "昼食をとらなくても午後に課題の成績が下がることがあるとした総説。人や指標によって異なり、作業量を抑える時間帯と倍率は製品の初期値。",
+  },
+  albulescu2022: {
+    citation: "Albulescu et al. 2022",
+    url: "https://pubmed.ncbi.nlm.nih.gov/36044424/",
+    claim: "小休憩の研究をまとめた分析で、活力と疲労には小さな改善がみられたが、作業成績全体には有意差がなかった。負荷の高い作業後の休憩を10分とするのは製品の初期値。",
+  },
   watson2015: {
     citation: "Watson et al. 2015（AASM・SRS 合同声明）",
-    url: "https://www.aasm.org/resources/pdf/adultsleepdurationconsensus.pdf",
-    claim: "成人は定期的に7時間以上の睡眠を。6時間以下は不十分。",
+    url: "https://pubmed.ncbi.nlm.nih.gov/26039963/",
+    claim: "成人の睡眠時間の一般的な目安は、定期的に1晩7時間以上。",
+  },
+  hirshkowitz2015: {
+    citation: "Hirshkowitz et al. 2015",
+    url: "https://pubmed.ncbi.nlm.nih.gov/29073412/",
+    claim: "専門家委員会が示した睡眠時間の目安は若年成人と成人で7〜9時間、高齢者で7〜8時間。必要量には個人差があり、記録が少ないときの7.5時間は製品の初期値。",
   },
   vanDongen2003: {
     citation: "Van Dongen et al. 2003",

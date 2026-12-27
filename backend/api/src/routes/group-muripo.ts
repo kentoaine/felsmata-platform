@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { groupParam, one, validate } from "../group-http";
+import { groupParam, one, validate } from "../groups/group-http";
 import { HttpError } from "../http";
-import { draftInput, makeMuripoDraft } from "../muripo";
-import { consentChange, currentConsents, muripoConsent } from "../muripo-consent";
+import { draftInput, makeMuripoDraft } from "../groups/muripo";
+import { consentChange, currentConsents, muripoConsent } from "../groups/muripo-consent";
 
 const columns = Object.keys(muripoConsent.shape).join(",");
 const meetingParam = groupParam.extend({ meetingId: z.uuid() });

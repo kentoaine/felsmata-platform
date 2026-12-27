@@ -150,7 +150,14 @@ struct SampleTasks {
         unfinished[rows.remove(at: index).id] = nil
     }
 
-    mutating func decompose(at index: Int) { Self.decompose(&rows[index]) }
+    mutating func decompose(at index: Int, assumptions: [String]? = nil) {
+        Self.decompose(&rows[index])
+        guard let assumptions, let first = assumptions.first else { return }
+        rows[index].brief?.assumptions = assumptions
+        if let action = rows[index].fmTaskNodes?.firstIndex(where: { $0.isAction && !$0.done && $0.origin != "user" }) {
+            rows[index].fmTaskNodes?[action].title = "「\(first)」に合わせて構成を決める"
+        }
+    }
 
     mutating func answer(_ id: UUID, at index: Int, option: Int?, dismiss: Bool?) throws {
         var task = rows[index]
@@ -232,7 +239,10 @@ struct SampleTasks {
                 for (rank, j) in siblings.enumerated() { nodes[j].position = rank }
             }
             if nodes[i] != original { nodes[i].origin = "user" }
-            if let requested = patch.prepRequested { nodes[i].prepRequested = requested }
+            if let requested = patch.prepRequested {
+                nodes[i].prepRequested = requested
+                nodes[i].prepStatus = requested ? "requested" : nil
+            }
             if let done = patch.done {
                 nodes[i].doneAt = done ? nodes[i].doneAt ?? now : nil
                 let allDone = nodes.filter(\.isAction).allSatisfy(\.done)

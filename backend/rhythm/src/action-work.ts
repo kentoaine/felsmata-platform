@@ -15,10 +15,15 @@ export type ActionPlace = typeof ACTION_PLACES[number];
 
 export interface ActionDemand { cognitive: Demand; physical: Demand; emotional: Demand }
 
-/** 行動1個の大きさ。必要な余力は cognitive と physical の大きい方、emotional は始めにくさ。 */
+/** 行動1個の大きさ。頭と体の負荷を別々に数え、emotional は始めにくさを表す。 */
 export interface ActionWork {
   id: string;
   taskId: string;
+  goalId: string | null;
+  /** 省略時は木で先にある行動を待つ。空配列なら独立して始められる。 */
+  after?: string[];
+  skippable: boolean;
+  needs?: string[];
   title: string;
   order: number;
   /** かかる分数の中央値。 */

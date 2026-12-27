@@ -9,14 +9,16 @@ extension Data {
 @MainActor @Observable
 final class DeviceRegistration {
     enum Channel: String { case voip, push }
-    private let path: String
+    private let channel: Channel
+    private var path: String { "/v1/devices/\(channel.rawValue)" }
     private(set) var state = PushRegistration.unregistered
     @ObservationIgnored private var token: String?
+    @ObservationIgnored private var deviceID: UUID?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pending: (generation: Int, task: Task<Void, Never>)?
 
     init(_ channel: Channel) {
-        path = "/v1/devices/\(channel.rawValue)"
+        self.channel = channel
     }
 
     func reset() {
@@ -38,13 +40,29 @@ final class DeviceRegistration {
         }
     }
 
+    private func voipDeviceID(for store: Store?) -> UUID? {
+        guard channel == .voip, let store, store.sharesCallPlan else { return nil }
+        return store.callPrompts.deviceId
+    }
+
     func register(store: Store?, environment: PushEnvironment, serverDevice: Bool? = nil) -> Task<Void, Never>? {
+        let id = voipDeviceID(for: store)
+        if deviceID != id {
+            deviceID = id
+            reset()
+        }
         if let pending, pending.generation == generation { return pending.task }
         guard state.shouldSend(token: token, hasStore: store != nil, serverDevice: serverDevice),
               let token, let store else { return nil }
         return queue(onFailure: PushRegistration.failed) { [generation] in
             guard generation == self.generation else { return .unregistered }
-            try await store.api.send("PUT", self.path, PushDeviceInput(token: token, environment: environment))
+            if self.channel == .voip, store.callPrompts.intensity != nil, store.profile == nil {
+                try await store.loadProfileIfNeeded()
+            }
+            guard generation == self.generation, !store.schedulingStopped else { return .unregistered }
+            let id = self.voipDeviceID(for: store)
+            self.deviceID = id
+            try await store.api.send("PUT", self.path, PushDeviceInput(token: token, environment: environment, deviceId: id))
             return .registered(token: token, at: .now)
         }
     }

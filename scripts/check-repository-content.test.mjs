@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkOrigins, isPrivatePath } from "./check-repository-content.mjs";
+import { checkOrigins, isPrivatePath, missingLocalLinks } from "./check-repository-content.mjs";
+
+test("開発手順のリンク先をファイルとディレクトリの移動後にも確認する", () => {
+  const document = "apps/README.md";
+  const files = ["apps/web/src/tasks/Tasks.tsx", "backend/README.md", "backend/api/src/tasks/list.ts"];
+  const links = [
+    "[タスク](web/src/tasks/)", "[API](../backend/README.md#手順)", "[一覧](../backend/api/src/tasks/list.ts)",
+    "[目次](#目次)", "[外部](https://example.org/)", "`[例](example)`", "```\n[例](code)\n```",
+    "[移動前](web/src/Tasks.tsx)", "[大文字](web/src/Tasks/)", "[途中](web/src/task)", "[設定](web/.env)",
+  ];
+  assert.deepEqual(missingLocalLinks(document, links.join("\n"), files), [
+    "apps/README.md → web/src/Tasks.tsx",
+    "apps/README.md → web/src/Tasks/",
+    "apps/README.md → web/src/task",
+    "apps/README.md → web/.env",
+  ]);
+});
 
 test("開発手順、実行時の指示文、設定例とアプリ内の画像を許可する", () => {
   for (const path of [

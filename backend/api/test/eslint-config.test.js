@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { ESLint } from "eslint";
 import { globalIgnores } from "eslint/config";
 import { expect, it } from "vitest";
 import config from "../eslint.config.js";
@@ -53,6 +54,23 @@ it("API 全体でログの経路を固定する", () => {
 it("API の ESLint 設定をルートの1ファイルに限定する", () => {
   checkConfigFiles(apiRoot);
 });
+
+it("HTTP の組み立て以外でルートに依存すると lint が失敗する", async () => {
+  const eslint = new ESLint({ cwd: apiRoot });
+  for (const [filePath, dependency, blocked] of [
+    ["src/index.ts", "./routes/tasks", false],
+    ["src/routes/calls.ts", "./capture", false],
+    ["src/planning/today.ts", "../tasks/task-data", false],
+    ["src/profile-data.ts", "./routes/profile", true],
+    ["src/memory/ingestion.ts", "../routes/calls", true],
+    ["src/calls/review/items.ts", "../../routes/calls", true],
+  ]) {
+    const [result] = await eslint.lintText(`import "${dependency}";`, { filePath });
+    expect(result.fatalErrorCount, filePath).toBe(0);
+    const violations = result.messages.filter(message => message.ruleId === "no-restricted-imports");
+    expect(violations, filePath).toHaveLength(blocked ? 1 : 0);
+  }
+}, 60_000);
 
 it.each([
   "src/eslint.config.js",

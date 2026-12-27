@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { argv, stdout } from "node:process";
-import { embeddingCount, evaluateRanking, evaluationVectors, examples } from "./memory-evaluation";
+import { embeddingCount, evaluateRanking, evaluationVectors, examples } from "./memory/memory-evaluation";
 
 const mode = argv.at(-1);
 if (mode !== "embeddings" && mode !== "scores" && mode !== "report") throw new Error("embeddings / scores / report を指定してください");

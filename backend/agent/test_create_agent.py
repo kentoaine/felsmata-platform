@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import re
@@ -11,6 +12,8 @@ import create_agent
 
 WITH_PROMPT = ["--update", "sample", "--with-prompt"]
 EXPECTED_BACKUP = {"preference": "override", "order": ["gpt-6.1-sol", "gpt-6-luna"]}
+CUSTOM = {"FELSMATA_CALL_BRAIN_URL": "https://example.invalid/v1", "FELSMATA_CALL_BRAIN_SECRET_ID": "reference",
+          "FELSMATA_CALL_BRAIN_TOOL_ID": "checked"}
 
 
 class ToolAPI:
@@ -22,10 +25,23 @@ class ToolAPI:
         self.model = "gpt-6.1-terra"
         self.backup = EXPECTED_BACKUP
         self.calls = []
+        self.read_back = False
+        self.agents = []
+        self.secrets = {}
 
     def send(self, method, path, body, key):
         self.calls.append((method, path, body))
         url = urlsplit(path)
+        if method == "GET" and url.path == "agents":
+            return {"agents": self.agents, "has_more": False}
+        if method == "GET" and url.path == "secrets":
+            return {"secrets": [{"type": "stored", "secret_id": secret_id, "name": name}
+                                for secret_id, name in self.secrets.items()]}
+        if method == "POST" and path == "secrets":
+            self.secrets["stored"] = body["name"]
+            return {"type": "stored", "secret_id": "stored", "name": body["name"]}
+        if method == "PATCH" and path.startswith("secrets/"):
+            return {"type": "stored", "secret_id": path.split("/")[1], "name": body["name"]}
         if method == "GET" and url.path == "tools":
             name = parse_qs(url.query)["search"][0]
             return {"tools": [{"id": tool_id, "tool_config": config} for tool_id, config in self.tools.items()
@@ -41,6 +57,8 @@ class ToolAPI:
                 self.tools[tool_id] = body["tool_config"]
             return {"tool_config": self.tools[tool_id]}
         if method == "GET" and path == "agents/sample":
+            if self.read_back and self.saved:
+                return self.saved
             ids = [tool_id for tool_id in self.ids if not self.saved or tool_id != self.omit]
             prompt = {"llm": self.model, "tool_ids": ids}
             if self.backup is not None:
@@ -60,10 +78,10 @@ class AgentSettingsTests(unittest.TestCase):
     def setUp(self):
         self.api = ToolAPI()
 
-    def invoke(self, args):
+    def invoke(self, args, **env):
         with (
             patch.object(create_agent, "send", side_effect=self.api.send),
-            patch.object(create_agent.os, "environ", {"FELSMATA_AGENT_LLM": "other"}),
+            patch.object(create_agent.os, "environ", {"FELSMATA_AGENT_LLM": "other", **env}),
             patch.object(sys, "argv", ["create_agent.py", "--key-from-stdin", *args]),
             patch.object(sys, "stdin", io.StringIO("fixture\n")),
             patch.object(sys, "stdout", io.StringIO()) as output,
@@ -72,6 +90,219 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "sample\n")
         self.assertIn(("GET", "agents/sample", None), self.api.calls)
         return create_agent.agent_prompt(self.api.saved)
+
+    def test_old_clients_never_need_new_variables_or_a_custom_server(self):
+        prompt = self.invoke([], FELSMATA_CALL_BRAIN_URL="https://example.invalid/v1",
+                             FELSMATA_CALL_BRAIN_SECRET_ID="reference")
+        self.assertNotIn("custom_llm", prompt)
+        self.assertEqual(hashlib.sha256(prompt["prompt"].encode()).hexdigest(),
+                         "9ccc4522273d51c742f5803e60f295ba7a8caa834f277c8e10d87551bf5bde35")
+        self.assertNotIn("verified_plan_summary", prompt["prompt"])
+        self.assertNotIn("short_call_kind", prompt["prompt"])
+        self.assertNotIn("overrides", self.api.saved["platform_settings"])
+        self.assertNotIn("candidateId", self.api.tools["new-note_item"]["parameters"]["properties"])
+
+    def test_summary_agent_keeps_hosted_model_and_reads_the_checked_opening(self):
+        self.api.tools.update(create_agent.TOOLS)
+        for args in ([], WITH_PROMPT):
+            self.api.read_back = True
+            prompt = self.invoke([*args, "--summary"])
+            self.assertEqual(prompt["llm"], "gpt-6.1-terra")
+            self.assertNotIn("custom_llm", prompt)
+            for phrase in ("{{short_call_kind}}", "{{verified_plan_summary}}", "before_event", "action",
+                           "at_risk", "30〜45秒", "夜", "数字を変えず", "聞き直さない", "アプリの『今日』で確かめられるよ"):
+                self.assertIn(phrase, prompt["prompt"])
+            self.assertNotIn("案を送るね", prompt["prompt"])
+            self.check_variables()
+            self.assertFalse(any(method == "PATCH" and path.startswith("tools/") for method, path, _ in self.api.calls))
+
+    def check_variables(self):
+        agent = self.api.saved["conversation_config"]["agent"]
+        values = agent["dynamic_variables"]["dynamic_variable_placeholders"]
+        used = re.findall(r"{{(\w+)}}", agent["first_message"] + agent["prompt"]["prompt"])
+        self.assertTrue(set(used) <= values.keys())
+        self.assertEqual(values["verified_plan_summary"], "")
+        self.assertEqual(values["short_call_kind"], "")
+
+    def test_custom_llm_has_a_checked_fallback_and_separate_short_call_limits(self):
+        for args, short in (([], False), (WITH_PROMPT, True)):
+            self.api = ToolAPI()
+            self.api.read_back = True
+            self.api.tools = {"hosted": create_agent.NOTE_TOOL, "checked": create_agent.checked_note()}
+            if args:
+                self.api.agents = [{"agent_id": "sample", "name": create_agent.BRAIN_AGENTS[short]}]
+            prompt = self.invoke([*args, "--custom-llm"] + (["--short-call"] if short else []), **CUSTOM)
+            self.assertEqual(prompt["llm"], "custom-llm")
+            self.assertEqual(prompt["custom_llm"], {
+                "url": "https://example.invalid/v1", "api_type": "chat_completions",
+                "model_id": "felsmata", "api_key": {"secret_id": "reference"},
+            })
+            self.assertEqual(prompt["backup_llm_config"], {"preference": "override", "order": [
+                "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna",
+            ]})
+            self.assertEqual(prompt["cascade_timeout_seconds"], 4)
+            self.assertIn("end_call", prompt["built_in_tools"])
+            self.assertTrue(self.api.saved["platform_settings"]["overrides"]["custom_llm_extra_body"])
+            config = self.api.saved["conversation_config"]
+            self.assertEqual(config["conversation"]["max_duration_seconds"], 45 if short else 600)
+            if short:
+                self.assertLess(config["turn"]["silence_end_call_timeout"], 30)
+                self.assertLess(config["turn"]["turn_timeout"], 7)
+            for phrase in ("{{verified_plan_summary}}", "新しい時刻", "分数", "アプリの『今日』で確かめられるよ", "end_call"):
+                self.assertIn(phrase, prompt["prompt"])
+            self.assertNotIn("通知で送る", prompt["prompt"])
+            self.assertNotIn("{{memory}}", prompt["prompt"])
+            self.assertEqual(prompt["tool_ids"], ["checked"])
+            self.assertEqual(self.api.tools, {"hosted": create_agent.NOTE_TOOL, "checked": create_agent.checked_note()})
+            self.check_variables()
+
+    def test_incomplete_custom_configuration_never_contacts_the_service(self):
+        for args in (["--short-call"], ["--custom-llm"], ["--summary", "--custom-llm"],
+                     ["--update", "sample", "--custom-llm"]):
+            with self.assertRaises(SystemExit), patch.object(sys, "stderr", io.StringIO()):
+                self.invoke(args)
+        for url in ("http://example.invalid", "https://user@example.invalid", "https://example.invalid/?value=x"):
+            with self.assertRaises(SystemExit):
+                self.invoke(["--custom-llm"], **{**CUSTOM, "FELSMATA_CALL_BRAIN_URL": url})
+        for missing in CUSTOM:
+            with self.subTest(missing=missing), self.assertRaises(SystemExit):
+                self.invoke(["--custom-llm"], **{name: value for name, value in CUSTOM.items() if name != missing})
+        self.assertEqual(self.api.calls, [])
+
+    def test_custom_readback_rejects_a_missing_override_or_wrong_endpoint(self):
+        self.api.read_back = True
+        self.api.tools["checked"] = create_agent.checked_note()
+        self.invoke(["--custom-llm"], **CUSTOM)
+        server = create_agent.agent_prompt(self.api.saved)["custom_llm"]
+        mode = create_agent.Mode(custom=dict(server))
+        self.api.saved["platform_settings"]["overrides"]["custom_llm_extra_body"] = False
+        with self.assertRaises(SystemExit):
+            create_agent.check_settings(self.api.saved, mode=mode)
+        self.api.saved["platform_settings"]["overrides"]["custom_llm_extra_body"] = True
+        server["url"] = "https://wrong.invalid"
+        with self.assertRaises(SystemExit) as error:
+            create_agent.check_settings(self.api.saved, mode=mode)
+        self.assertNotIn("reference", str(error.exception))
+
+    def brain(self, args, stdin):
+        with (
+            patch.object(create_agent, "send", side_effect=self.api.send),
+            patch.object(sys, "argv", ["create_agent.py", "--key-from-stdin", *args]),
+            patch.object(sys, "stdin", io.StringIO(stdin)),
+            patch.object(sys, "stderr", io.StringIO()),
+            patch.object(sys, "stdout", io.StringIO()) as output,
+        ):
+            create_agent.main()
+        return output.getvalue()
+
+    def test_brain_plan_reports_what_exists_under_the_exact_names_without_writing(self):
+        names = ["FELSMATA 通話（felsmata-api） Custom LLM", "FELSMATA 通話（felsmata-api） 短い通話"]
+        self.api.agents = [{"agent_id": "other", "name": names[0] + " 旧"}, {"agent_id": "short", "name": names[1]}]
+        self.api.secrets = {"kept": "another", "stored": create_agent.BRAIN_ENTRY}
+        self.api.tools = {"hosted": create_agent.NOTE_TOOL, "checked": create_agent.checked_note()}
+        api = "https://api.elevenlabs.io/v1/convai/"
+        self.assertEqual(json.loads(self.brain(["--brain-plan"], "fixture\n")), {
+            "secret": {"name": create_agent.BRAIN_ENTRY, "id": "stored", "request": f"PATCH {api}secrets/stored"},
+            "tool": {"name": "note_item", "id": "checked", "request": None},
+            "agents": [{"name": names[0], "id": None, "request": f"POST {api}agents/create", "short": False},
+                       {"name": names[1], "id": "short", "request": f"PATCH {api}agents/short", "short": True}],
+        })
+        del self.api.tools["checked"]
+        self.assertEqual(json.loads(self.brain(["--brain-plan"], "fixture\n"))["tool"],
+                         {"name": "note_item", "id": None, "request": f"POST {api}tools"})
+        self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+        self.api.agents.append({"agent_id": "copy", "name": names[1]})
+        with self.assertRaisesRegex(SystemExit, "複数"):
+            self.brain(["--brain-plan"], "fixture\n")
+
+    def test_shared_value_reaches_only_the_entry_the_caller_expects_and_is_never_printed(self):
+        shared = "s" * 32
+        name = create_agent.BRAIN_ENTRY
+        self.assertEqual(self.brain(["--brain-secret"], f"fixture\n{shared}\n"), "stored\n")
+        self.assertEqual(self.brain(["--brain-secret", "--update", "stored"], f"fixture\n{shared}\n"), "stored\n")
+        self.assertEqual([call for call in self.api.calls if call[0] != "GET"], [
+            ("POST", "secrets", {"type": "new", "name": name, "value": shared}),
+            ("PATCH", "secrets/stored", {"type": "update", "name": name, "value": shared}),
+        ])
+        self.api.secrets["kept"] = "another"
+        self.api.calls.clear()
+        for args, stdin in (
+            (["--brain-secret"], f"fixture\n{shared}\n"),
+            (["--brain-secret", "--update", "kept"], f"fixture\n{shared}\n"),
+            (["--brain-secret", "--update", "stored"], "fixture\nshort-value\n"),
+            (["--brain-secret", "--update", "stored"], "fixture\n"),
+            (["--brain-secret", "--custom-llm"], f"fixture\n{shared}\n"),
+            (["--brain-secret", "--update", "stored", "--with-prompt"], f"fixture\n{shared}\n"),
+            (["--brain-plan", "--update", "stored"], "fixture\n"),
+        ):
+            with self.subTest(args=args, stdin=len(stdin)), self.assertRaises(SystemExit) as failure:
+                self.brain(args, stdin)
+            self.assertNotIn(shared, str(failure.exception))
+            self.assertNotIn("short-value", str(failure.exception))
+        self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+
+    def test_the_plan_names_every_write_the_registration_then_sends(self):
+        shared = "s" * 32
+        for seeded in (False, True):
+            with self.subTest(seeded=seeded):
+                self.api = ToolAPI()
+                self.api.read_back = True
+                if seeded:
+                    self.api.secrets = {"stored": create_agent.BRAIN_ENTRY}
+                    self.api.tools = {"hosted": create_agent.NOTE_TOOL, "checked": create_agent.checked_note()}
+                    self.api.agents = [{"agent_id": "sample", "name": name} for name in create_agent.BRAIN_AGENTS.values()]
+                plan = json.loads(self.brain(["--brain-plan"], "fixture\n"))
+                targets = [plan["secret"], plan["tool"], *plan["agents"]]
+                self.api.calls.clear()
+                update = ["--update", "stored"] if seeded else []
+                self.assertEqual(self.brain(["--brain-secret", *update], f"fixture\n{shared}\n"), "stored\n")
+                tool = "checked" if seeded else self.brain(["--brain-tool"], "fixture\n").strip()
+                for short in create_agent.BRAIN_AGENTS:
+                    self.invoke([*(WITH_PROMPT if seeded else []), "--custom-llm", *(["--short-call"] if short else [])],
+                                **{**CUSTOM, "FELSMATA_CALL_BRAIN_TOOL_ID": tool})
+                sent = [f"{method} {create_agent.API}/{path}" for method, path, _ in self.api.calls if method != "GET"]
+                self.assertEqual(sent, [target["request"] for target in targets if target["request"]])
+                self.assertEqual(len(sent), 3 if seeded else 4)
+
+    def test_the_checked_note_tool_is_created_only_when_the_workspace_has_none(self):
+        self.api.tools["hosted"] = create_agent.NOTE_TOOL
+        self.assertEqual(self.brain(["--brain-tool"], "fixture\n"), "new-note_item\n")
+        self.assertEqual(self.api.tools, {"hosted": create_agent.NOTE_TOOL, "new-note_item": create_agent.checked_note()})
+        self.api.calls.clear()
+        for args in (["--brain-tool"], ["--brain-tool", "--update", "new-note_item"], ["--brain-tool", "--with-prompt"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.brain(args, "fixture\n")
+        self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+
+    def test_custom_agents_connect_only_the_checked_tool_the_caller_names(self):
+        for tools in ({}, {"hosted": create_agent.NOTE_TOOL}, {"other": create_agent.checked_note()}):
+            with self.subTest(tools=list(tools)):
+                self.api = ToolAPI()
+                self.api.tools = dict(tools)
+                with self.assertRaisesRegex(SystemExit, "登録状況"):
+                    self.invoke(["--custom-llm"], **CUSTOM)
+                self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+
+    def test_custom_settings_reach_only_the_agent_that_carries_the_custom_name(self):
+        server = CUSTOM
+        for short, name in create_agent.BRAIN_AGENTS.items():
+            flags = ["--custom-llm"] + (["--short-call"] if short else [])
+            for args, agents in (
+                (flags, [{"agent_id": "sample", "name": name}]),
+                ([*WITH_PROMPT, *flags], []),
+                ([*WITH_PROMPT, *flags], [{"agent_id": "sample", "name": "FELSMATA 通話（felsmata-api）"}]),
+                ([*WITH_PROMPT, *flags], [{"agent_id": "other", "name": name}]),
+            ):
+                with self.subTest(args=args, agents=agents):
+                    self.api = ToolAPI()
+                    self.api.agents = agents
+                    with self.assertRaisesRegex(SystemExit, "登録状況"):
+                        self.invoke(args, **server)
+                    self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+        self.api = ToolAPI()
+        self.api.agents = [{"agent_id": "other", "name": "FELSMATA 通話（felsmata-api）"}]
+        self.invoke([])
+        self.assertFalse(any(urlsplit(path).path == "agents" for _, path, _ in self.api.calls))
 
     def test_create_pins_model_and_connects_three_client_tools(self):
         prompt = self.invoke([])
@@ -209,6 +440,21 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertFalse(any(method == "POST" or (method == "PATCH" and path == "tools/other")
                              for method, path, _ in self.api.calls))
 
+    def test_only_prompt_update_rewrites_shared_tools(self):
+        self.api.tools = {name: {"type": "client", "name": name} for name in create_agent.TOOLS}
+        original = self.api.tools.copy()
+        prompt = self.invoke([])
+        self.assertEqual(prompt["tool_ids"], list(original))
+        self.assertEqual([(method, path) for method, path, _ in self.api.calls if method != "GET"],
+                         [("POST", "agents/create")])
+        self.assertEqual(self.api.tools, original)
+        self.invoke(["--update", "sample"])
+        self.assertEqual(self.api.tools, original)
+        self.invoke(WITH_PROMPT)
+        self.assertEqual(self.api.tools, create_agent.TOOLS)
+        self.assertEqual([path for method, path, _ in self.api.calls if method == "PATCH" and path.startswith("tools/")],
+                         [f"tools/{name}" for name in original])
+
     def test_create_and_update_reuse_exact_name_in_workspace(self):
         for args in [[], WITH_PROMPT]:
             with self.subTest(args=args):
@@ -217,7 +463,10 @@ class AgentSettingsTests(unittest.TestCase):
                                   "existing": {"type": "client", "name": "find_slots"}}
                 prompt = self.invoke(args)
                 self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "existing"])
-                self.assertTrue(self.api.tools["existing"]["expects_response"])
+                if args == WITH_PROMPT:
+                    self.assertTrue(self.api.tools["existing"]["expects_response"])
+                else:
+                    self.assertEqual(self.api.tools["existing"], {"type": "client", "name": "find_slots"})
 
     def test_duplicate_name_stops_before_writing_any_tools(self):
         self.api.ids = ["note"]

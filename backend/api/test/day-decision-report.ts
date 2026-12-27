@@ -1,6 +1,6 @@
 import { localIso } from "@felsmata/rhythm";
-import { buildDayPlan } from "../src/day-plan";
-import { scenes, studentDay } from "./student-day";
+import { buildDayPlan } from "../src/planning/day-plan";
+import { scenes, studentDay } from "./planning/student-day";
 
 for (const [time, rest] of scenes) {
   const input = studentDay(time, rest);

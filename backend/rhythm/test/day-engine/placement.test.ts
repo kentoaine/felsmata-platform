@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, planDateFor } from "../../src/index.js";
+import { decideDay, legacyCapacity, planDateFor } from "../../src/index.js";
 import { action, at, date, day, input, minute, task, timeZone, window } from "./fixtures.js";
 
 it("10時に始めるのは採用済みの10時半締切の作業で、別の作業を再選択しない", () => {
@@ -101,7 +101,7 @@ it.each([at(23, 50), at(24, 5), at(27, 59)])("就寝後の%dは前の計画日�
 });
 
 it("4時に新しい計画日に入り、起床前は次の作業時刻を示す", () => {
-  const now = at(28), tomorrow = day(1);
+  const now = at(28), tomorrow = day(1, { capacity: legacyCapacity({ rest: "usual" }) });
   const result = decideDay(input({
     now, date: planDateFor(new Date(now).toISOString(), timeZone),
     days: [tomorrow], tasks: [task("a", at(41), action("a"))],
@@ -115,7 +115,7 @@ it.each([2, 3] as const)("21時半に帯0でも翌日締切の負荷%dの先頭�
   const result = decideDay(input({
     now: at(21, 30), tasks: [task("a", at(41), ...actions)],
     days: [
-      day(0, { rest: "very_short", windDown: at(22, 30), free: [window(at(21, 30), 60)] }),
+      day(0, { capacity: legacyCapacity({ rest: "very_short" }), windDown: at(22, 30), free: [window(at(21, 30), 60)] }),
       day(1, { free: [8, 10, 12, 14, 16].map((hour, i) => window(at(hour, 0, 1), i === 4 ? 40 : 20)) }),
     ],
   }));
@@ -128,7 +128,7 @@ it.each([false, true])("寝不足の朝の55分に重い作業を連続で入れ
   const actions = separate ? [action("a", 25, 3), action("a", 25, 3, 1)] : [action("a", 60, 3)];
   const result = decideDay(input({
     now: at(9, 30), tasks: [task("a", at(10, 30), ...actions)],
-    days: [day(0, { rest: "very_short", free: [window(at(9, 30), 55)], freeMinutes: 120 })],
+    days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }), free: [window(at(9, 30), 55)], freeMinutes: 120 })],
   }));
   expect(result.blocks.map(b => [b.start, b.end])).toEqual([[at(9, 30), at(9, 55)]]);
 });
@@ -142,12 +142,13 @@ it("分割不可の60分は帯が合う空きに置き、地平線のどこに�
   expect(decideDay(input({ tasks, days: [small] })).held[0]?.why).toBe("needs_breakdown");
 });
 
-it("睡眠の記録がなければ高を出さず、24時間より先の締切では今日の上限を守る", () => {
+it("睡眠の記録がなくても高い帯を使い、24時間より先の締切では今日の上限を守る", () => {
   const tasks = [task("a", at(32, 1), action("a", 60))];
-  const plan = input({ tasks, days: [day(0, { rest: "unknown", free: [window(at(8, 30), 60)] })] });
+  const plan = input({ tasks, days: [day(0, { capacity: legacyCapacity({ rest: "unknown" }), free: [window(at(8, 30), 60)] })] });
   const result = decideDay(plan);
   expect(result.restKnown).toBe(false);
-  expect(result.bands.every(b => b.band < 3)).toBe(true);
+  expect(result.bands).toContainEqual({ start: at(8, 30), end: at(12, 30), band: 3 });
+  expect(result.limitMinutes).toBe(39);
   expect(result.usedMinutes).toBe(39);
   const urgent = decideDay({ ...plan, tasks: [task("a", at(32), action("a", 60))] });
   expect(urgent.usedMinutes).toBeGreaterThan(result.limitMinutes);
@@ -170,7 +171,7 @@ it("先頭の20分も目安だけでは分割せず、1日の上限が迫ると�
 });
 
 it("25分の一歩は最初の15分の空きで分けず、同じ日のまとまった空きで終える", () => {
-  const first = day(0, { rest: "unknown", free: [window(at(8, 30), 15), window(at(9), 100)] });
+  const first = day(0, { capacity: legacyCapacity({ rest: "unknown" }), free: [window(at(8, 30), 15), window(at(9), 100)] });
   const days = [first, ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
   const plan = input({ days, tasks: [task("a", at(18, 0, 7), action("a", 25, 3))] });
   expect(decideDay(plan).blocks).toMatchObject([{ start: at(9), end: at(9, 25), part: { more: false } }]);
@@ -183,9 +184,9 @@ it("25分の一歩は最初の15分の空きで分けず、同じ日のまとま
 });
 
 it("軽めの日に25分で済む一歩を先送りせず、分けずに終えられる帯に置く", () => {
-  const days = [day(0, { rest: "unknown" }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
+  const days = [day(0, { capacity: legacyCapacity({ rest: "unknown", ease: true }) }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
   const result = decideDay(input({
-    now: at(9), days, tasks: [task("a", at(18, 0, 7), action("a", 25, 3))], ease: { easeToday: true },
+    now: at(9), days, tasks: [task("a", at(18, 0, 7), action("a", 25, 3))],
   }));
   expect(result.blocks).toMatchObject([{ start: at(9), end: at(9, 25), part: { more: false } }]);
   expect(result.restKnown).toBe(false);

@@ -55,11 +55,6 @@ export function sleepDebt(input: RhythmInput): number {
   const record = lastNight(input);
   return record ? Math.max(0, Math.round(sleepNeed(input.profile) - asleepMinutes(record))) : 0;
 }
-export function habitualWakeMinute(sleep: SleepRecord[], timeZone: string): number | null {
-  const records = [...new Map(sleep.filter((r) => validRecord(r, timeZone)).map((r) => [r.date, r])).values()]
-    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 14);
-  return records.length < 3 ? null : clockMedian(records.map((r) => localMinuteOfDay(parse(r.end), timeZone)));
-}
 export function firstFixedEvent(input: RhythmInput, date = input.date): CalendarEvent | undefined {
   const eventDate = (start: string) => input.reserveMorningPrep
     ? planDateFor(start, input.timeZone) : localDate(parse(start), input.timeZone);

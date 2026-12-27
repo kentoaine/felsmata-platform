@@ -34,7 +34,7 @@ struct CycleReader {
     /// 周期の開始日(yyyy-MM-dd)。古い順で重複はない。
     func cycleStarts(now: Date = .now) async throws -> [String] {
         guard HealthReader.isAvailable else { return [] }
-        let calendar = Calendar.current
+        let calendar = Timestamp.localCalendar
         let start = calendar.date(byAdding: .day, value: -Self.lookbackDays, to: now) ?? now
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.categorySample(type: HKCategoryType(.menstrualFlow), predicate: HKQuery.predicateForSamples(withStart: start, end: now))],

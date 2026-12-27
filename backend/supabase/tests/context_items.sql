@@ -127,6 +127,8 @@ begin
   insert into public.fm_memories(kind, body, context_kind) values ('long', '見出しから先に書く', 'way');
   perform public.fm_reply_context(style, true);
   if (select count(*) from public.fm_memories where context_kind = 'way') <> 1 then raise exception '同じ記憶が二重になった'; end if;
+  perform public.fm_reply_context(style, false);
+  if (select count(*) from public.fm_memories where context_kind = 'way') <> 1 then raise exception '重複を取り消すと元の記憶まで消えた'; end if;
 
   r := public.fm_reply_context(dentist, true);
   if r->>'status' is distinct from 'accepted' or r->'structured'->>'start' is null or r->>'expires_at' is null
@@ -297,6 +299,141 @@ begin
   reset role;
 end
 $$;
+do $$
+declare
+  original uuid; first_id uuid := gen_random_uuid(); second_id uuid := gen_random_uuid(); changed uuid;
+  first_row jsonb; relation jsonb; reply jsonb; schedule uuid := gen_random_uuid(); moved uuid := gen_random_uuid();
+  original_title text := '図から話を組み立てる';
+begin
+  set local role authenticated;
+  perform pg_temp.sign_in('context-owner');
+  insert into public.fm_memories(kind,body,context_kind) values ('long',original_title,'way') returning id into original;
+  relation := jsonb_build_object('target','memory','relation','contradicts','id',original,'before',original_title);
+  first_row := pg_temp.item('work_style', '目次から組み立てる')
+    || jsonb_build_object('id',first_id,'confidence',87,'basis','inferred','replacement',relation,
+      'observed_at','2025-11-07T12:00:00+09:00');
+  perform pg_temp.sign_in('context-other');
+  perform public.fm_save_ingestion(gen_random_uuid(), 'manual', '[]', jsonb_build_array(first_row));
+  if exists (select from public.fm_context_items where id = first_id) then raise exception '別の人の記憶を置換対象にできた'; end if;
+  perform pg_temp.sign_in('context-owner');
+  perform public.fm_save_ingestion(gen_random_uuid(), 'manual', '[]', jsonb_build_array(first_row,
+    first_row || jsonb_build_object('id',second_id,'statement','結論から組み立てる')));
+  if (select count(*) from public.fm_context_items where id in (first_id,second_id) and status = 'pending') <> 2
+    or not exists (select from public.fm_memories where id = original) then raise exception '確認前に置き換えた'; end if;
+  perform public.fm_reply_context(first_id,false);
+  if not exists (select from public.fm_memories where id = original) then raise exception '却下で元の記憶が消えた'; end if;
+  reply := public.fm_reply_context(first_id,true);
+  changed := (reply->>'memory_id')::uuid;
+  if not exists (select from public.fm_memories where id = changed and source='manual'
+      and confidence=87 and basis='inferred' and observed_at = '2025-11-07T03:00:00Z'::timestamptz
+      and confirmed_at > observed_at and context_kind='way')
+    or exists (select from public.fm_memories where id = original)
+    or public.fm_reply_context(first_id,true) is distinct from reply then raise exception '置換と再送'; end if;
+  begin
+    perform public.fm_reply_context(second_id,true);
+    raise exception '置き換え済みの記憶に古い返事で上書きできた';
+  exception when sqlstate 'PT409' then null; end;
+  reset role;
+  if not exists (select from public.fm_memories where id = original and superseded_by = changed and superseded_at is not null)
+    then raise exception '置き換えの履歴が無い'; end if;
+
+  set local role authenticated;
+  perform public.fm_save_ingestion(gen_random_uuid(), 'call', '[]', jsonb_build_array(
+    pg_temp.item('routine','月曜の講義','{"weekdays":[2],"startMinute":540,"endMinute":630}') || jsonb_build_object('id',schedule)));
+  perform public.fm_reply_context(schedule,true);
+  perform public.fm_save_ingestion(gen_random_uuid(), 'answer', '[]', jsonb_build_array(
+    pg_temp.item('routine','月曜の講義','{"weekdays":[2],"startMinute":600,"endMinute":690}')
+      || jsonb_build_object('id',moved,'replacement',jsonb_build_object('target','context','id',schedule,
+        'before','月曜の講義','relation','refines'))));
+  reply := public.fm_reply_context(moved,true);
+  if reply#>>'{structured,startMinute}' is distinct from '600' or reply#>>'{replacement,id}' is distinct from schedule::text
+    or exists (select from public.fm_memories where body = '月曜の講義')
+    or exists (select from public.fm_context_items where id = schedule) then raise exception '端末用の枠を更新できない'; end if;
+  reset role;
+end $$;
+do $$
+declare
+  u uuid := md5('context-owner')::uuid;
+  checked jsonb;
+begin
+  insert into public.fm_memories(user_id,kind,body) values (md5('context-other')::uuid,'long','別の人の仕事');
+  insert into public.fm_memories(user_id,kind,body,confirmed_at) values (u,'long','まだ確認していない',null);
+  if public.fm_mcp_intake_memories(md5('context-1')) is not null then raise exception '同意のない記憶の照合'; end if;
+  insert into public.fm_profiles(user_id,ai_consent_version,ai_consent_at) values (u,'ai-v2',now())
+    on conflict(user_id) do update set ai_consent_version = 'ai-v2', ai_consent_at = now();
+  set local role service_role;
+  if public.fm_mcp_intake_memories(md5('context-3')) is not null then raise exception '範囲外の照合'; end if;
+  checked := public.fm_mcp_intake_memories(md5('context-1'));
+  if checked is null or checked::text ~ '別の人の仕事|まだ確認していない|"user_id"' or not (checked->'memories' @> '[{"body":"目次から組み立てる"}]')
+    or not (checked->'schedules' @> '[{"statement":"月曜の講義","structured":{"startMinute":600}}]')
+    or checked->'schedules' @> '[{"statement":"月曜の講義","structured":{"startMinute":540}}]'
+    then raise exception '本人の確認済みの記憶と有効な生活枠だけを照合できない'; end if;
+  reset role;
+end $$;
+do $$
+declare
+  u uuid := md5('context-other')::uuid;
+  unconfirmed uuid := gen_random_uuid(); short_id uuid := gen_random_uuid();
+  expired uuid := gen_random_uuid(); available uuid := gen_random_uuid();
+  original uuid := gen_random_uuid(); change_id uuid := gen_random_uuid(); changed uuid; existing uuid := gen_random_uuid();
+  past jsonb := '{"start":"2025-01-01T09:00:00Z","end":null}';
+  problems text[] := '{}';
+begin
+  perform pg_temp.sign_in('context-other');
+  set local role authenticated;
+  insert into public.fm_memories(id,kind,body,confirmed_at,expires_at) values
+    (unconfirmed,'long','未確認の予定',null,null), (short_id,'short','まだ確認していない予定',null,now()+interval '1 day');
+  if exists (select from public.fm_memories where id in (unconfirmed,short_id)) then
+    problems := array_append(problems,'未確認の記憶を読めた');
+  end if;
+  perform public.fm_use_memories(array[unconfirmed,short_id]);
+  reset role;
+  if exists (select from public.fm_memories where id in (unconfirmed,short_id) and last_used_at is not null) then
+    problems := array_append(problems,'未確認の記憶に利用日が付いた');
+  end if;
+
+  insert into public.fm_context_items(id,user_id,kind,statement,basis,source,structured,expires_at) values
+    (gen_random_uuid(),u,'routine','以前の夜の会議','user_said','manual','{"weekdays":[2],"startMinute":1080,"endMinute":1200}',now()),
+    (expired,u,'commitment','以前の約束','user_said','manual',past,now()-interval '1 day'),
+    (available,u,'commitment','今度の約束','user_said','manual',null,null);
+  set local role anon;
+  if public.fm_mcp_context_gaps(md5('context-6'))#>>'{known,evening}' is distinct from 'false' then
+    problems := array_append(problems,'期限切れの候補を既知とした');
+  end if;
+  set local role authenticated;
+  if public.fm_reply_context(expired,true) is not null then
+    problems := array_append(problems,'期限切れを承認した');
+  end if;
+  if public.fm_reply_context(available,true,past) is not null then
+    problems := array_append(problems,'修正で期限切れの予定を承認した');
+  end if;
+  if public.fm_reply_context(expired,false)->>'status' is distinct from 'rejected' then
+    raise exception '期限切れの候補を却下できなかった';
+  end if;
+
+  insert into public.fm_memories(id,kind,body,context_kind) values (original,'long','見出しを先に作る','way');
+  perform public.fm_save_ingestion(gen_random_uuid(),'manual','[]',jsonb_build_array(
+    pg_temp.item('work_style','本文を先に作る') || jsonb_build_object('id',change_id,'replacement',
+      jsonb_build_object('target','memory','id',original,'before','見出しを先に作る','relation','contradicts'))));
+  changed := (public.fm_reply_context(change_id,true)->>'memory_id')::uuid;
+  if changed is null or exists (select from public.fm_memories where id = original) then raise exception '置き換えに失敗'; end if;
+  perform public.fm_reply_context(change_id,false);
+  perform public.fm_reply_context(change_id,false);
+  if not exists (select from public.fm_memories where id = original and superseded_at is null and superseded_by is null)
+    or exists (select from public.fm_memories where id = changed) then
+    problems := array_append(problems,'取り消しで元の記憶に戻らない');
+  else
+    insert into public.fm_memories(id,kind,body,context_kind) values (existing,'long','本文を先に作る','way');
+    perform public.fm_reply_context(change_id,true);
+    if exists (select from public.fm_memories where id = original) then raise exception '既存の記憶に置き換えなかった'; end if;
+    perform public.fm_reply_context(change_id,false);
+    if (select count(*) from public.fm_memories where id in (original,existing)) <> 2 then
+      problems := array_append(problems,'取り消しで既存の記憶を失った');
+    end if;
+  end if;
+  reset role;
+  if cardinality(problems) > 0 then raise exception '記憶と候補の検査 %',problems; end if;
+end $$;
 commit;
 
 -- 退会は別の取引で行われる。写した記憶が残っていても、候補・下準備・参照ごと消える。

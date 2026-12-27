@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "vitest run",
+    "eval": "vite-node test/scenarios/eval.ts",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },

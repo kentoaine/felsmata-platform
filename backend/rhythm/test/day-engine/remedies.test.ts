@@ -38,7 +38,7 @@ it("連続60分を取れないが分ければ進められるときだけ分割�
 
 it("下準備の印があっても重い作業の不足を減らさなければ勧めない", () => {
   const result = decideDay(input({
-    doneHeavyMinutesToday: 180, doneMinutesToday: 180, days: [day(), day(1)],
+    doneHeavyMinutesToday: { cognitive: 180, physical: 180 }, doneMinutesToday: 180, days: [day(), day(1)],
     tasks: [task("a", at(42), action("a", 120, 3), { ...action("a", 25, 1, 1), aiAssist: "prep" })],
   }));
   expect(result.outlooks[0]).toMatchObject({ shortageMinutes: 15, remedies: ["ask"] });

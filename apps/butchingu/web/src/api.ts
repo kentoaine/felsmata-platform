@@ -1,4 +1,4 @@
-import { apiBase, auth } from "./auth";
+import { apiBase, auth } from "./auth/auth";
 
 export class ApiRequestError extends Error {
   constructor(readonly method: string, readonly status: number) {

@@ -17,7 +17,7 @@ const usage = `使い方: node ops/cli.mjs <コマンド>
   run secrets:status | run secrets:sync-github | run secrets:sync-worker [--allow-partial] [--only <鍵名,鍵名>]
   run db:migrate-plan | run db:migrate-baseline --through <最終適用版> | run db:migrate-apply
   run worker:deploy-api | run worker:deploy-web | run deploy:backend [--without-web]
-  run agent:sync-elevenlabs [--with-prompt]`;
+  run agent:sync-elevenlabs [--with-prompt] | run agent:sync-call-brain`;
 
 async function prompt(message, hidden = false) {
   if (!process.stdin.isTTY) throw new Error("ターミナルから実行してください。");

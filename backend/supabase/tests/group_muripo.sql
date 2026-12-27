@@ -98,3 +98,79 @@ begin
   end;
 end $$;
 rollback;
+
+begin;
+insert into auth.users select md5('send-' || actor)::uuid from unnest(array['writer','peer','other']) actor;
+insert into fm_group_groups (id, name) values (md5('send-group')::uuid, '送信');
+insert into fm_group_memberships (group_id, user_id, role, status)
+  select md5('send-group')::uuid, md5('send-' || actor)::uuid, case when actor = 'peer' then 'owner' else 'member' end, 'active'
+  from unnest(array['writer','peer','other']) actor;
+insert into fm_group_connector_connections (group_id,provider,workspace_id,workspace_name,bot_user_id,channel_id,channel_name,revision)
+  values (md5('send-group')::uuid,'slack','T1','work','U1','C1','sample',3);
+set local role authenticated;
+do $$
+declare
+  grp uuid := md5('send-group')::uuid;
+  actor uuid := md5('send-writer')::uuid;
+  peer uuid := md5('send-peer')::uuid;
+  meeting_id_saved uuid; ended uuid; sid uuid; state record; kind text; outcome text;
+  draft jsonb := jsonb_build_object('title','確認','start_at',now(),'end_at',now() + interval '1 hour');
+begin
+  perform set_config('request.jwt.claim.sub', actor::text, true);
+  select id into strict meeting_id_saved from fm_group_save_meeting(grp,null,draft,array[actor,peer]);
+  select id into strict ended from fm_group_save_meeting(grp,null,draft ||
+    jsonb_build_object('start_at',now() - interval '1 hour','end_at',now()),array[actor]);
+  begin
+    perform fm_group_connector_send_begin(grp,'slack',gen_random_uuid(),3,ended,'decline');
+    raise exception '終了後も送れる';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub', md5('send-other')::uuid::text, true);
+  begin
+    perform fm_group_connector_send_begin(grp,'slack',gen_random_uuid(),3,meeting_id_saved,'decline');
+    raise exception '参加者以外が会議の連絡を送れる';
+  exception when insufficient_privilege then null; end;
+  perform set_config('request.jwt.claim.sub', actor::text, true);
+  foreach outcome in array array['failed','unknown','rejected_changed'] loop
+    sid := gen_random_uuid();
+    perform fm_group_connector_send_begin(grp,'slack',sid,3,meeting_id_saved,'async');
+    perform fm_group_connector_send_finish('slack',sid,outcome);
+  end loop;
+  if exists (select from fm_group_meeting_participants where meeting_id = meeting_id_saved and attendance is not null)
+    then raise exception '届いていない会議で出欠が変わった'; end if;
+  foreach kind in array array['decline','async','reschedule'] loop
+    sid := gen_random_uuid();
+    select * into strict state from fm_group_connector_send_begin(grp,'slack',sid,3,meeting_id_saved,kind);
+    if state.result <> 'send' or state.meeting->>'title' is distinct from '確認'
+      or state.meeting->>'action_id' is null or (state.meeting->>'start_at')::timestamptz is distinct from now()
+      or (state.meeting->>'end_at')::timestamptz is distinct from now() + interval '1 hour' then
+      raise exception 'チャンネルへの会議の参照が違う';
+    end if;
+    perform fm_group_connector_send_finish('slack',sid,'sent');
+    if (select attendance from fm_group_meeting_participants where user_id = actor and meeting_id = meeting_id_saved)
+        is distinct from (case kind when 'async' then 'async' else 'declined' end)
+        or exists (select from fm_group_meeting_participants where user_id = peer and attendance is not null) then
+      raise exception '本人の意図に沿って出欠が変わらない';
+    end if;
+    if (select result from fm_group_connector_send_begin(grp,'slack',sid,3,meeting_id_saved,kind)) <> 'sent'
+      then raise exception '同じ操作が重複して送信される'; end if;
+    begin
+      perform fm_group_connector_send_begin(grp,'slack',sid,3,ended,kind);
+      raise exception '別の会議の送信結果を流用できた';
+    exception when sqlstate 'PT409' then null; end;
+  end loop;
+  sid := gen_random_uuid();
+  perform fm_group_connector_send_begin(grp,'slack',sid,3,meeting_id_saved,'async');
+  update fm_group_meeting_participants set attendance = 'attending' where meeting_id = meeting_id_saved;
+  perform fm_group_connector_send_finish('slack',sid,'sent');
+  if (select attendance from fm_group_meeting_participants where user_id = actor and meeting_id = meeting_id_saved)
+    is distinct from 'attending' then raise exception '送信中に訂正した出欠を上書きした'; end if;
+  sid := gen_random_uuid();
+  perform fm_group_connector_send_begin(grp,'slack',sid,3,meeting_id_saved,'decline');
+  perform fm_group_save_meeting(grp,meeting_id_saved,'{"title":"変更後"}');
+  perform fm_group_connector_send_finish('slack',sid,'sent');
+  if (select attendance from fm_group_meeting_participants where user_id = actor and meeting_id = meeting_id_saved)
+    is distinct from 'attending' then raise exception '編集中の会議で出欠を上書きした'; end if;
+  perform fm_group_save_meeting(grp,meeting_id_saved,'{}',array[peer]);
+  if exists (select from fm_muripo_sends where meeting_id is not null) then raise exception '参加者から外れても会議が紐付いている'; end if;
+end $$;
+rollback;
