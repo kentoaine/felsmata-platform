@@ -125,6 +125,7 @@ const alerts = {
   morning: { title: "今日の段取りを決めよう", body: "電話で、何をいつ始めるか相談しよう。" },
   evening: { title: "今日の振り返り", body: "電話で、残った作業を明日以降に置き直そう。" },
   nudge: { title: "始める時刻です", body: "今から始められそう？" },
+  intake: { title: "新しい候補が届きました", body: "タスクにするか、電話で一緒に確かめよう。" },
   before_event: { title: "FELSMATA", body: "次の予定の準備を確認しよう。" },
   checkin: { title: "FELSMATA", body: "このあとの計画を確認しよう。" },
   at_risk: { title: "FELSMATA", body: "締切までの進め方を見直そう。" },
@@ -135,10 +136,10 @@ type CallAlert = keyof typeof alerts | { callKind: "nudge"; actionId: string; ta
 
 export function deliverCallAlert(env: Env, device: PushDevice, input: CallAlert): Promise<Delivery> {
   const kind = typeof input === "string" ? input : input.callKind;
-  const anchor = kind === "morning" || kind === "evening";
+  const opensCall = kind === "morning" || kind === "evening" || kind === "intake";
   const notification = new Notification(device.token, {
     type: PushType.alert, topic: env.APNS_TOPIC, priority: Priority.immediate, expiration: 0,
-    alert: alerts[kind], sound: "default", data: typeof input === "object" ? input : anchor ? { callKind: kind } : {},
+    alert: alerts[kind], sound: "default", data: typeof input === "object" ? input : opensCall ? { callKind: kind } : {},
   });
   return deliver(device, (environment) => sendPush(env, environment, notification, "alert_push"));
 }

@@ -56,8 +56,10 @@ const todayRow = z.object({ score: z.number().int(), level: z.enum(["low", "stea
 
 async function syncCallSettings({ CALL_SCHEDULER }: Partial<Pick<Env, "CALL_SCHEDULER">>, row: ProfileRow, at: number, syncAfterSave = false) {
   const { onboarded, ringForCalls } = callSettings(row);
-  if (CALL_SCHEDULER && (syncAfterSave || !onboarded)) {
-    await schedulerFor({ CALL_SCHEDULER }, row.user_id).setRingForCalls(ringForCalls, at, onboarded);
+  if (CALL_SCHEDULER) {
+    const scheduler = schedulerFor({ CALL_SCHEDULER }, row.user_id);
+    await scheduler.cancelIntakeSync().catch(() => undefined);
+    if (syncAfterSave || !onboarded) await scheduler.setRingForCalls(ringForCalls, at, onboarded);
   }
   return { ...row, ring_for_calls: onboarded && ringForCalls };
 }

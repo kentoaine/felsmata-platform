@@ -10,6 +10,14 @@ import { schedulerFor } from "./scheduler";
 
 const pendingTask = z.object({ status: z.enum(["open", "inbox"]) });
 
+export async function syncInboxRead(
+  { CALL_SCHEDULER }: Partial<Pick<Env, "CALL_SCHEDULER">>, userId: string, checkedAt: number, tasks: PlanningTask[],
+) {
+  if (!CALL_SCHEDULER) return;
+  const newest = tasks.reduce((latest, row) => row.status === "inbox" ? Math.max(latest, Date.parse(row.created_at)) : latest, 0);
+  await schedulerFor({ CALL_SCHEDULER }, userId).readInbox(checkedAt, newest);
+}
+
 function agreedPlan(tasks: PlanningTask[], date: string, timeZone: string): LadderPlan {
   const plan: LadderPlan = { date, blocks: [], outlooks: [] };
   for (const task of tasks) {

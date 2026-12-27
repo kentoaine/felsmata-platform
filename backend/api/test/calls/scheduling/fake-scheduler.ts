@@ -6,6 +6,8 @@ export function fakeScheduler() {
     answered: () => Promise.resolve(),
     setQuestion: () => Promise.resolve(),
     setTaskContact: () => Promise.resolve(),
+    readInbox: () => Promise.resolve(),
+    cancelIntakeSync: () => Promise.resolve(),
     setAgreed: (starts: number[]) => {
       agreed.push(starts);
       return Promise.resolve();

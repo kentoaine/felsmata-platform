@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { addDays, localDate, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  canNudge, canRetry, deferForFocus, focusEnd, focusReminder, focusTime, isAtRisk, placeAnchor,
+  canNudge, canRetry, deferForFocus, focusEnd, focusReminder, focusTime, isAtRisk, nextLadderTime, placeAnchor,
   placeNudges, planCalls, plannedStarts, reconsiderAt, reminderDelay, RETRY_AFTER_MS, retryAfter, ringPolicy, weekdayOf,
   type AnchorKind, type CallRules, type FocusSession, type FocusStart, type LadderPlan,
 } from "./call-rules";
@@ -60,6 +60,7 @@ type RingSetting = { onboarded: boolean; enabled: boolean; updatedAt: number };
 type Done = Partial<Record<AnchorKind, string>>;
 type QuietRequest = { callId: string; startedAt: number };
 type Sync = { at: number; kind: AnchorKind; date: string };
+type IntakeSync = { at: number; until: number; since: number; arrived?: boolean };
 
 type Decision = Required<Pick<RingRecord, "decision" | "decisionSource">>;
 
@@ -180,6 +181,7 @@ export class CallScheduler extends DurableObject<Env> {
     const kept = await this.kept(now);
     if (notice && !kept.some(call => subjectKey(call) === subjectKey(notice))) kept.unshift(notice);
     await this.replan(kept, now);
+    await this.notifyIntake();
   }
 
   private async saveRingSetting(enabled: boolean, updatedAt: number, onboarded?: boolean): Promise<void> {
@@ -225,6 +227,48 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.delete("quietPlanDate");
   }
 
+  async readInbox(checkedAt: number, newest: number): Promise<void> {
+    await this.ctx.storage.transaction(async txn => {
+      const previous = await txn.get<number>("inboxReadAt");
+      if (previous && previous > checkedAt) return;
+      await txn.put("inboxReadAt", checkedAt);
+      const sync = await txn.get<IntakeSync>("intakeSync");
+      if (!sync || checkedAt < sync.at || checkedAt >= sync.until) return;
+      await txn.put("intakeSync", { ...sync, arrived: newest > sync.since && newest <= sync.at });
+    });
+  }
+
+  async cancelIntakeSync(): Promise<void> {
+    await this.ctx.storage.delete("intakeSync");
+  }
+
+  private async intakeDate() {
+    const [rules, sync, permission, quiet, held] = await Promise.all([
+      this.ctx.storage.get<CallRules>("rules"), this.ctx.storage.get<IntakeSync>("intakeSync"), this.permission(),
+      this.ctx.storage.get<string>("quietPlanDate"), this.ctx.storage.get<number>("apnsUntil"),
+    ]);
+    const now = Date.now();
+    if (!sync?.arrived || !permission.onboarded || !rules || now >= sync.until || (held && now < held)) return;
+    const date = planDateFor(new Date(now).toISOString(), rules.timeZone);
+    if ([quiet, rules.ladder?.quietDate].some(day => day === date || day === localDate(now, rules.timeZone))) return;
+    if (nextLadderTime(rules, now) === now) return date;
+  }
+
+  private async notifyIntake() {
+    if (!(await this.ctx.storage.get<IntakeSync>("intakeSync"))?.arrived) return;
+    const date = await this.intakeDate();
+    if (!date) return;
+    const claimed = await this.ctx.storage.transaction(async txn => {
+      if ((await txn.get<string>("intakeDay") ?? "") >= date) return false;
+      await txn.put("intakeDay", date);
+      return true;
+    });
+    if (!claimed) return;
+    const result = await this.deliver("push", device => deliverCallAlert(this.env, device, "intake"), "alert_push",
+      async () => await this.intakeDate() === date);
+    if (shouldHold(result)) await this.ctx.storage.put("apnsUntil", Date.now() + ringPolicy.outageHold);
+  }
+
   async setQuestion(until: number, updatedAt: number): Promise<void> {
     await this.setContact("contact", until, updatedAt);
   }
@@ -240,6 +284,7 @@ export class CallScheduler extends DurableObject<Env> {
       const current = await txn.get<Contact>(key);
       if (current && (current.updatedAt > updatedAt || (current.updatedAt === updatedAt && current.until === 0))) return;
       await txn.put(key, { until, updatedAt });
+      if (update?.taskId || (key === "taskContact" && !until)) await txn.delete("intakeSync");
       if (update) {
         const rules = await txn.get<CallRules>("rules");
         if (rules && !update.taskId) {
@@ -401,7 +446,7 @@ export class CallScheduler extends DurableObject<Env> {
   async clear(): Promise<void> {
     this.legacyInFlight = undefined;
     await this.ctx.storage.delete(["rules", "ringSetting", "contact", "taskContact", "done", "calls", "generation", "agreed", "focusStarts",
-      "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
+      "sync", "syncAttempt", "syncDone", "inboxReadAt", "intakeSync", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
     const history = await this.ctx.storage.get<RingHistory>("history");
     if (history) {
@@ -633,10 +678,16 @@ export class CallScheduler extends DurableObject<Env> {
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
     await this.replan([...kept, ...extras], now, { due });
-    if (sync && (await this.permission()).onboarded && (!rules?.ladder || (await this.ctx.storage.get<number>("apnsUntil") ?? 0) <= Date.now())) {
-      const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
+    if (!call) await this.notifyIntake();
+    if (sync) {
+      const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push",
+        async () => (await this.permission()).onboarded && (await this.ctx.storage.get<number>("apnsUntil") ?? 0) <= Date.now());
       if (!await this.ctx.storage.get("rules")) return;
-      if (result?.ok) await this.confirmDelivery("syncDone", sync.kind, sync.date);
+      if (result?.ok) {
+        await this.confirmDelivery("syncDone", sync.kind, sync.date);
+        const since = await this.ctx.storage.get<number>("inboxReadAt");
+        if (since && since < now) await this.ctx.storage.put("intakeSync", { since, at: now, until: sync.at + SYNC_LEAD_MS });
+      }
     }
   }
 
@@ -713,12 +764,13 @@ export class CallScheduler extends DurableObject<Env> {
           actionId: short?.type === "action" ? short.actionId : undefined,
           taskId: short?.type === "at_risk" ? short.taskId : undefined,
         });
-      }, "voip_push", call, contact);
+      }, "voip_push", () => this.current(call, "voip", contact));
     } else if (decision.decision === "notify") {
       const alert = subject?.type === "action" && subject.taskId
         ? { callKind: "nudge" as const, actionId: subject.actionId, taskId: subject.taskId }
         : subject && subject.type !== "action" ? subject.type : kind;
-      result = await this.deliver("push", (device) => deliverCallAlert(this.env, device, alert), "alert_push", call, contact);
+      result = await this.deliver("push", (device) => deliverCallAlert(this.env, device, alert), "alert_push",
+        () => this.current(call, "push", contact));
     }
     this.sending = undefined;
     const rules = await this.ctx.storage.get<CallRules>("rules");
@@ -763,7 +815,7 @@ export class CallScheduler extends DurableObject<Env> {
   /** 送信中に再登録された端末を消したり、宛先を書き戻したりしない。 */
   private async deliver(
     channel: Channel, send: (device: PushDevice, deviceId?: string) => Promise<Delivery>, resource: "voip_push" | "background_push" | "alert_push",
-    call?: ScheduledCall, contact?: ContactRecord,
+    permitted: () => Promise<boolean>,
   ): Promise<PushResult | null> {
     const keys = devices[channel];
     const names = Object.values(keys);
@@ -773,10 +825,10 @@ export class CallScheduler extends DurableObject<Env> {
     const environment = environmentOf(registration, channel);
     let delivery: Delivery;
     try {
-      const canSend = call ? async () => {
+      const canSend = async () => {
         const current = await this.ctx.storage.get<string>(names);
-        return names.every(name => current.get(name) === registration.get(name)) && this.current(call, channel, contact);
-      } : undefined;
+        return names.every(name => current.get(name) === registration.get(name)) && permitted();
+      };
       delivery = await send({ token, environment, canSend }, registration.get(devices.voip.id));
     } catch {
       logUpstreamStatus("APNs", resource, 0);
@@ -940,9 +992,15 @@ export class CallScheduler extends DurableObject<Env> {
     const now = Date.now();
     const next = calls[0]?.at;
     let sync: Sync | undefined;
+    let intakeAt = Infinity;
     const rules = await this.rules();
     const permission = await this.permission();
     if (rules && permission.onboarded && await this.ctx.storage.get<string>(devices.push.token)) {
+      const intake = await this.ctx.storage.get<IntakeSync>("intakeSync");
+      if (intake?.arrived && now < intake.until) {
+        const at = nextLadderTime(rules, now);
+        if (at !== undefined && now < at && at < intake.until) intakeAt = at;
+      }
       const attempted = await this.syncAttempts();
       const pending = await this.ctx.storage.get<Sync>("sync");
       // 音の鳴らない同期は、着信の許可や用件が無くても、朝と夜の前に計画を読み直すために送る。
@@ -970,7 +1028,7 @@ export class CallScheduler extends DurableObject<Env> {
         .find(row => !recorded.has(row.actionId) && row.start + ringPolicy.learning.observeAfter > now);
       if (pending) observation = pending.start + ringPolicy.learning.observeAfter;
     }
-    const alarm = Math.min(next ?? Infinity, sync?.at ?? Infinity, deadline ?? Infinity, observation);
+    const alarm = Math.min(next ?? Infinity, sync?.at ?? Infinity, deadline ?? Infinity, observation, intakeAt);
     if (Number.isFinite(alarm)) await this.ctx.storage.setAlarm(Math.max(alarm, now + 1000));
     else await this.ctx.storage.deleteAlarm();
   }

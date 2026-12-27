@@ -3,7 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../planning/agreed-starts";
-import { syncTaskContact } from "../calls/scheduling/task-contact";
+import { syncInboxRead, syncTaskContact } from "../calls/scheduling/task-contact";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import type { Env } from "../env";
@@ -87,11 +87,13 @@ function isCreationFollowUp(task: TaskWithTree, request: z.infer<typeof decompos
 export const tasks = new Hono<AppEnv>()
   .get("/tasks", async (c) => {
     const db = c.var.db;
+    const checkedAt = Date.now();
     const [categories, open, done] = await Promise.all([
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       listTaskTrees(db, "status=neq.done&order=due_at.asc.nullslast,created_at.asc"),
       listTaskTrees(db, "status=eq.done&order=completed_at.desc&limit=30"),
     ]);
+    await syncInboxRead(c.env, c.var.user.userId, checkedAt, open).catch(() => undefined);
     return c.json({ categories, tasks: [...open, ...done] });
   })
   .get("/tasks/:id{[0-9a-fA-F-]+}", zValidator("param", id), async (c) => c.json(await oneTask(c.var.db, c.req.valid("param").id)))
