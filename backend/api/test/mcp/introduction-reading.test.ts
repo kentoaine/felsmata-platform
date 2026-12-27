@@ -187,6 +187,67 @@ it("深掘りの番号を引き継ぎ、年月日だけの返答を元の用件�
   expect(reply.next_action).toContain("next.follow_up");
 });
 
+it.each([
+  "2028-03-04", "本人は 2028 年 3 月 4 日と言っていた。", "本人が「2028/3/4」と明言しています。",
+  "**締切**：**2028-03-04**", "### 締切\n- 2028年3月4日",
+])("締切の深掘りでは根拠の指定がなくても明言した年月日を受け取る %#", async text => {
+  const { answer, writes, model } = conversation({ ...prepared, ...consent, task: "図面を整える" });
+  await answer("tasks", text, { follow_up: 1 });
+  expect(model).toEqual([]);
+  expect(writes[0]?.p_items).toEqual([{ text: "図面を整える", ...user, due_on: "2028-03-04", masked: false }]);
+});
+
+it.each([
+  ["2028-03-04", { basis: "inferred" }], ["推測では2028年3月4日", {}], ["本人は2028年3月4日とは言っていない", {}],
+  ["本人は2028年3月4日に着手したと言っていた", user], ["2028-02-30", {}], ["2028-03-04かもしれない", {}],
+  ["## 推測\n- 2028-03-04", {}], ["2028-03-04？", {}],
+] as const)("締切の深掘りでも推測、否定、着手日、不正な日付を採用しない %#", async (text, extra) => {
+  const { answer, writes } = conversation({ ...prepared, task: "図面を整える" });
+  await answer("tasks", text, { follow_up: 1, ...extra });
+  expect(writes[0]?.p_items).toEqual([]);
+});
+
+it("読み取った根拠と原文の締切を照合し、着手日や推測を使わずに同じ文の2件も区別する", async () => {
+  const row = { ...user, project: null, progress: null, due_on: "2028-03-04" };
+  const { answer, writes } = conversation({ ...prepared, ...consent }, [
+    { ...row, sourceLine: 0, title: "原稿を書く" },
+    { ...row, sourceLine: 1, title: "図面を整える" },
+    { ...row, sourceLine: 1, title: "見本を出す", due_on: "2028-03-05" },
+    { ...row, sourceLine: 2, title: "下書きを出す" },
+    { ...row, sourceLine: 3, title: "印刷する" },
+    { ...row, sourceLine: 4, title: "会場を押さえる", basis: "inferred" },
+  ]);
+  await answer("tasks", [
+    "原稿を書く、着手は2028-03-01、締切は2028-03-04",
+    "図面を整える（締切：2028年3月4日）、見本を出す（納期：2028年3月5日）",
+    "下書きを出す、着手は2028-03-04、期限は2028-03-06",
+    "印刷する、締切は2028-03-04と推測",
+    "会場を押さえる、期限は2028-03-04",
+  ].join("\n"));
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "原稿を書く", due_on: "2028-03-04", masked: false },
+    { ...user, text: "図面を整える", due_on: "2028-03-04", masked: false },
+    { ...user, text: "見本を出す", due_on: "2028-03-05", masked: false },
+    { ...user, text: "下書きを出す", masked: false },
+    { ...user, text: "印刷する", masked: false },
+    { basis: "inferred", text: "会場を押さえる", masked: false },
+  ]);
+});
+
+it("太字や見出しの次の行にある締切を用件に結び、推測の節からは採用しない", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("tasks", [
+    "## 【本人の明言】", "- **図面を整える**", "  - **締切**: 2028-03-04",
+    "- 原稿を直す", "  - **納期**", "    2028年3月5日",
+    "### 推測", "- 見本を出す、**締切**：2028-03-06",
+  ].join("\n"));
+  expect(writes[0]?.p_items).toEqual([
+    { text: "図面を整える", ...user, due_on: "2028-03-04", masked: false },
+    { text: "原稿を直す", ...user, due_on: "2028-03-05", masked: false },
+    { text: "見本を出す", basis: "inferred", masked: false },
+  ]);
+});
+
 it("URLのクエリや箇条書き内の命令文が分割後に外へ出ない", async () => {
   const { answer, model, writes, sent } = conversation({ ...prepared, ...consent }, [
     { sourceLine: 0, ...user, text: "作図用の資料を使う" },

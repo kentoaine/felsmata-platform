@@ -57,24 +57,31 @@ function safeField(raw: string, displayName: string, limit: number) {
   return { text, masked: masked.masked || text !== masked.text || text.includes("＊＊＊") };
 }
 
-const explicitlySaid = /本人(?:が|は|から|の).{0,80}(?:明言|言っ|話し|伝え|発言|確認済|指定)|本人(?:が|は|の)明示|本人談|user_said/u;
-const tentative = /推測|推定|見込|仮の|仮に|おそらく|不明|未定|未確認|未確定|目安|ごろ|頃|くらい|ではない|明言(?:なし|しない|していない)|言っていない|inferred|probably|maybe/iu;
+const explicitlySaid = /本人(?:が|は|から|の).{0,80}(?:明言|言っ|話し|伝え|発言|確認済|指定)|本人(?:が|は|の)?明(?:示|言)|本人談|明言済|会話で確認済|user_said/u;
+const tentative = /推測|推定|予想|見込|仮の|仮に|おそらく|不明|未定|未確認|未確定|目安|ごろ|頃|くらい|ではない|だろう|のはず|明言(?:なし|しない)|(?:明言し|言っ)てい?(?:ない|ません)|inferred|probably|maybe/iu;
 const dateWords = /(?<!\d)(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?(?!\d)/gu;
+const beforeDue = /(?:締め?切り?|期限|納期|due(?:on)?|deadline)(?:日)?[はがを:「『]*$/iu;
+const afterDue = /^[」』]?(?:まで|必着|[がはをのに]?(?:締め?切り?|期限|納期))/u;
+const dateReply = /^(?:本人(?:が|は|から))?[「『]?#(?:[」』])?(?:です|だ|と(?:明言し?|言っ|話し|伝え)(?:た|ていた|ている|ていました|ています|ました)?)?$/u;
 
-function explicitDeadline(text: string, basis: Basis, followUpTask: boolean) {
-  const value = text.normalize("NFKC").replace(/\s+/gu, "");
-  if (basis !== "user_said" || unclear.test(value) || tentative.test(value)) return;
-  const matches = [...value.matchAll(dateWords)];
-  const [, year, month, day] = matches[0] ?? [];
-  if (matches.length !== 1 || !year || !month || !day) return;
-  const marked = value.replace(dateWords, "#");
-  const due = /(?:締め?切り?|期限|納期|due(?:on)?|deadline)(?:日)?[はがを:「]*#|#(?:日)?(?:まで|必着|[がはをのに]?(?:締め?切り?|期限|納期))/iu;
-  if (!due.test(marked) && !(followUpTask && /^(?:本人(?:が|は))?[「『]?#(?:[」』]|と明言|です|だ)?$/u.test(marked))) return;
-  return dueDate.safeParse([year, month.padStart(2, "0"), day.padStart(2, "0")].join("-")).data;
+function explicitDeadline(text: string, followUpTask: boolean, expected?: string | null) {
+  const value = text.normalize("NFKC").replace(/\s+/gu, "").replace(/(?:進捗|進み具合)[は:](?:不明|未定|未確認)/gu, "");
+  if (unclear.test(value) || tentative.test(value)) return;
+  const dates = new Set<string>();
+  for (const match of value.matchAll(dateWords)) {
+    const [raw, year, month, day] = match;
+    if (!year || !month || !day) continue;
+    const before = value.slice(0, match.index);
+    const after = value.slice(match.index + raw.length);
+    if (!beforeDue.test(before) && !afterDue.test(after) && !(followUpTask && dateReply.test(before + "#" + after))) continue;
+    const date = dueDate.safeParse([year, month.padStart(2, "0"), day.padStart(2, "0")].join("-")).data;
+    if (date && (expected === undefined || date === expected)) dates.add(date);
+  }
+  if (dates.size === 1) return [...dates][0];
 }
 
 function localItem(key: Question, line: string, sourceLine: number, basis: Basis, info: ReadingContext): Extracted {
-  const prefix = /^(?:【([^】]{1,60})】|(.{1,60}?)(?:[：:](?!\d)|では))/u.exec(line);
+  const prefix = /^(?:【([^】]{1,60})】|([^、,：:]{1,60}?)(?:[：:](?!\s*\d)|では))/u.exec(line);
   const project = info.project ?? prefix?.[1] ?? prefix?.[2]?.trim();
   let text = line;
   let evidence;
@@ -108,25 +115,40 @@ function checkedItem(value: unknown, key: Question, info: ReadingContext): Saved
 }
 
 function answerLines(answer: string, key: Question, info: ReadingContext) {
-  const lines = maskPersonalData(answer).text.split(/[。！？!?\r\n\u2028\u2029；;]+|\.(?=\s|$)/u)
-    .map(line => line.trim().replace(/^(?:[-*・•]\s*|\d+[.)、]\s*)/u, "")).filter(Boolean);
-  const safe: { text: string; masked: boolean }[] = [];
+  const lines = maskPersonalData(answer).text.split(/[。！!\r\n\u2028\u2029；;]+|(?<=[?？])|\.(?=\s|$)/u)
+    .map(line => line.replace(/\*\*|__/gu, "").trim().replace(/^(?:[-*・•]\s*|\d+[.)、]\s*)/u, "")).filter(Boolean);
+  const safe: { text: string; masked: boolean; basis?: Basis }[] = [];
   let invalid = 0;
-  let previous;
+  let previous: typeof safe[number] | undefined;
+  let section: Basis | undefined;
+  let deadlineLabel: string | undefined;
   for (const line of lines) {
-    const value = safeField(line, info.display_name, 2000);
+    const heading = line.replace(/^#{1,6}\s*/u, "").replace(/^【|[】:：]$/gu, "").trim();
+    if (key === "tasks" && /^(?:本人の?明言|本人談|明言済み?|会話で確認済み?|推測|推定|user_said|inferred)$/u.test(heading)) {
+      section = tentative.test(heading) ? "inferred" : "user_said";
+      previous = undefined;
+      deadlineLabel = undefined;
+      continue;
+    }
+    if (key === "tasks" && /^(?:締め?切り?|期限|納期)(?:日)?$/u.test(heading)) {
+      deadlineLabel = heading;
+      continue;
+    }
+    const source = deadlineLabel && line.search(dateWords) !== -1 ? deadlineLabel + "：" + line : line;
+    deadlineLabel = undefined;
+    const value = safeField(source, info.display_name, 2000);
     if (!value) {
       invalid++;
       previous = undefined;
-    } else if (key === "tasks" && !info.task && /^(?:締め?切り?|期限|納期|進捗|進み具合)(?:日)?[はが:：]/u.test(line)) {
+    } else if (key === "tasks" && !info.task && /^(?:締め?切り?|期限|納期|進捗|進み具合)(?:日)?\s*[はが:：]/u.test(source)) {
       if (!previous) invalid++;
       else {
         previous.text += "、" + value.text;
         previous.masked ||= value.masked;
       }
     } else {
-      safe.push(value);
-      previous = value;
+      previous = { ...value, basis: section };
+      safe.push(previous);
     }
   }
   return { safe, invalid };
@@ -135,15 +157,16 @@ function answerLines(answer: string, key: Question, info: ReadingContext) {
 async function prose(env: Env, input: Input, info: ReadingContext, answer: string) {
   const { safe, invalid } = answerLines(answer, input.question, info);
   const rows = safe.length && !info.task && hasAIConsent(info) && env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim()
-    ? await readIntroduction(env, input.question, safe.map(row => row.text), info.limit) : undefined;
-  const basisAt = (line: string) => input.basis ?? (explicitlySaid.test(line) ? "user_said" : "inferred");
-  const readings = rows ?? safe.map(({ text }, i) => localItem(input.question, text, i, basisAt(text), info));
+    ? await readIntroduction(env, input.question, safe.map(row => row.basis ? row.basis + "：" + row.text : row.text), info.limit)
+    : undefined;
+  const readings = rows ?? safe.map(({ text, basis }, i) => localItem(input.question, text, i,
+    input.basis ?? basis ?? (info.task || explicitlySaid.test(text) ? "user_said" : "inferred"), info));
   const items = readings.map(row => {
     const line = row && safe[row.sourceLine];
     if (!row || !line) return;
-    const basis = input.basis ?? (explicitlySaid.test(line.text) ? "user_said" : row.basis);
-    const date = explicitDeadline(line.text, basisAt(line.text), !!info.task);
-    const due_on = input.question === "tasks" && (!rows || row.due_on === date) ? date : undefined;
+    const basis = input.basis === "inferred" || line.basis === "inferred" ? "inferred" : row.basis;
+    const due_on = input.question === "tasks" && basis === "user_said"
+      ? explicitDeadline(line.text, !!info.task, row.due_on) : undefined;
     if (info.task && !due_on) return;
     const checked = checkedItem({
       text: info.task ?? row.text, basis, project: info.project ?? row.project ?? undefined,
