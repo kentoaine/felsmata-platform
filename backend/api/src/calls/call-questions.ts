@@ -51,19 +51,23 @@ export function confirmedAnswer(asked: AskedQuestion, answer: unknown, lines: st
   if (read(reply) === expected && settledReply(lines, read) === expected) return expected;
 }
 
-/** 本人が確認画面で承認した答えを質問に書き、答えたタスクを確定済みの節を保ったまま分け直す。 */
-export async function applyAnswers(db: Db, env: Parameters<typeof decomposeTaskTree>[1], answers: z.infer<typeof questionAnswer>[]) {
+/** 本人が確認画面で承認した答えを質問に書き、答えたタスクの ID を返す。 */
+export async function closeAnswered(db: Db, answers: z.infer<typeof questionAnswer>[]) {
   const taskIds = new Set<string>();
   for (const { id, answer } of answers) {
     const taskId = await closeQuestion(db, id, answer).catch(() => undefined);
     if (taskId) taskIds.add(taskId);
   }
-  if (!taskIds.size) return 0;
+  return taskIds;
+}
+
+/** 答えたタスクを、確定済みの節を保ったまま分け直す。 */
+export async function replanAnswered(db: Db, env: Parameters<typeof decomposeTaskTree>[1], taskIds: string[]) {
+  if (!taskIds.length) return;
   try {
-    const tasks = await listTaskTrees(db, `id=in.(${[...taskIds].join(",")})&status=eq.open`);
+    const tasks = await listTaskTrees(db, `id=in.(${taskIds.join(",")})&status=eq.open`);
     await Promise.allSettled(tasks.map(task => decomposeTaskTree(db, env, task, { answered: true })));
   } catch {
     logUpstreamStatus("PostgREST", "decompose_context", 0);
   }
-  return taskIds.size;
 }

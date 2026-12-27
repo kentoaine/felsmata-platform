@@ -61,9 +61,11 @@ export function deadlineReplies(lines: readonly string[], works: readonly WorkNa
 /** 作業を名指しして言った締切だけを返す。名前の無い「明日まで」や、同じ題名が 2 件ある作業には付けない。 */
 export function spokenDeadlines(replies: readonly string[], works: readonly WorkName[], today: string, zone: string) {
   const all = taskSpeech([...replies], works.map(work => work.name), today, zone);
+  const byWork = new Map<string, string[]>();
+  for (const reply of replies) for (const { key } of mentionedWorks(reply, works)) byWork.set(key, [...byWork.get(key) ?? [], reply]);
   return ({ key, name }: WorkName) => {
-    if (works.filter(work => titleKey(work.name) === titleKey(name)).length > 1) return;
-    const own = replies.filter(reply => mentionedWorks(reply, works).some(work => work.key === key));
+    const own = byWork.get(key);
+    if (!own?.some(reply => datedWords(reply).length) || works.filter(work => titleKey(work.name) === titleKey(name)).length > 1) return;
     return taskSpeech(own, [name], today, zone)(name)?.dueAt == null ? undefined : all(name)?.dueAt ?? undefined;
   };
 }

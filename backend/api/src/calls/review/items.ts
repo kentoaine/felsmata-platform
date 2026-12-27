@@ -14,6 +14,7 @@ import { titleKey } from "../../tasks/task-actions";
 import { hasCountUnit } from "../../tasks/task-kind-text";
 import { inRangeQuantity } from "../../tasks/task-plan";
 import { type NotedItem, restMinutes, type Extracted } from "./extraction";
+import { outline, projectName } from "./spoken-works";
 
 export function itemKey(group: CallItemRow["item_group"], title: string): string {
   return `${group}:${titleKey(title)}`;
@@ -64,6 +65,10 @@ export const itemDetail = z.object({
   actionProgress: actionProgress.optional(),
   dayAnswer: answerRecord.optional(),
   restMinutes: restMinutes.optional(),
+  /** 候補（inbox）の採否。adopt は未完了のタスクにし、drop は候補から外す。 */
+  intake: z.enum(["adopt", "drop"]).optional(),
+  outline: outline.optional(),
+  project: projectName.optional(),
   summaryFromApproval: z.literal(true).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   invalidDue: z.boolean().optional(),

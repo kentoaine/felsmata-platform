@@ -12,6 +12,7 @@ import { placementProposal } from "../../planning/placement-rule";
 import { missedLabel, type MissedCall } from "../scheduling/ring-history";
 import { taskActions } from "../../tasks/task-actions";
 import { taskKindsForExtraction, taskWeightsText } from "../../tasks/task-kind-text";
+import { spokenWork, worksPrompt } from "./spoken-works";
 
 export const MAX_EXTRACTED_ITEMS = 20;
 
@@ -71,6 +72,8 @@ export const withMissedAnswer = extraction.extend({
   missedAnswer: missedAnswer.nullable().describe("通話の目標で聞いた前の電話に出られなかった理由を本人が話したときだけ。ほかはnull"),
 });
 
+export const spokenWorks = spokenWork.array().max(MAX_EXTRACTED_ITEMS).describe("作業ごとに、本人が話した終わりの形、手順、プロジェクト。無ければ []");
+
 export function extractionPrompt(input: {
   evening: boolean;
   missed?: MissedCall;
@@ -83,6 +86,7 @@ export function extractionPrompt(input: {
   weights: CurrentWeight[];
   confirmed: z.infer<typeof confirmedItem>[];
   noted: NotedItem[];
+  works?: { candidates: { id: string; title: string }[]; projects: string[] };
 }): string {
   const tasks = input.open.map(task => {
     const actions = taskActions(task);
@@ -137,6 +141,7 @@ export function extractionPrompt(input: {
     `いまある区分: ${input.categories.join("、") || "なし"}`,
     `いまあるタスク（1行に1件）:\n${tasks.join("\n") || "なし"}`,
     `すでに覚えていること memories: ${JSON.stringify(input.lasting)}`,
+    ...(input.works ? worksPrompt(input.works.candidates, input.works.projects) : []),
     `類型の一覧（kind=ラベル 工程: key=名前）:\n${taskKindsForExtraction()}`,
     `いまの進め方（kind/工程の key=変更）: ${taskWeightsText(input.weights, true) || "まだない"}`,
     `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${input.confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,

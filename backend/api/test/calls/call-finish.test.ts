@@ -159,7 +159,7 @@ function fakePostgrest(
   return { db, sent };
 }
 
-function postCall(db: Db, action: "finish" | "apply", body: object, key?: string, supported = key !== undefined) {
+function postCall(db: Db, action: "finish" | "apply", body: object, key?: string, supported = key !== undefined, extra = "") {
   const app = new Hono<AppEnv>()
     .use(async (c, next) => {
       c.set("db", db);
@@ -168,7 +168,7 @@ function postCall(db: Db, action: "finish" | "apply", body: object, key?: string
     })
     .route("/", calls).route("/", callReview)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
-  return app.request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true&supportsActionProgress=true" : ""}`, {
+  return app.request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true&supportsActionProgress=true" + extra : ""}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, { ...env, ANTHROPIC_API_KEY: key });
 }
@@ -490,6 +490,114 @@ describe("通話で決まった締切", () => {
   it("読み取りに失敗しても、言った締切は残る", async () => {
     const { dues } = await run("キャラクター: 考察の締切はいつ？\n本人: 月末", ["考察", "図版を作る"], new Response(null, { status: 429 }));
     expect(dues).toEqual([["考察", "2026-12-31T23:59:00+09:00"]]);
+  });
+});
+
+describe("候補の採否と、通話で話した小さい一歩", () => {
+  const started_at = "2026-12-08T00:19:15Z";
+  const extra = "&supportsTaskDecisions=true";
+  const candidate = (title: string, dueAt: string | null = null) => ({ ...openTask(title, dueAt), status: "inbox", source: "mcp" });
+  const work = (changes: object) => ({ taskId: null, title: "", done: null, steps: [], project: null, lines: [], ...changes });
+  const reviewed = z.object({ items: callItemRow.array() });
+
+  async function run({ transcript, tasks, items = [], works = [], supported = true, fail = false, noted = [] }: {
+    transcript: string; tasks: ReturnType<typeof openTask>[]; items?: object[]; works?: object[]; supported?: boolean; fail?: boolean;
+    noted?: object[];
+  }) {
+    const asked = stubUpstreams({ model: fail ? new Response(null, { status: 429 })
+      : Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items, works }) } }] }) });
+    const { db, sent } = fakePostgrest({ kind: "intake", ended_at: null, summary: "", started_at }, [], { openTasks: tasks, consent: AI_CONSENT_VERSION });
+    const response = await postCall(db, "finish", { transcript, noted }, "", true, supported ? extra : "");
+    expect(response.status).toBe(200);
+    return { db, sent, asked, items: reviewed.parse(await response.json()).items };
+  }
+
+  it("引き受けた候補、見送った候補、話に出なかった候補を分け、引き受けた候補に締切・プロジェクト・一歩を入れる", async () => {
+    const tasks = [candidate("有機化学レポート"), candidate("英語スライド"), candidate("名簿の確認")];
+    const { db, sent, items } = await run({
+      tasks,
+      transcript: ["キャラクター: 有機化学レポートが候補にあるよ。これ、自分の用件で合うとる？", "本人: うん、夏の実習のやつ", "キャラクター: 締切はいつ？", "本人: 来週の金曜",
+        "キャラクター: 最初の一歩は、見出しを3つ書くでどう？", "本人: うん", "キャラクター: 英語スライドは自分の用件で合うとる？", "本人: それはもう終わった"].join("\n"),
+      works: [work({ taskId: tasks[0]?.id, title: "有機化学レポート", steps: ["見出しを3つ書く"], project: "夏の実習", lines: [1, 5] })],
+    });
+    expect(items).toMatchObject([
+      { item_group: "plan", title: "有機化学レポート", detail: { intake: "adopt", taskId: tasks[0]?.id, dueAt: "2026-12-18T23:59:00+09:00",
+        project: "夏の実習", outline: { done: null, steps: ["見出しを3つ書く"] } } },
+      { item_group: "plan", title: "英語スライド", detail: { intake: "drop", taskId: tasks[1]?.id } },
+    ]);
+    expect(items.some(item => "needsConfirmation" in item.detail)).toBe(false);
+
+    const ids = items.map(item => item.id);
+    expect((await postCall(db, "apply", { acceptedIds: ids }, "", true)).status).toBe(409);
+    const applied = await postCall(db, "apply", { acceptedIds: ids }, "", true, extra);
+    expect(await applied.json()).toMatchObject({ applied: 2 });
+    // 候補の行は、承認のトリガーが同じ取引で変える（supabase/tests/call_review.sql）。
+    expect(applyCalls(sent)).toMatchObject([{ p_item_ids: ids, p_tasks: [], p_plans: [] }]);
+    const planned = sent.filter(call => call.table === "fm_tasks" && call.method === "GET" && call.query.includes(`id=in.(${String(tasks[0]?.id)})`));
+    expect(planned.length).toBeGreaterThan(0);
+  });
+
+  it("読み取りに失敗しても、採否は残る", async () => {
+    const tasks = [candidate("有機化学レポート")];
+    const { items } = await run({ tasks, fail: true, transcript: "キャラクター: 有機化学レポートは自分の用件で合うとる？\n本人: うん" });
+    expect(items).toMatchObject([{ detail: { intake: "adopt", taskId: tasks[0]?.id } }]);
+  });
+
+  it("候補と同じ作業を新しいタスクにせず、返事がはっきりしなければ最初は切で出す", async () => {
+    const tasks = [candidate("有機化学レポート")];
+    const { items } = await run({ tasks, transcript: "本人: 有機化学レポートのことも考えとる", items: [{ ...extracted.items[0], title: "有機化学レポート" }],
+      noted: [{ group: "task", title: "有機化学レポート" }] });
+    expect(items).toMatchObject([{ item_group: "plan", detail: { intake: "adopt", taskId: tasks[0]?.id, needsConfirmation: true } }]);
+  });
+
+  it("既存のタスクで話した一歩は、そのタスクへの手順の案になり、反映で前提として分解に渡す", async () => {
+    const task = { ...openTask("学会の発表準備"), updated_at: "2026-12-07T00:00:00Z", fm_task_nodes: [] };
+    const { db, sent, items } = await run({
+      tasks: [task], transcript: "キャラクター: 学会の発表準備は、どうなったら終わり？\n本人: 先生に通しで見せられたら\nキャラクター: 最初の一歩は？\n本人: 見出しを書き出す",
+      works: [work({ taskId: task.id, title: task.title, done: "先生に通しで見せられる", steps: ["見出しを書き出す", "会場を予約する"], lines: [1, 3] })],
+    });
+    expect(items).toMatchObject([{ item_group: "plan", title: task.title,
+      detail: { taskId: task.id, outline: { done: "先生に通しで見せられる", steps: ["見出しを書き出す"] }, startAt: null, dueAt: null } }]);
+    const asked = stubUpstreams({ model: new Response(null, { status: 429 }) });
+    const applied = await postCall(db, "apply", { acceptedIds: items.map(item => item.id) }, "", true, extra);
+    expect(applied.status).toBe(200);
+    expect(applyCalls(sent)).toMatchObject([{ p_tasks: [], p_steps: [], p_plans: [] }]);
+    expect(asked[0]?.user).toContain("終わりの形は「先生に通しで見せられる」");
+    expect(asked[0]?.user).toContain("最初の一歩は「見出しを書き出す」");
+    // 分解に失敗しても、話したことは前提としてタスクに残る。
+    expect(sent.find(call => call.table === "fm_tasks" && call.method === "PATCH")?.body).toMatchObject({
+      decompose_failed: true, brief: { assumptions: ["終わりの形は「先生に通しで見せられる」", "最初の一歩は「見出しを書き出す」"] },
+    });
+  });
+
+  it("迷った一歩は最初は切で出し、断った一歩は出さない", async () => {
+    const task = openTask("学会の発表準備");
+    const transcript = (reply: string) => "キャラクター: 学会の発表準備は、見出しを3つ書くところからでどう？\n本人: " + reply;
+    const works = [work({ taskId: task.id, title: task.title, steps: ["見出しを3つ書く"], lines: [1] })];
+    expect((await run({ tasks: [task], transcript: transcript("うーん、できたらな"), works })).items)
+      .toMatchObject([{ detail: { taskId: task.id, needsConfirmation: true, outline: { steps: ["見出しを3つ書く"] } } }]);
+    expect((await run({ tasks: [task], transcript: transcript("それは無理やな"), works })).items).toEqual([]);
+  });
+
+  it("同じ成果物に向かう細かい用件は、1件のタスクとその手順にまとめ、プロジェクトを入れる", async () => {
+    const { db, sent, items } = await run({
+      tasks: [], transcript: "本人: 秋の展示のパネルを作りたい\n本人: 写真を選ぶのと、説明文を書くのがある",
+      items: [{ ...extracted.items[0], title: "展示のパネルを作る" }],
+      works: [work({ title: "展示のパネルを作る", steps: ["写真を選ぶ", "説明文を書く"], project: "秋の展示", lines: [0, 1] })],
+      noted: [{ group: "task", title: "写真を選ぶ" }, { group: "task", title: "説明文を書く" }],
+    });
+    expect(items).toMatchObject([{ item_group: "task", title: "展示のパネルを作る", detail: { project: "秋の展示", outline: { steps: ["写真を選ぶ", "説明文を書く"] } } }]);
+    await postCall(db, "apply", { acceptedIds: items.map(item => item.id) }, "", true, extra);
+    expect(applyCalls(sent)[0]?.p_tasks).toMatchObject([{ id: items[0]?.id, item_id: items[0]?.id, title: "展示のパネルを作る" }]);
+  });
+
+  it("採否を知らない版には今の形で答え、候補の話を別のタスクの締切にしない", async () => {
+    const tasks = [candidate("有機化学レポート"), openTask("化学レポート")];
+    const { items, asked } = await run({ tasks, supported: false,
+      transcript: "キャラクター: 有機化学レポートは自分の用件で合うとる？\n本人: うん\nキャラクター: 有機化学レポートの締切はいつ？\n本人: 来週の金曜" });
+    expect(items).toEqual([]);
+    expect(asked[0]?.system).not.toContain("works");
+    expect(z.object({ properties: z.record(z.string(), z.unknown()) }).parse(asked[0]?.schema).properties).not.toHaveProperty("works");
   });
 });
 
@@ -1392,6 +1500,7 @@ describe("端末だけで確かめる休息", () => {
   });
 
   it("言い直しの最後の時刻と分数だけを返し、確認項目・要約・反映の記憶に残さない", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-08T00:25:00Z") });
     const other = { ...extracted.items[0], group: "plan", title: "見直し" };
     const duplicate = { ...other, group: "memory", title: "休息をとる", lasting: true };
     const asked = stubUpstreams({ model: model([other, rest, { ...rest, startAt: "2026-12-08 13:30",

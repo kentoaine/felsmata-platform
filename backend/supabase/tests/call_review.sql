@@ -343,6 +343,87 @@ begin
 end
 $$;
 
+-- 候補の採否と、新しいタスクのプロジェクト。
+do $$
+declare
+  call uuid;
+  taken uuid;
+  opened uuid;
+  dropped uuid;
+  silent uuid;
+  gone uuid;
+  others uuid;
+  adopts uuid;
+  fills uuid;
+  drops uuid;
+  drops_open uuid;
+  ignored uuid;
+  added uuid;
+  invalid uuid;
+  change text;
+begin
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
+  insert into public.fm_tasks(title,status) values ('他人の候補','inbox') returning id into others;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', true);
+  insert into public.fm_tasks(title,status,due_at,project) values ('有機化学レポート','inbox','2026-12-20 18:00+09','講義') returning id into taken;
+  insert into public.fm_tasks(title,status,project) values ('英語スライド','open','英語') returning id into opened;
+  insert into public.fm_tasks(title,status) values ('名簿の確認','inbox') returning id into dropped;
+  insert into public.fm_tasks(title,status) values ('部室の片づけ','inbox') returning id into silent;
+  insert into public.fm_tasks(title,status) values ('消えた候補','inbox') returning id into gone;
+  update public.fm_tasks set decompose_failed = false where id in (taken, opened);
+  insert into public.fm_calls(kind) values ('intake') returning id into call;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','有機化学レポート',
+    jsonb_build_object('intake','adopt','taskId',taken,'startAt','2026-12-18T10:00:00+09:00','dueAt',null)) returning id into adopts;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','英語スライド',
+    jsonb_build_object('intake','adopt','taskId',opened,'dueAt','2026-12-22T18:00:00+09:00')) returning id into fills;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','名簿の確認',
+    jsonb_build_object('intake','drop','taskId',dropped)) returning id into drops;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','英語スライド',
+    jsonb_build_object('intake','drop','taskId',opened)) returning id into drops_open;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','部室の片づけ',
+    jsonb_build_object('intake','drop','taskId',silent)) returning id into ignored;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'task','展示の図版',
+    '{"project":"秋の展示"}') returning id into added;
+
+  -- 他人の候補、消えた候補、決まりに無い採否が混ざれば、ほかの項目も反映しない。
+  delete from public.fm_tasks where id = gone;
+  foreach change in array array[others::text, gone::text, 'unknown'] loop
+    insert into public.fm_call_items(call_id,item_group,title,detail) values (call,'plan','無効な採否',
+      jsonb_build_object('intake',case change when 'unknown' then change else 'adopt' end,
+        'taskId',case change when 'unknown' then taken::text else change end)) returning id into invalid;
+    begin
+      perform public.fm_apply_call_review(call,array[drops,invalid],'[]','[]','[]','[]','[]','{}',true);
+      raise exception '無効な採否を反映できた';
+    exception when sqlstate 'PT409' then null;
+    end;
+    delete from public.fm_call_items where id = invalid;
+  end loop;
+  if not exists (select from public.fm_tasks where id = dropped and status = 'inbox')
+    then raise exception '失敗した反映で候補が消えた'; end if;
+
+  for attempt in 1..2 loop
+    if public.fm_apply_call_review(call,array[adopts,fills,drops,drops_open,added],
+      jsonb_build_array(jsonb_build_object('item_id',added,'id',added,'title','展示の図版')),'[]','[]','[]','[]','{}',true) is distinct from 5
+      then raise exception '採否の承認か再送に失敗した'; end if;
+  end loop;
+  if not exists (select from public.fm_tasks where id = taken and status = 'open' and decompose_failed and completed_at is null
+      and planned_at = '2026-12-18 10:00+09' and due_at = '2026-12-20 18:00+09' and project = '講義')
+    then raise exception '引き受けた候補が、元の締切とプロジェクトを保って未完了にならない'; end if;
+  if not exists (select from public.fm_tasks where id = opened and status = 'open' and not decompose_failed
+      and due_at = '2026-12-22 18:00+09' and project = '英語')
+    then raise exception '先に引き受けたタスクに締切だけを足せないか、見送りで消えた'; end if;
+  if exists (select from public.fm_tasks where id = dropped)
+    or not exists (select from public.fm_tasks where id = silent and status = 'inbox')
+    or (select accepted from public.fm_call_items where id = ignored) is distinct from false
+    then raise exception '承認した見送りだけが候補から外れていない'; end if;
+  if not exists (select from public.fm_tasks where id = added and status = 'open' and project = '秋の展示')
+    then raise exception '新しいタスクにプロジェクトが入らない'; end if;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
+  if not exists (select from public.fm_tasks where id = others and status = 'inbox')
+    then raise exception '他人の候補に影響した'; end if;
+end
+$$;
+
 set local role anon;
 do $$
 begin
