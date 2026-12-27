@@ -128,6 +128,41 @@ it.each(["始める", "今はしない"])("電話が切でも開始の通知で�
   expect(sends).not.toHaveBeenCalled();
 });
 
+it.each([[false, 10], [true, 10], [false, 33], [true, 33]] as const)(
+  "今日はここまで・休憩の見送りで、同じ日の対象だけを止める。電話 %s、見送りは8時から %i 分後", async (ringForCalls, elapsed) => {
+    const paused = taskRow({ id: block.taskId, planned_at: iso(30) });
+    fakeNode(paused, "確認", { id: block.actionId });
+    const later = taskRow({ planned_at: iso(120) });
+    fakeNode(later, "印刷");
+    const profile = { onboarded_at: iso(-1), ring_for_calls: ringForCalls, wake_minutes: 420, evening_call_minutes: null };
+    fakeDb(new Map<string, unknown>([["fm_profiles", [profile]], ["fm_tasks", [paused, later]]]));
+    const { object } = scheduler({ ...await env("PAUSE"), TIME_ZONE: "Asia/Tokyo" });
+    const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+    await object.setDevice(token, "production");
+    await object.setDevice(token, "production", "push");
+    const sync = async () => (await request("PUT", "/v1/calls/schedule", { ...settings, ladder: undefined }, { bindings })).json();
+    const nudge = (offset: number) => ({ at: iso(offset), kind: "nudge" });
+    expect(await sync()).toEqual({ calls: [nudge(35), nudge(125)] });
+    vi.setSystemTime(at(elapsed));
+    const decline = await request("POST", "/v1/calls/not-started", { actionId: block.actionId }, { bindings });
+    expect(await decline.json()).toEqual({ next: "keep" });
+    expect(await object.scheduled()).toEqual([nudge(125)]);
+    expect(await sync()).toEqual({ calls: [nudge(125)] });
+    const dbFetch = fetch;
+    const sends = apns(200);
+    vi.setSystemTime(at(35));
+    await object.alarm();
+    expect(sends).not.toHaveBeenCalled();
+    vi.setSystemTime(at(125));
+    await object.alarm();
+    expect(sends).toHaveBeenCalledOnce();
+    expect(new Headers(sends.mock.calls[0]?.[1].headers).get("apns-push-type")).toBe(ringForCalls ? "voip" : "alert");
+    vi.stubGlobal("fetch", dbFetch);
+    vi.setSystemTime(start + DAY);
+    paused.planned_at = iso(1440 + 30);
+    expect(await sync()).toEqual({ calls: [nudge(1440 + 35)] });
+  });
+
 it.each(["継続", "静かな日", "完了"])("電話を切にして開始と重なった朝は、通知だけを45分後へ回す。再同期後は %s", async state => {
   const { object } = scheduler(await env("OVERLAP"));
   const urgent = { ...plan, blocks: [{ ...block, mustToday: true }] };
