@@ -1,6 +1,6 @@
-import { asksDeadline } from "../../planning/answer-deadline";
 import { datedWords } from "../call-task-speech";
 import { clauses, dialogueTurns, replyVerdict } from "./dialogue";
+import { deadlineQuestion } from "./spoken-deadlines";
 import { mentionedWorks, type WorkName } from "./work-names";
 
 export type Decision = "adopt" | "drop";
@@ -38,7 +38,7 @@ function withoutNames(text: string, works: readonly WorkName[]) {
 function questionOf(text: string, works: readonly WorkName[]): Question {
   const sentences = text.split(/(?<=[。!?])/u);
   const question = withoutNames(sentences.filter(sentence => sentence.endsWith("?")).at(-1) ?? sentences.at(-1) ?? "", works);
-  if (asksDeadline.test(question)) return "due";
+  if (deadlineQuestion(withoutNames(text, works))) return "due";
   if (new RegExp(self + `の(?:${thing}|や|で|\\?)|用件|担当|${self}(?:が|で)やる`, "u").test(question)
     || (/合(?:う|っ)|間違い/u.test(question) && /候補|用件|担当/u.test(text))) return "own";
   if (!partial.test(text)) {

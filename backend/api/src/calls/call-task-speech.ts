@@ -34,8 +34,17 @@ function dateFor(word: string, today: string) {
   return month.toISOString().slice(0, 8) + String(day).padStart(2, "0");
 }
 
+/** 「夕方の5時」「正午」「今夜8時」を、時刻として読める言い方にそろえる。 */
+function clockWords(text: string) {
+  const clocked = String.raw`の?(\d{1,2})(?=時(?!間)|:\d{2})`;
+  return text.replace(/正午/gu, "12時")
+    .replace(new RegExp("今[夜晩]" + clocked, "gu"), "今日夜$1")
+    .replace(new RegExp("晩" + clocked, "gu"), "夜$1")
+    .replace(new RegExp("(?:夕方?|お?昼)" + clocked, "gu"), (_, hour: string) => (Number(hour) < 10 ? "午後" : "") + hour);
+}
+
 function plain(text: string) {
-  return compact(text).replace(/(今週|来週|来月)の/gu, "$1")
+  return clockWords(compact(text)).replace(/(今週|来週|来月)の/gu, "$1")
     .replace(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/gu, "$1年$2月$3日");
 }
 
@@ -47,6 +56,15 @@ export function monthDates(text: string, today: string) {
 /** 「来週の金曜の17時」のような日付のある言い方をそのままの語で返す。時刻だけのものは入らない。 */
 export function datedWords(text: string) {
   return [...plain(text).matchAll(moment)].flatMap(match => match[1] ? [match[0]] : []);
+}
+
+export function hasMoment(text: string) {
+  return plain(text).search(moment) >= 0;
+}
+
+/** 日付と時刻の言い方を除いた残り。 */
+export function withoutMoments(text: string) {
+  return plain(text).replace(moment, "");
 }
 
 function fieldAt(before: string, after: string): Field | undefined {
