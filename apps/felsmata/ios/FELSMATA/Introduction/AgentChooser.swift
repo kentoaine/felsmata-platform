@@ -7,7 +7,7 @@ struct AgentChooser: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let talk: IntroductionTalk
 
-    private var connecting: AgentEntry? {
+    private var connecting: AgentKind? {
         if case .connecting(let entry) = talk.stage { entry } else { nil }
     }
 
@@ -29,16 +29,17 @@ struct AgentChooser: View {
                             .accessibilityIdentifier("introduction-connection")
                         }
                     }
-                    heading("新しくつなぐ")
                 }
+                heading("アプリでつなぐ")
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(AgentEntry.allCases) { entry in
-                        tile(entry.client, title: entry.title, symbol: entry.place.symbol, busy: connecting == entry) {
-                            await talk.connect(entry)
-                        }
-                        .accessibilityIdentifier("introduction-entry-\(entry.rawValue)")
-                    }
+                    ForEach(AgentKind.apps) { entry in option(entry, symbol: "iphone") }
                 }
+                heading("Mac でつなぐ")
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(AgentKind.terminals) { entry in option(entry, symbol: "laptopcomputer") }
+                }
+                Divider()
+                option(.other, symbol: "bubble.left")
                 NavigationLink { BrowserConnectView() } label: {
                     Label("ブラウザでつなぐ", systemImage: "globe").frame(minHeight: 44)
                 }
@@ -58,6 +59,13 @@ struct AgentChooser: View {
             .accessibilityAddTraits(.isHeader)
     }
 
+    private func option(_ entry: AgentKind, symbol: String) -> some View {
+        tile(entry, title: entry.title, symbol: symbol, busy: connecting == entry) {
+            await talk.connect(entry)
+        }
+        .accessibilityIdentifier("introduction-entry-\(entry.rawValue)")
+    }
+
     private func tile(_ kind: AgentKind, title: String, symbol: String, busy: Bool = false,
                       action: @escaping () async -> Void) -> some View {
         Button { Task { await action() } } label: {
@@ -75,16 +83,6 @@ struct AgentChooser: View {
         }
         .buttonStyle(.plain)
         .dimmedWhenDisabled(connecting != nil)
-    }
-}
-
-private extension AgentEntry.Place {
-    var symbol: String {
-        switch self {
-        case .terminal: "laptopcomputer"
-        case .chat: "bubble.left"
-        case .page: "iphone"
-        }
     }
 }
 

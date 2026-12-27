@@ -6,7 +6,7 @@ import Observation
 final class IntroductionTalk {
     enum Stage: Equatable {
         case choosing
-        case connecting(AgentEntry)
+        case connecting(AgentKind)
         /// 開き直した直後は、対話の中身をまだ読んでいない。
         case open(IntroductionProgress, Introduction?)
     }
@@ -71,16 +71,16 @@ final class IntroductionTalk {
 
     // MARK: - 始める
 
-    func connect(_ entry: AgentEntry) async {
+    func connect(_ entry: AgentKind) async {
         await start(entry) { api in
-            let link = try await api.issueLink(for: entry.client)
+            let link = try await api.issueLink(for: entry)
             guard link.isValid(for: api.baseURL) else { throw APIClient.Failure.server(status: 502, code: "invalid_link") }
             return (link.connectionId, link)
         }
     }
 
     func ask(_ connection: McpConnection) async {
-        await start(AgentEntry(client: AgentKind(connection: connection))) { _ in (connection.id, nil) }
+        await start(AgentKind(connection: connection)) { _ in (connection.id, nil) }
     }
 
     /// 使われないまま 15 分を過ぎた鍵を、同じ AI で作り直す。
@@ -99,11 +99,11 @@ final class IntroductionTalk {
         await store.agentConnections.reload(offerPairingIfEmpty: false)
         guard let connection = connections.max(by: { $0.createdAt < $1.createdAt }) else { return }
         defaults.set(now, forKey: key)
-        await start(AgentEntry(client: AgentKind(connection: connection)), followUp: true) { _ in (connection.id, nil) }
+        await start(AgentKind(connection: connection), followUp: true) { _ in (connection.id, nil) }
         if stage == .choosing { trouble = nil }
     }
 
-    private func start(_ entry: AgentEntry, followUp: Bool = false,
+    private func start(_ entry: AgentKind, followUp: Bool = false,
                        connection: (APIClient) async throws -> (UUID, AgentLink?)) async {
         guard canChoose, allowed, let store else { return }
         await close()
@@ -126,18 +126,39 @@ final class IntroductionTalk {
         }
     }
 
+    func copied(for id: UUID, openFailed: Bool = false) {
+        guard case .open(var progress, let reply) = stage, progress.introduction == id, reply?.phase == .waiting,
+              progress.handoff != .connected, progress.handoff != .expired else { return }
+        progress.handoff = openFailed ? .openFailed : .copied
+        update(progress, reply)
+    }
+
     // MARK: - 読む
 
     func refresh() async {
-        guard case .open(let progress, _) = stage, allowed, choices.isEmpty, let store else { return }
+        guard case .open(let progress, _) = stage, progress.handoff != .expired, allowed, choices.isEmpty, let store else { return }
+        revision += 1
         let current = revision
         do {
             let reply = try await store.api.introduction(progress.introduction)
-            guard revision == current else { return }
+            guard revision == current, !Task.isCancelled else { return }
+            if reply.phase == .waiting, progress.link != nil, progress.handoff != .ready,
+               !connections.contains(where: { $0.id == progress.connection }) {
+                await store.agentConnections.reload(offerPairingIfEmpty: false)
+                guard revision == current, !Task.isCancelled else { return }
+            }
             if trouble != .notKept { trouble = nil }
             await receive(reply)
         } catch {
-            guard revision == current, isReading(progress.introduction) else { return }
+            guard revision == current, !Task.isCancelled, isReading(progress.introduction) else { return }
+            if case APIClient.Failure.server(404, _) = error, let link = progress.link, link.expiresAt <= .now {
+                var ended = progress
+                ended.handoff = .expired
+                ended.link = nil
+                trouble = nil
+                update(ended, nil)
+                return
+            }
             fail(error)
         }
     }
@@ -162,7 +183,12 @@ final class IntroductionTalk {
     private func receive(_ reply: Introduction) async {
         guard case .open(var progress, _) = stage, progress.introduction == reply.id, let store else { return }
         let seen = reply.masked(by: NameMask(ownNames: [store.profile?.displayName ?? ""]))
-        if seen.phase != .waiting { progress.link = nil }
+        if seen.phase != .waiting {
+            progress.link = nil
+        } else if progress.link != nil, connections.contains(where: { $0.id == progress.connection }) {
+            progress.handoff = .connected
+            progress.link = nil
+        }
         do {
             for turn in seen.turns {
                 for item in turn.items where item.answer.kept && !progress.kept.contains(item.id) {

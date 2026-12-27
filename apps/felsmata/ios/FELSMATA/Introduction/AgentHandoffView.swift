@@ -1,31 +1,30 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 渡して、相手が来るのを待つ画面。Mac で貼ると、ここが会話の画面に変わる。
 struct AgentHandoffView: View {
     @Environment(\.openURL) private var openURL
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var copied = false
     let talk: IntroductionTalk
     let progress: IntroductionProgress
 
-    private var entry: AgentEntry { progress.entry }
-    private var text: String { AgentHandoff.text(for: entry, link: progress.link) }
+    private var completed: Int { progress.handoff.completed }
+    private var connected: Bool { progress.link == nil && progress.handoff != .expired }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let expired = progress.link.map { $0.expiresAt <= context.date } ?? false
+            let expired = progress.handoff == .expired || (progress.link.map { $0.expiresAt <= context.date } ?? false)
             ScrollView {
                 VStack(spacing: 20) {
-                    BubbleText(text: expired ? "時間が過ぎたみたい。もう一度つくる？" : line)
-                        .multilineTextAlignment(.center)
                     pair
                     if expired {
+                        BubbleText(text: "時間が過ぎたみたい。もう一度つくる？")
+                            .multilineTextAlignment(.center)
                         PrimaryButton("つくり直す", symbol: "arrow.clockwise") { Task { await talk.renewLink() } }
                             .accessibilityIdentifier("introduction-renew")
                     } else {
-                        handoff
+                        let route = progress.entry.handoff(link: progress.link, state: progress.handoff)
+                        steps(route)
                         if let link = progress.link { remaining(until: link.expiresAt, at: context.date) }
+                        details(route)
                     }
                     if let trouble = talk.trouble { TalkTrouble(trouble: trouble) { Task { await talk.refresh() } } }
                 }
@@ -36,47 +35,83 @@ struct AgentHandoffView: View {
         .screenBackground()
     }
 
-    private var line: String {
-        switch (entry.place, copied) {
-        case (.terminal, false): "これを Mac のターミナルに貼ってね"
-        case (.terminal, true): "貼ってくれたら、ここで話しはじめるよ"
-        case (.chat, false): "これを \(entry.title) に貼ってね"
-        case (.chat, true): "貼ってくれたら、ここで話しはじめるよ"
-        case (.page, false): "Claude につないで、コピーした文を貼ってね"
-        case (.page, true): "貼ってくれたら、ここで話しはじめるよ"
-        }
-    }
-
     private var pair: some View {
         HStack(spacing: 16) {
-            OwlAvatar(face: copied ? "face_smile" : "face_neutral", size: 104)
-            Image(systemName: "ellipsis")
+            OwlAvatar(face: completed > 0 ? "face_smile" : "face_neutral", size: 104)
+            Image(systemName: connected ? "link" : "ellipsis")
                 .font(.title.bold())
-                .foregroundStyle(Theme.spectrum)
-                .symbolEffect(.variableColor.iterative, isActive: copied && !reduceMotion)
+                .foregroundStyle(Theme.action)
                 .accessibilityHidden(true)
             VStack(spacing: 4) {
-                AgentAvatar(kind: entry.client, size: 88)
-                Text(verbatim: entry.title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                AgentAvatar(kind: progress.entry, size: 88)
+                Text(verbatim: progress.entry.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(progress.entry.name)、\(connected ? "接続済み" : "接続待ち")")
     }
 
-    @ViewBuilder private var handoff: some View {
-        let page = entry.place == .page ? progress.link.flatMap(AgentHandoff.connectorPage) : nil
-        PrimaryButton(copied ? "コピーしました" : page == nil ? "コピー" : "コピーして Claude を開く", symbol: copied ? "checkmark" : "doc.on.doc") {
-            copy()
-            if let page { openURL(page) }
+    private func steps(_ route: AgentHandoff) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if completed == 0 {
+                PrimaryButton(route.steps[0], symbol: "1.circle.fill") { copy(route) }
+                    .accessibilityLabel("手順1、\(route.steps[0])")
+                    .accessibilityValue("いまの手順")
+                    .accessibilityIdentifier("introduction-copy")
+            } else {
+                let first = progress.handoff == .openFailed ? "コピーしました" : route.steps[0]
+                let reopens = route.url != nil && progress.handoff != .connected
+                Button { copy(route) } label: {
+                    HStack {
+                        step(0, title: first)
+                        Spacer(minLength: 8)
+                        Image(systemName: reopens ? "arrow.up.right.square" : "doc.on.doc").foregroundStyle(Theme.action)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("手順1、\(first)")
+                .accessibilityValue("完了")
+                .accessibilityHint("もう一度\(reopens ? route.steps[0] : "コピー")")
+                .accessibilityIdentifier("introduction-copy")
+            }
+            ForEach(route.steps.indices.dropFirst(), id: \.self) { index in
+                step(index, title: route.steps[index])
+            }
+            if route.place == .terminal {
+                Text("同じ Apple ID の Mac にそのまま貼れます")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            }
         }
-        .accessibilityIdentifier("introduction-copy")
-        ShareLink(item: text) { Label("送る", systemImage: "square.and.arrow.up").frame(minHeight: 44) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .card()
+    }
+
+    private func step(_ index: Int, title: String) -> some View {
+        let done = index < completed
+        let current = index == completed
+        return HStack(spacing: 12) {
+            Image(systemName: done ? "checkmark.circle.fill" : "\(index + 1).circle\(current ? ".fill" : "")")
+                .font(.title2).foregroundStyle(current || done ? Theme.action : Theme.text2)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(current ? .headline : .subheadline)
+                .foregroundStyle(current ? Color.primary : Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("手順\(index + 1)、\(title)")
+        .accessibilityValue(done ? "完了" : current ? "いまの手順" : "")
+    }
+
+    @ViewBuilder private func details(_ route: AgentHandoff) -> some View {
+        ShareLink(item: route.text) { Label("送る", systemImage: "square.and.arrow.up").frame(minHeight: 44) }
             .font(.subheadline.weight(.semibold))
             .accessibilityIdentifier("introduction-share")
-        if entry.place == .terminal {
-            Label("確認が出たら Enter", systemImage: "return").font(.footnote).foregroundStyle(Theme.text2)
-        }
         DisclosureGroup("コピーする文") {
-            Text(verbatim: text.replacing(/fma_[A-Za-z0-9_-]+/, with: "…"))
+            Text(verbatim: route.preview)
                 .font(.footnote.monospaced())
                 .foregroundStyle(Theme.text2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -90,9 +125,15 @@ struct AgentHandoffView: View {
     }
 
     /// Mac にもそのまま貼れるように、ほかの端末との共有は切らない。鍵の期限で消す。
-    private func copy() {
-        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]],
+    private func copy(_ route: AgentHandoff) {
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: route.text]],
                                       options: [.expirationDate: progress.link?.expiresAt ?? .now.addingTimeInterval(900)])
-        copied = true
+        guard progress.handoff != .connected else { return }
+        talk.copied(for: progress.introduction)
+        if let url = route.url {
+            openURL(url) { opened in
+                if !opened { talk.copied(for: progress.introduction, openFailed: true) }
+            }
+        }
     }
 }

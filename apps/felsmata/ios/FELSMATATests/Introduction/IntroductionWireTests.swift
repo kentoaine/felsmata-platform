@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import FELSMATA
 
@@ -24,6 +25,31 @@ struct IntroductionWireTests {
         let ids = introduction.items.map(\.id.uuidString)
         #expect(introduction.lines.map(\.id) == ["tasks", ids[0], ids[1], "routine", "routine-unknown", "rhythm"])
         #expect(introduction.lines.map { $0.speech == nil } == [false, false, false, false, true, false])
+    }
+
+    @Test func unknownClientKeepsTheTalkReadable() throws {
+        let json = Self.session.replacing("grok_build", with: "future_app")
+        let introduction = try APIClient.decoder.decode(Introduction.self, from: Data(json.utf8))
+        #expect(introduction.client == .other && introduction.turns.count == 3)
+    }
+
+    @Test func upgradingKeepsThePreviousEntriesAndDiscardsAnUnreadableHandoff() throws {
+        let queue = try DatabaseQueue()
+        let migrator = LocalDatabase.migrator
+        try migrator.migrate(queue, upTo: "introductionProgress")
+        let old = ["claudeApp", "muse", "claudeCode", "codex", "grokBuild", "other", "unreadable"]
+        try queue.write { db in
+            for (index, entry) in old.enumerated() {
+                try db.execute(sql: """
+                    INSERT INTO introductionProgress (introduction, connection, entry, followUp, shown, kept)
+                    VALUES (?, ?, ?, 0, ?, '[]')
+                    """, arguments: [UUID(), UUID(), entry, index])
+            }
+        }
+        try migrator.migrate(queue)
+        let saved = try queue.read { db in try IntroductionProgress.order(Column("shown")).fetchAll(db) }
+        #expect(saved.map(\.entry) == [.claude, .muse, .claudeCode, .codex, .grokBuild, .other])
+        #expect(saved.allSatisfy { $0.handoff == .ready })
     }
 
     @Test func sendsLowercaseIdentifiersInEveryRequest() async throws {

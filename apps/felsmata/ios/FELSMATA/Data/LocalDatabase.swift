@@ -261,6 +261,7 @@ final class LocalDatabase: Sendable {
         }
         migrator.registerMigration("personalFact") { db in try PersonalFact.createTable(db) }
         migrator.registerMigration("introductionProgress") { db in try IntroductionProgress.createTable(db) }
+        migrator.registerMigration("introductionHandoff") { db in try IntroductionProgress.addHandoff(db) }
         return migrator
     }
 

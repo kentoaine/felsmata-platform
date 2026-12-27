@@ -7,7 +7,8 @@ struct IntroductionProgress: Codable, Equatable, FetchableRecord, PersistableRec
 
     let introduction: UUID
     let connection: UUID
-    let entry: AgentEntry
+    let entry: AgentKind
+    var handoff = AgentHandoff.State.ready
     /// AI が来るまでだけ持つ。来たあとは、鍵をこのiPhoneに残さない。
     var link: AgentLink?
     let followUp: Bool
@@ -26,6 +27,21 @@ struct IntroductionProgress: Codable, Equatable, FetchableRecord, PersistableRec
             table.column("shown", .integer).notNull()
             table.column("kept", .text).notNull()
         }
+    }
+
+    static func addHandoff(_ db: Database) throws {
+        try db.alter(table: databaseTableName) {
+            $0.add(column: "handoff", .text).notNull().defaults(to: AgentHandoff.State.ready.rawValue)
+        }
+        try db.execute(sql: """
+            UPDATE introductionProgress SET entry = CASE entry
+                WHEN 'claudeApp' THEN 'claude'
+                WHEN 'claudeCode' THEN 'claude_code'
+                WHEN 'grokBuild' THEN 'grok_build'
+                ELSE entry END
+            """)
+        let known = AgentKind.allCases.map(\.rawValue)
+        try filter(!known.contains(Column("entry"))).deleteAll(db)
     }
 }
 

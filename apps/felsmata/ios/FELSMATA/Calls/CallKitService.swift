@@ -87,6 +87,8 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     private var reportsInFlight = Set<UUID>()
     private var ringing: [UUID: IncomingCall] = [:]
     private var active = Set<UUID>()
+    private var audioActivated = false
+    var ownsAudioSession: Bool { !active.isEmpty || audioActivated }
 
     @MainActor
     private final class IncomingCall {
@@ -244,6 +246,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     // MARK: - CallKit
 
     func providerDidReset(_ provider: CXProvider) {
+        audioActivated = false
         try? AudioManager.shared.setEngineAvailability(.none)
         outgoingStarts.providerDidReset()
         for id in active {
@@ -293,11 +296,13 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     }
 
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        audioActivated = true
         LKRTCAudioSession.sharedInstance().audioSessionDidActivate(audioSession)
         try? AudioManager.shared.setEngineAvailability(.default)
     }
 
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        audioActivated = false
         try? AudioManager.shared.setEngineAvailability(.none)
         LKRTCAudioSession.sharedInstance().audioSessionDidDeactivate(audioSession)
     }

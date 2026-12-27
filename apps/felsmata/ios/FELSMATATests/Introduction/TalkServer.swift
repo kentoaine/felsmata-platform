@@ -10,12 +10,14 @@ actor TalkServer {
         let body: String
     }
 
-    static let link = "https://work.invalid/mcp?k=fma_" + String(repeating: "b", count: 43)
+    private static let serverURL = "https://work.invalid/mcp"
+    static let link = serverURL + "?k=fma_" + String(repeating: "b", count: 43)
 
     let connection = UUID()
     let introduction = UUID()
     private let fallback = SampleServer()
     private var phase = Introduction.Phase.waiting
+    private var pendingLink = false
     private var turns: [Introduction.Turn] = []
     private var address = link
     private var refusals: [String: Int] = [:]
@@ -36,6 +38,7 @@ actor TalkServer {
     }
 
     func issue(_ address: String) { self.address = address }
+    func activateLink() { pendingLink = false }
     func refuse(_ method: String, with status: Int?) { refusals[method] = status }
     func before(_ method: String, _ action: @escaping @MainActor @Sendable () async -> Void) { beforeReply = (method, action) }
     func bodies(_ method: String, _ suffix: String = "") -> [String] {
@@ -56,13 +59,15 @@ actor TalkServer {
             return (Data(json.utf8), response)
         }
         if url.path == "/v1/mcp/connections" {
-            return try reply("""
-            {"server_url":"https://work.invalid/mcp","connections":[{"id":"\(connection)","client_name":"Codex","redirect_host":"",\
-            "created_at":"2026-01-01T00:00:00Z","last_used_at":null,"last_schedule_read_at":null,"can_prepare":true,"can_introduce":true}]}
-            """)
+            let connections = pendingLink ? "[]" : """
+            [{"id":"\(connection)","client_name":"Codex","redirect_host":"","created_at":"2026-01-01T00:00:00Z",\
+            "last_used_at":null,"last_schedule_read_at":null,"can_prepare":true,"can_introduce":true}]
+            """
+            return try reply(#"{"server_url":"\#(Self.serverURL)","connections":\#(connections)}"#)
         }
         if let status = refusals[method] { return try reply(#"{"error":"refused"}"#, status: status) }
         if url.path == "/v1/mcp/links" {
+            pendingLink = true
             return try reply(#"{"connectionId":"\#(connection)","url":"\#(address)","expiresAt":"2099-01-01T00:00:00Z"}"#, status: 201)
         }
         if method == "DELETE" { return try reply("{}", status: 204) }

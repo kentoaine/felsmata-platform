@@ -1,100 +1,142 @@
 import Foundation
 
-/// 相手の AI。サーバーの契約の `client` と同じ値。
-enum AgentKind: String, Codable, CaseIterable {
+enum AgentKind: String, Codable, CaseIterable, Identifiable {
+    case claude, muse, dot
+    case grokBot = "grok_bot"
     case claudeCode = "claude_code"
     case codex
     case grokBuild = "grok_build"
-    case muse
     case other
-
-    var name: String {
-        switch self {
-        case .claudeCode: "Claude Code"
-        case .codex: "Codex"
-        case .grokBuild: "Grok Build"
-        case .muse: "Muse"
-        case .other: "そのほかのAI"
-        }
-    }
-
-    init(connection: McpConnection) {
-        self = Self.allCases.first { $0 != .other && $0.name == connection.clientName } ?? .other
-    }
-}
-
-/// つなぐ入口。Claude だけは、アプリと Mac の 2 つがある。
-enum AgentEntry: String, Codable, CaseIterable, Identifiable {
-    case claudeApp, claudeCode, codex, grokBuild, muse, other
 
     var id: Self { self }
 
-    var client: AgentKind {
+    var name: String {
         switch self {
-        case .claudeApp, .claudeCode: .claudeCode
-        case .codex: .codex
-        case .grokBuild: .grokBuild
-        case .muse: .muse
-        case .other: .other
+        case .claude: "Claude"
+        case .muse: "Muse"
+        case .dot: "Dot"
+        case .grokBot: "Grok Bot"
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex"
+        case .grokBuild: "Grok Build"
+        case .other: "そのほかの AI"
         }
     }
 
-    var title: String {
-        switch self {
-        case .claudeApp: "Claude のアプリ"
-        default: client.name
-        }
+    var title: String { self == .claude ? "Claude のアプリ" : name }
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: value) ?? .other
     }
 
-    var place: Place {
-        switch self {
-        case .claudeApp: .page
-        case .claudeCode, .codex, .grokBuild: .terminal
-        case .muse, .other: .chat
-        }
+    init(connection: McpConnection) {
+        self = Self.allCases.first { $0.name == connection.clientName } ?? .other
     }
 
-    /// 渡したものを使う場所。
-    enum Place { case terminal, chat, page }
+    static let apps = allCases.filter { $0 != .other && $0.handoff(link: nil).place == .app }
+    static let terminals = allCases.filter { $0.handoff(link: nil).place == .terminal }
 
-    init(client: AgentKind) {
-        self = switch client {
-        case .claudeCode: .claudeCode
-        case .codex: .codex
-        case .grokBuild: .grokBuild
-        case .muse: .muse
-        case .other: .other
-        }
+    func handoff(link: AgentLink?, state: AgentHandoff.State = .ready) -> AgentHandoff {
+        AgentHandoff.route(for: self, link: link, state: state)
     }
 }
 
-/// AI に渡す文。ターミナルで一重引用符に入れるので、文の中に一重引用符を使わない。
-enum AgentHandoff {
-    static let server = "felsmata"
+struct AgentHandoff {
+    enum Place { case app, terminal }
+
+    enum State: String, Codable {
+        case ready, copied, openFailed, connected, expired
+
+        var completed: Int {
+            switch self {
+            case .ready, .expired: 0
+            case .copied, .openFailed: 1
+            case .connected: 2
+            }
+        }
+    }
+
+    let place: Place
+    let text: String
+    var url: URL?
+    let steps: [String]
+
+    var preview: String { text.replacing(/fma_[A-Za-z0-9_-]+/, with: "…") }
+
+    private static let server = "felsmata"
     private static let tools = ["get_introduction", "answer_introduction"]
 
+    static func route(for entry: AgentKind, link: AgentLink?, state: State) -> Self {
+        let request = request(for: entry, first: link != nil || state == .connected)
+        switch entry {
+        case .claude:
+            if link == nil, state != .connected {
+                return Self(place: .app, text: request, steps: ["コピー", "Claude の新しい会話に貼って送る"])
+            }
+            return Self(place: .app, text: request, url: link.flatMap(connectorPage),
+                        steps: ["コピーして Claude を開く", "Claude で追加する", "新しい会話に貼って送る"])
+        case .muse:
+            return Self(place: .app, text: chat(request, link: link), url: URL(string: "https://muse.ai/chat"),
+                        steps: ["コピーして Muse を開く", "貼って送る"])
+        case .dot:
+            return Self(place: .app, text: dotRequest(link), url: URL(string: "https://chatgpt.com/dots"),
+                        steps: ["コピーして Dot を開く", "貼って送る"])
+        case .grokBot:
+            let message = grokBotRequest(link)
+            var prompt = URLComponents(string: "grokbot://app/v1/prompt")
+            prompt?.queryItems = [URLQueryItem(name: "text", value: message)]
+            return Self(place: .app, text: message, url: prompt?.url,
+                        steps: ["Grok Bot を開く", state == .openFailed ? "Grok Bot に貼って送る" : "送る（文がなければ貼る）"])
+        case .claudeCode: return terminal(link.map(claudeRegistration), claudeLaunch(request))
+        case .codex: return terminal(link.map(codexRegistration), codexLaunch(request))
+        case .grokBuild: return terminal(link.map(grokRegistration), grokLaunch(request))
+        case .other:
+            return Self(place: .app, text: chat(request, link: link), steps: ["コピー", "いつもの AI に貼って送る"])
+        }
+    }
+
+    private static func terminal(_ registration: String?, _ launch: String) -> Self {
+        Self(place: .terminal, text: [registration, launch].compactMap { $0 }.joined(separator: " && "),
+             steps: ["コピー", "Mac のターミナルに貼る", "確認が出たら Enter"])
+    }
+
+    private static func chat(_ request: String, link: AgentLink?) -> String {
+        [link.map(chatRegistration), request].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    private static func dotRequest(_ link: AgentLink?) -> String {
+        let address = link?.url ?? "前に渡した FELSTUNING の URL"
+        return """
+        FELSTUNING と直接 HTTP で対話してください。次の URL は私専用の鍵です。ほかの人やサービスに見せず、返信やログにも残さないでください。
+        \(address)
+        毎回この URL に POST し、次のヘッダーを明示してください。言語の既定の User-Agent だと 403 になることがあります。
+        Content-Type: application/json
+        User-Agent: Dot/1.0
+        本文は JSON-RPC 2.0 です。まず道具と引数の形式を読みます。
+        {"jsonrpc":"2.0","id":1,"method":"tools/list"}
+        次に問いを取得します。
+        {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_introduction"}}
+        result.structuredContent の rules に従い、知っていることだけで答えます。下の ID と KEY を返された id と question.key に置き換え、items に答えを入れます。分からなければ空の配列です。
+        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"answer_introduction","arguments":{"id":"ID","question":"KEY","items":[]}}}
+        同じ対話の id と next.key で一問ずつ、next が null になるまで続けてください。各 POST の外側の id は増やし、inactive なら終了してください。
+        """
+    }
+
+    private static func grokBotRequest(_ link: AgentLink?) -> String {
+        let add = link.map { "次の URL を MCP サーバー（Streamable HTTP）として追加して。\n\($0.url)\n私専用の鍵です。ほかに見せないで。\n" } ?? ""
+        return add + "FELSTUNING と対話して。get_introduction の rules に従い、answer_introduction で next が null まで答えて。"
+    }
+
     /// 記憶の場所まで書かないと、AI は手元の指示書だけを見て、タスクや予定を答えない。
-    static func request(for entry: AgentEntry, first: Bool) -> String {
+    static func request(for entry: AgentKind, first: Bool) -> String {
         let memory = entry == .claudeCode ? "あなたの記憶（~/.claude/projects 以下の各フォルダの memory/MEMORY.md）"
             : "あなたの記憶やメモ、最近の作業の記録"
         return "\(first ? "FELSTUNING とつながりました。初回の対話" : "FELSTUNING の対話")を始めてください。答える前に、\(memory)を読み直して構いません。"
     }
 
-    /// 貼り付け 1 回で、接続を足して対話まで始まる文。`link` が無いのは、もうつながっている AI に頼むとき。
-    static func text(for entry: AgentEntry, link: AgentLink?) -> String {
-        let request = Self.request(for: entry, first: link != nil)
-        let steps = switch entry {
-        case .claudeCode: [link.map(claudeRegistration), claudeLaunch(request)]
-        case .codex: [link.map(codexRegistration), codexLaunch(request)]
-        case .grokBuild: [link.map(grokRegistration), grokLaunch(request)]
-        case .claudeApp: [request]
-        case .muse, .other: [link.map(chatRegistration), request]
-        }
-        return steps.compactMap { $0 }.joined(separator: entry.place == .terminal ? " && " : "\n")
-    }
-
     /// claude.ai のコネクタを足す画面。名前と URL が入った状態で開く。
-    static func connectorPage(for link: AgentLink) -> URL? {
+    private static func connectorPage(for link: AgentLink) -> URL? {
         var page = URLComponents(string: "https://claude.ai/customize/connectors")
         var unreserved = CharacterSet.alphanumerics
         unreserved.insert(charactersIn: "-._~")

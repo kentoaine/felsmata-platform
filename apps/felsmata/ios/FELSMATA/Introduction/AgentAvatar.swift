@@ -8,6 +8,9 @@ struct AgentAvatar: View {
 
     private var tint: Color {
         switch kind {
+        case .claude: Theme.action
+        case .dot: Theme.blue
+        case .grokBot: Theme.lavender
         case .claudeCode: Theme.blue
         case .codex: Theme.lavender
         case .grokBuild: Theme.action
@@ -18,6 +21,15 @@ struct AgentAvatar: View {
 
     private var outline: AnyShape {
         switch kind {
+        case .claude:
+            AnyShape(UnevenRoundedRectangle(topLeadingRadius: size * 0.44, bottomLeadingRadius: size * 0.16,
+                                            bottomTrailingRadius: size * 0.16, topTrailingRadius: size * 0.44))
+        case .dot:
+            AnyShape(UnevenRoundedRectangle(topLeadingRadius: size * 0.4, bottomLeadingRadius: size * 0.4,
+                                            bottomTrailingRadius: size * 0.08, topTrailingRadius: size * 0.4))
+        case .grokBot:
+            AnyShape(UnevenRoundedRectangle(topLeadingRadius: size * 0.12, bottomLeadingRadius: size * 0.4,
+                                            bottomTrailingRadius: size * 0.4, topTrailingRadius: size * 0.12))
         case .claudeCode: AnyShape(RoundedRectangle(cornerRadius: size * 0.26))
         case .codex: AnyShape(Circle())
         case .grokBuild:

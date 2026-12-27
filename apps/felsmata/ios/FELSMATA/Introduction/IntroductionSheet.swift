@@ -13,7 +13,8 @@ struct IntroductionSheet: View {
     private var talk: IntroductionTalk { store.introduction }
     private var active: Bool { scenePhase == .active && talk.allowed && store.activeCall == nil }
     private var polled: UUID? {
-        guard active, case .open(let progress, let introduction) = talk.stage, introduction?.awaitsAgent != false else { return nil }
+        guard active, case .open(let progress, let introduction) = talk.stage,
+              progress.handoff != .expired, introduction?.awaitsAgent != false else { return nil }
         return progress.introduction
     }
 
@@ -65,6 +66,8 @@ struct IntroductionSheet: View {
             switch talk.stage {
             case .choosing, .connecting:
                 AgentChooser(talk: talk)
+            case .open(let progress, let introduction) where progress.handoff == .expired || introduction?.phase == .waiting:
+                AgentHandoffView(talk: talk, progress: progress)
             case .open(let progress, .none):
                 VStack(spacing: 16) {
                     OwlAvatar(size: 104)
@@ -74,8 +77,6 @@ struct IntroductionSheet: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .screenBackground()
                 .accessibilityLabel("\(progress.entry.title) との会話を読み込んでいます")
-            case .open(let progress, .some(let introduction)) where introduction.phase == .waiting:
-                AgentHandoffView(talk: talk, progress: progress)
             case .open(let progress, .some(let introduction)):
                 TalkView(talk: talk, introduction: introduction, shown: progress.shown, active: active, api: store.api, finish: finish)
                     .id(introduction.id)

@@ -3,7 +3,6 @@ import SwiftUI
 
 /// フクロウ猫と相手の AI の会話。利用者は、答えごとに ✓ か ✗ を押すだけ。
 struct TalkView: View {
-    @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("introduction.muted") private var muted = false
     @State private var playback: TalkPlayback
@@ -21,7 +20,7 @@ struct TalkView: View {
         let player = ClipPlayer()
         _playback = State(initialValue: TalkPlayback(shown: shown, voice: .init(
             load: { try await api.speech($0, in: introduction.id) },
-            play: { await player.play($0) },
+            play: { try await player.play($0) },
             stop: { player.stop() },
             rest: { try? await Task.sleep(for: $0) }
         )))
@@ -31,13 +30,14 @@ struct TalkView: View {
     private var caughtUp: Bool { playback.shown >= lines.count && playback.speaking == nil }
     private var finished: Bool { caughtUp && !introduction.awaitsAgent && talk.unanswered == 0 }
     private var speaks: Bool { introduction.speechEnabled && !muted }
+    private var needsRetry: Bool { speaks && playback.unavailable }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 ForEach(lines.prefix(playback.shown)) { line in
                     TalkBubble(line: line, kind: introduction.client, source: introduction.sourceLabel,
-                               speaking: speaks && playback.speaking == line.id, choice: choice(for: line),
+                               speaking: speaks && !playback.unavailable && playback.speaking == line.id, choice: choice(for: line),
                                canAnswer: talk.allowed) { item, accept in talk.answer([item], accept: accept) }
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -61,10 +61,13 @@ struct TalkView: View {
         .toolbar {
             if introduction.speechEnabled {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { muted.toggle() } label: {
-                        Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    Button {
+                        if needsRetry { playback.retry() } else { muted.toggle() }
+                    } label: {
+                        Image(systemName: needsRetry ? "speaker.badge.exclamationmark.fill" : muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     }
-                    .accessibilityLabel(muted ? "声を出す" : "声を消す")
+                    .accessibilityLabel(needsRetry ? "声をもう一度取得" : muted ? "声を出す" : "声を消す")
+                    .disabled(!active)
                     .accessibilityIdentifier("introduction-mute")
                 }
             }
