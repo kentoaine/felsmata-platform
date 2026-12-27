@@ -9,7 +9,8 @@ import {
 import type { Env } from "../../env";
 import type { CallKind } from "../../models";
 import {
-  actionNotification, chooseRing, decideRing, focusPeriods, handled, nextStep, observeStarts, planNotice, recentStarts, requiredNotice, startFor, subjectKey, supportsShortCalls,
+  actionNotification, chooseRing, decideRing, focusPeriods, freshPlace, handled, nextStep, observeStarts, planNotice, recentStarts,
+  requiredNotice, startFor, subjectKey, supportsShortCalls,
   type ContactRecord, type NotStarted, type RingChoice, type RingDecision, type RingResponse, type StartRecord,
 } from "./ring-decision";
 import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
@@ -178,6 +179,7 @@ export class CallScheduler extends DurableObject<Env> {
     const notice = plan && plan.date === planDateFor(new Date(now).toISOString(), rules.timeZone)
       ? planNotice(previous?.ladder?.plan, plan, now, rules.ladder?.intensity) : undefined;
     await this.ctx.storage.put("rules", rules);
+    if (!rules.aiConsent) await this.forgetContactPlaces();
     const kept = await this.kept(now);
     if (notice && !kept.some(call => subjectKey(call) === subjectKey(notice))) kept.unshift(notice);
     await this.replan(kept, now);
@@ -461,9 +463,20 @@ export class CallScheduler extends DurableObject<Env> {
     const previous = await this.ctx.storage.get<number>("aiRevokedAt");
     await this.ctx.storage.put("aiRevokedAt", Math.max(previous ?? 0, at));
     const rules = await this.ctx.storage.get<CallRules>("rules");
-    if (!rules) return;
-    delete rules.place;
-    await this.ctx.storage.put("rules", { ...rules, aiConsent: false });
+    if (rules) {
+      delete rules.place;
+      await this.ctx.storage.put("rules", { ...rules, aiConsent: false });
+    }
+    await this.forgetContactPlaces();
+  }
+
+  private async forgetContactPlaces() {
+    await this.ctx.storage.transaction(async txn => {
+      const contacts = await txn.get<ContactRecord[]>("contacts");
+      if (!contacts?.some(contact => contact.place)) return;
+      for (const contact of contacts) delete contact.place;
+      await txn.put("contacts", contacts);
+    });
   }
 
   /** 鳴らし直しを取り消し、質問する未応答を一つの通話にだけ渡す。 */
@@ -586,7 +599,10 @@ export class CallScheduler extends DurableObject<Env> {
       if (call.subject?.type !== "action" || !call.subject.taskId || !rules.ladder) return "skip";
     }
     if (!rules) return quietPlanDate === planDateFor(new Date(now).toISOString(), this.env.TIME_ZONE) ? "notify" : "ring";
-    if (!rules.ladder) return decideRing(rules, call, [], starts ?? [], now, undefined, { quietPlanDate });
+    if (!rules.ladder) {
+      const contacts = freshPlace(rules, now) ? await this.ctx.storage.get<ContactRecord[]>("contacts") : undefined;
+      return decideRing(rules, call, contacts ?? [], starts ?? [], now, undefined, { quietPlanDate });
+    }
     const [contacts, registration, focus] = await Promise.all([
       this.ctx.storage.get<ContactRecord[]>("contacts"),
       this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
@@ -716,13 +732,14 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.transaction(async txn => {
       const contacts = await txn.get<ContactRecord[]>("contacts") ?? [];
       if (result === undefined) {
+        const place = contact.mode === "ring" && freshPlace(await txn.get<CallRules>("rules"), contact.at);
         const { history, maxRecords } = ringPolicy.learning;
         const recent = contacts.filter(item => item.at > contact.at - history);
         if (recent.length >= maxRecords) {
           const expendable = recent.findIndex(item => item.mode === "notify" || item.state === "failed");
           recent.splice(Math.max(0, expendable), 1);
         }
-        await txn.put("contacts", [...recent, contact]);
+        await txn.put("contacts", [...recent, place ? { ...contact, place } : contact]);
         return;
       }
       const item = contacts.find(row => row.callId === contact.callId);
@@ -733,6 +750,7 @@ export class CallScheduler extends DurableObject<Env> {
         return;
       } else {
         item.state = result?.reason === "NetworkError" ? "uncertain" : "failed";
+        if (item.state === "failed") delete item.place;
         if (shouldHold(result)) await txn.put("apnsUntil", Date.now() + ringPolicy.outageHold);
       }
       await txn.put("contacts", contacts);
@@ -749,7 +767,8 @@ export class CallScheduler extends DurableObject<Env> {
     const until = call.test || (subject && permission.onboarded) ? Infinity : anchor ? permission.anchorUntil : permission.until;
     if (until <= now || (ring && !call.test && !permission.enabled)) return;
     const callId = crypto.randomUUID();
-    const contact: ContactRecord | undefined = (ladder || !permission.enabled) && !call.test && decision?.decision !== "skip"
+    const track = ladder || !permission.enabled || (ring && freshPlace(await this.ctx.storage.get<CallRules>("rules"), now));
+    const contact: ContactRecord | undefined = track && !call.test && decision?.decision !== "skip"
       ? { key: subjectKey(call, ladder?.plan?.date), at: now, kind, mode: ring ? "ring" : "notify", state: "sending", callId } : undefined;
     if (contact) await this.recordContact(contact);
     this.sending = contact?.callId;
