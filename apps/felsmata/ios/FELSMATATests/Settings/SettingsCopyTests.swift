@@ -174,13 +174,14 @@ struct SettingsCopyTests {
         }
     }
 
-    @MainActor @Test func previousConsentAndIntroductionDoNotCoverTheNewScope() async throws {
+    @MainActor @Test(arguments: ["ai-v1", "ai-v2"])
+    func previousConsentAndIntroductionDoNotCoverTheNewScope(version: String) async throws {
         let store = try #require(SampleData.store())
         let me: MeResponse = try await store.api.get("/v1/me")
         var profile = me.profile
-        profile.aiConsentVersion = "ai-v1"
+        profile.aiConsentVersion = version
         profile.aiConsentAt = Timestamp.format(.now)
-        let previous = "aiIntroduction.ai-v1.\(profile.userId.uuidString)"
+        let previous = "aiIntroduction.\(version).\(profile.userId.uuidString)"
         UserDefaults.standard.set(true, forKey: previous)
         defer { UserDefaults.standard.removeObject(forKey: previous) }
         store.profile = profile
@@ -190,7 +191,7 @@ struct SettingsCopyTests {
         #expect(store.showsAIIntroduction)
         #expect(store.activeCall == nil)
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
-        #expect(store.profile?.aiConsentVersion == "ai-v2")
+        #expect(store.profile?.aiConsentVersion == "ai-v3")
         #expect(store.profile?.allowsAdditionalAI == true)
         #expect(store.profile?.needsAIIntroduction == false)
     }

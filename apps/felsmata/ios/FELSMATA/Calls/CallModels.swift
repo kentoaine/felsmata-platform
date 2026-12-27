@@ -6,16 +6,17 @@ enum CallKind: String, Codable {
     case intake
 }
 
-/// `POST /v1/calls` の本文。計画の入力（`DayInput`）と同じ項目に、通話の種類と端末の記憶、本人の背景を足す。
+/// `POST /v1/calls` の本文。計画の入力（`DayInput`）と同じ項目に、通話の種類と端末の記憶、本人の背景、予定の題名を足す。
 struct CallStartInput: Encodable {
     var kind: CallKind
     var day: DayInput
     var localMemories: [String]
     var personalFacts: [CallFact] = []
+    var eventTitles: [CallEventTitle] = []
     var invitation: CallInvitation?
 
     private enum CodingKeys: String, CodingKey {
-        case kind, localMemories, personalFacts, supportsCallBrain, shortCallKind, actionId, taskId
+        case kind, localMemories, personalFacts, eventTitles, supportsCallBrain, shortCallKind, actionId, taskId
     }
 
     func encode(to encoder: Encoder) throws {
@@ -29,6 +30,7 @@ struct CallStartInput: Encodable {
         }
         try container.encode(localMemories, forKey: .localMemories)
         if !personalFacts.isEmpty { try container.encode(personalFacts, forKey: .personalFacts) }
+        if !eventTitles.isEmpty { try container.encode(eventTitles, forKey: .eventTitles) }
         try day.encode(to: encoder)
     }
 }

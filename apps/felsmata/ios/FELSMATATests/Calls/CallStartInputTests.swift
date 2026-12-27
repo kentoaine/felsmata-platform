@@ -134,7 +134,7 @@ struct CallStartInputTests {
         #expect(!store.replies.answerFailed && store.question == nil)
     }
 
-    @MainActor @Test func planAndCallsKeepCalendarTitlesOnDeviceAcrossConsentChanges() async throws {
+    @MainActor @Test func onlyConsentedCallsCarryCalendarTitlesAndThePlanNeverDoes() async throws {
         let now = try #require(Timestamp.parse("2026-12-15T13:00:00+09:00"))
         let tomorrow = try #require(LifeBlockSchedule.planWindow(now: now)).upperBound
         let calendar = [
@@ -142,6 +142,7 @@ struct CallStartInputTests {
             BusyInterval(start: now, end: now.addingTimeInterval(600), title: "端末だけの時間帯", noTaskOnly: true),
             BusyInterval(start: tomorrow, end: tomorrow.addingTimeInterval(3600), title: "翌日の予定"),
         ]
+        let titles = [["start": Timestamp.format(now), "title": calendar[0].title], ["start": Timestamp.format(tomorrow), "title": calendar[2].title]]
         let sample = try #require(SampleData.store(server: SampleServer(now: now)))
         var sources = sample.sources
         var authorized = true
@@ -154,11 +155,11 @@ struct CallStartInputTests {
         try MemoryIndex(database: store.database, embedder: BigramEmbedder()).remember([memory], at: now)
         await store.calendarChanged(now: now)
 
-        func check(_ input: some Encodable) throws {
-            let data = try APIClient.encoder.encode(input)
-            let json = String(decoding: data, as: UTF8.self)
-            for event in calendar { #expect(!json.contains(event.title)) }
-            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        func check(_ input: some Encodable, sends expected: [[String: String]]? = nil) throws {
+            var body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
+            #expect(body.removeValue(forKey: "eventTitles") as? [[String: String]] == expected)
+            let rest = String(decoding: try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes), as: UTF8.self)
+            for event in calendar { #expect(!rest.contains(event.title)) }
             let events = try #require(body["events"] as? [[String: Any]])
             #expect(events.allSatisfy { $0["title"] == nil })
             #expect(events.first?["start"] as? String == Timestamp.format(now))
@@ -171,17 +172,19 @@ struct CallStartInputTests {
         }
         func call() -> CallStartInput { store.callStartInput(kind: .manual, now: now) }
         try check(call())
-        store.profile?.aiConsentVersion = "ai-v1"
-        store.profile?.aiConsentAt = Timestamp.format(now)
-        try check(call())
+        for previous in ["ai-v1", "ai-v2"] {
+            store.profile?.aiConsentVersion = previous
+            store.profile?.aiConsentAt = Timestamp.format(now)
+            try check(call())
+        }
 
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)), now: now)
         #expect(store.profile?.allowsAdditionalAI == true)
         #expect(store.events.first?.title == calendar[0].title)
         #expect(call().localMemories == [memory])
         try check(store.dayInput(now: now))
-        for kind in [CallKind.manual, .morning, .evening, .checkin, .nudge] {
-            try check(store.callStartInput(kind: kind, now: now))
+        for kind in [CallKind.manual, .morning, .evening, .checkin, .nudge, .intake] {
+            try check(store.callStartInput(kind: kind, now: now), sends: titles)
         }
 
         authorized = false
@@ -192,6 +195,7 @@ struct CallStartInputTests {
             #expect(future["calendarChecked"] as? Bool == false)
             #expect((future["busy"] as? [[String: Any]])?.isEmpty == true)
             #expect((body["events"] as? [[String: Any]])?.isEmpty == true)
+            #expect(body["eventTitles"] == nil)
             #expect(!String(decoding: data, as: UTF8.self).contains(Timestamp.format(calendar[2].end)))
         }
         try checkUnlinked(call())
@@ -201,7 +205,7 @@ struct CallStartInputTests {
         authorized = true
         #expect(store.dayInput(now: now).future?.calendarChecked == false)
         store.refreshFutureBusy(now: now)
-        try check(call())
+        try check(call(), sends: titles)
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: false)), now: now)
         try check(call())
     }

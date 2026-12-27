@@ -40,13 +40,14 @@ struct ScheduleContextTests {
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    @Test func absentAndOldConsentExcludePlaceAndSetFalse() throws {
+    @Test(arguments: ["ai-v1", "ai-v2"])
+    func absentAndOldConsentExcludePlaceAndSetFalse(version: String) throws {
         let reading = PlaceReading(label: .home, measuredAt: sunday)
         var previous = profile
-        previous.aiConsentVersion = "ai-v1"
+        previous.aiConsentVersion = version
         previous.aiConsentAt = Timestamp.format(sunday)
         var missingDate = profile
-        missingDate.aiConsentVersion = "ai-v2"
+        missingDate.aiConsentVersion = "ai-v3"
         for me in [profile, previous, missingDate] {
             let body = try json(profile: me, reading: reading)
             #expect(body["aiConsent"] as? Bool == false)
@@ -57,7 +58,7 @@ struct ScheduleContextTests {
     @Test(arguments: [(PlaceLabel.home, "home"), (.work, "work"), (.away, "away")])
     func consentSharesOnlyTheCurrentLabelAndObservationTime(label: PlaceLabel, expected: String) throws {
         var me = profile
-        me.aiConsentVersion = "ai-v2"
+        me.aiConsentVersion = "ai-v3"
         me.aiConsentAt = Timestamp.format(sunday)
         let measured = sunday.addingTimeInterval(-300)
         let body = try json(profile: me, reading: PlaceReading(label: label, measuredAt: measured))

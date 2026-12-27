@@ -36,7 +36,6 @@ struct CallFactTests {
             ["topic": "person", "text": "共同研究の相手に図の案を返す"], ["topic": "blocker", "text": "長い文章の書き出し"],
             ["topic": "tool", "text": "図は表計算で作る"],
         ])
-        #expect(body["eventTitles"] == nil)
     }
 
     @Test func newerFactsComeFirstAndOneLongListDoesNotPushOutTheOthers() throws {
@@ -57,11 +56,13 @@ struct CallFactTests {
         #expect(store.callFacts.map(\.text) == [String(repeating: "🎨", count: 100)])
     }
 
-    @Test func nothingIsSentWithoutTheConsent() throws {
+    @Test(arguments: [(String?.none, String?.none), ("ai-v3", nil), ("ai-v2", "2026-12-01T00:00:00Z")])
+    func nothingIsSentWithoutTheCurrentConsent(version: String?, at: String?) throws {
         let store = try consenting()
         try keep(["研究をしている"], for: .role, in: store)
         #expect(store.callFacts.count == 1)
-        store.profile?.aiConsentAt = nil
+        store.profile?.aiConsentVersion = version
+        store.profile?.aiConsentAt = at
         #expect(store.callFacts.isEmpty)
         #expect(try body(store.callStartInput(kind: .manual))["personalFacts"] == nil)
     }
