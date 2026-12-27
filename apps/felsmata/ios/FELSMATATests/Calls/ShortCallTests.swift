@@ -32,12 +32,13 @@ struct ShortCallTests {
         let store = try await loaded()
         let action = try #require(store.nowCard.piece)
         let session = ringing(store, subject: "action", action: action.actionId)
+        store.tab = .call
         session.append("まだです", fromAI: false)
         session.scheduleShortEnd(started: .now - .seconds(61), connected: .now - .seconds(5))
         let timeout = try #require(session.shortTimeout)
         await timeout.value
         #expect(store.activeCall == nil && session.shortTimeout == nil)
-        #expect(store.startPrompt?.target == action.target)
+        #expect(store.tab == .home && store.startPrompt?.target == action.target)
         store.replies.startPrompt = nil
         await session.hangUp()
         #expect(store.startPrompt == nil)
@@ -100,11 +101,12 @@ struct ShortCallTests {
         let other = try #require(store.plan?.decision?.blocks.first { $0.actionId != next.actionId })
         let session = ringing(store, subject: "action", action: other.actionId)
         #expect(session.shortContent?.target == other.target)
+        store.tab = .condition
         session.beginFromCall(next.target)
         #expect(store.focus == nil)
         session.beginFromCall(other.target)
         await store.focusTracker.flush()?.value
-        #expect(store.focus == other.target)
+        #expect(store.focus == other.target && store.tab == .home)
         #expect(store.activeCall == nil)
         #expect(store.startPrompt == nil)
         store.handleFocus(.stop)

@@ -29,26 +29,19 @@ struct SkeletonBlock: View {
     }
 }
 
-/// ホームと同じ並び（日付と余力・ひとこと・キャラクター・今やること・返事・このあと）の骨組み。
 struct HomeSkeleton: View {
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image("full_neutral")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 68, height: 68)
-                    .opacity(0.35)
-                VStack(alignment: .leading, spacing: 6) {
-                    SkeletonBlock(width: 74, height: 12)
-                    SkeletonBlock(width: 136, height: 18)
-                }
+            HStack {
+                SkeletonBlock(width: 120, height: 16)
                 Spacer()
                 SkeletonBlock(width: 28, height: 28, radius: 14)
             }
-            .padding(.vertical, 4)
-            SkeletonBlock(height: 48, radius: Theme.cardRadius)
+            .frame(height: 44)
+            SkeletonBlock(width: 180, height: 44, radius: Theme.cardRadius)
                 .padding(.top, 12)
+            HomeCharacterImage(image: "full_neutral")
+                .opacity(0.35)
 
             VStack(alignment: .leading, spacing: 12) {
                 SkeletonBlock(width: 80, height: 14)

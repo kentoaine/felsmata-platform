@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case home, tasks
+    case home, condition, tasks, call
 }
 
 struct AppRoot: View {
@@ -84,11 +84,17 @@ struct RootView: View {
                         ConfirmationsView()
                     }
             }
-            .tabItem { Label("今日", systemImage: "sun.max") }
+            .tabItem { Label("ホーム", systemImage: "house") }
             .tag(AppTab.home)
+            ConditionView()
+                .tabItem { Label("コンディション", systemImage: "waveform.path.ecg") }
+                .tag(AppTab.condition)
             TasksView()
                 .tabItem { Label("タスク", systemImage: "checklist") }
                 .tag(AppTab.tasks)
+            CallView()
+                .tabItem { Label("通話", systemImage: "phone") }
+                .tag(AppTab.call)
         }
         .contextIntake()
         .sheet(isPresented: $store.showsSettings) {

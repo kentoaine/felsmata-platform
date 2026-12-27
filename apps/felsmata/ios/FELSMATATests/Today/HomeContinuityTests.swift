@@ -56,12 +56,12 @@ struct HomeContinuityTests {
         #expect(store.dayPlan(for: task) != nil)
     }
 
-    @Test func capacityOpensWithoutLeavingToday() throws {
+    @Test func capacityOpensWithoutLeavingCondition() throws {
         let store = try #require(SampleData.store(server: SampleServer()))
-        store.tab = .home
+        store.tab = .condition
         store.showCapacity()
         #expect(store.showsCapacity)
-        #expect(store.tab == .home)
+        #expect(store.tab == .condition)
         #expect(store.activeCall == nil)
     }
 }

@@ -25,26 +25,63 @@ struct TodayNavigationTests {
         #expect(!labels.contains("今日、資料を作る、下書きをする"))
     }
 
-    @Test(arguments: [AppTab.home, .tasks])
-    func bothCharactersUseTheSameCallConsentEntry(tab: AppTab) throws {
+    @Test func homeCharacterOpensTheFourthTabWithoutStartingACall() async throws {
         let store = try #require(SampleData.store())
         store.profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440,
                                    wakeMinutes: 450, metricSources: MetricSources())
-        store.tab = tab
         try #require(store.profile?.needsAIIntroduction == true)
-        let header = ScreenHeader(title: "見本", date: tab == .home ? "今日" : nil)
-            .environment(store)
-            .environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(header, height: 160)
+        let root = RootView().environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(root)
         defer { window.isHidden = true }
-        let buttons = accessibilityElements(in: host.view).filter { $0.accessibilityLabel == "通話を始める" }
-        #expect(buttons.count == 1)
-        let button = try #require(buttons.first)
-        #expect(button.accessibilityFrame.height >= 44 && button.accessibilityFrame.width >= 44)
-        try #require(button.accessibilityActivate())
-        #expect(store.showsAIIntroduction)
-        #expect(store.activeCall == nil)
-        #expect(store.tab == tab)
+        func elements() -> [NSObject] { descendantAccessibilityElements(in: host.view) }
+        try await waitUntil { elements().contains { $0.accessibilityLabel == "通話画面を開く" } }
+        let tabs = try #require(subview(UITabBar.self, in: host.view))
+        #expect(tabs.items?.compactMap(\.title) == ["ホーム", "コンディション", "タスク", "通話"])
+        #expect(tabs.selectedItem?.title == "ホーム")
+        #expect(!elements().contains { $0.accessibilityLabel?.hasPrefix("今日の余力") == true })
+        let character = try #require(elements().first { $0.accessibilityLabel == "通話画面を開く" })
+        #expect(character.accessibilityFrame.height >= 144)
+        try #require(character.accessibilityActivate())
+        #expect(store.tab == .call)
+        #expect(!store.showsAIIntroduction && store.activeCall == nil)
+        try await waitUntil { elements().contains { $0.accessibilityLabel == "通話を始める" } }
+        #expect(tabs.selectedItem?.title == "通話")
+        let phone = try #require(elements().first { $0.accessibilityLabel == "通話を始める" })
+        #expect(phone.accessibilityFrame.height >= 44 && phone.accessibilityFrame.width >= 44)
+        try #require(phone.accessibilityActivate())
+        #expect(store.showsAIIntroduction && store.activeCall == nil)
+        #expect(store.tab == .call)
+    }
+
+    @Test func confirmationsReplaceOpenConditionDetails() async throws {
+        let store = try #require(SampleData.store())
+        store.tab = .condition
+        store.inbox = [InboxItem(id: UUID(), title: "手順を考える", symbol: "tray")]
+        let root = RootView().environment(store).environment(\.accessibilityEnabled, true).environment(\.scenePhase, .active)
+        let (window, host) = try mounted(root)
+        defer { window.isHidden = true }
+        func element(_ label: String) -> NSObject? {
+            descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
+        }
+        try await waitUntil("コンディションに睡眠の行が出る") { element("睡眠") != nil }
+        try #require(element("睡眠")?.accessibilityActivate() == true)
+        try await waitUntil("睡眠の詳細が開く") { host.presentedViewController != nil }
+        store.openConfirmations()
+        try await waitUntil("詳細が閉じる") { host.presentedViewController == nil }
+        #expect(store.tab == .home && store.showsConfirmations)
+        try await waitUntil("確認の一覧が開く") { element("タスク候補") != nil }
+    }
+
+    @Test func tasksKeepsSettingsWithoutACallButton() async throws {
+        let store = try #require(SampleData.store())
+        store.tab = .tasks
+        let view = TasksView().environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view)
+        defer { window.isHidden = true }
+        func labels() -> [String] { descendantAccessibilityElements(in: host.view).compactMap(\.accessibilityLabel) }
+        try await waitUntil { labels().contains("設定") }
+        #expect(labels().contains("タスク"))
+        #expect(!labels().contains("通話を始める") && !labels().contains("通話画面を開く"))
     }
 
     @Test(arguments: [false, true])
@@ -53,17 +90,18 @@ struct TodayNavigationTests {
         let store = try #require(SampleData.store(server: SampleServer(now: sample.now)))
         store.plan = sample.plan
         store.plan?.capacity = PlanCapacity(level: "good", basis: ["self_good"], missing: [], uncertain: true)
-        let strip = CapacityStrip()
+        store.tab = .condition
+        let strip = ConditionView()
             .environment(store)
             .environment(\.accessibilityEnabled, true)
             .dynamicTypeSize(largeText ? .accessibility5 : .large)
-        let (window, host) = try mounted(strip, height: 300)
+        let (window, host) = try mounted(strip, height: 2400)
         defer { window.isHidden = true }
-        let button = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == "今日の余力、余裕あり（仮）" })
+        let button = try #require(descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == "今日の余力、余裕あり（仮）" })
         #expect(button.accessibilityFrame.height >= 44)
         try #require(button.accessibilityActivate())
         #expect(store.showsCapacity)
-        #expect(store.tab == .home)
+        #expect(store.tab == .condition)
     }
 
     @Test(arguments: [false, true])

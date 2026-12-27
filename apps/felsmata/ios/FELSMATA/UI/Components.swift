@@ -34,64 +34,24 @@ struct SettingsButton: View {
 
 struct ScreenHeader<Accessory: View>: View {
     let title: String
-    let date: String?
-    let character: String
     let accessory: Accessory
 
-    init(title: String, date: String? = nil, character: String = "full_neutral",
-         @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+    init(title: String, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
         self.title = title
-        self.date = date
-        self.character = character
         self.accessory = accessory()
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            CharacterCallButton(character: character)
-                .accessibilityIdentifier(date == nil ? "tasks-open-call" : "home-open-call")
-            VStack(alignment: .leading, spacing: 4) {
-                if let date {
-                    Text(date)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.text2)
-                        .monospacedDigit()
-                }
-                Text(title)
-                    .font(date == nil ? .title.bold() : .headline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                if date != nil { QuietTodayButton() }
-            }
+            Text(title)
+                .font(.title.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             accessory
             SettingsButton()
         }
         .padding(.vertical, 4)
-    }
-}
-
-struct CharacterCallButton: View {
-    @Environment(Store.self) private var store
-    let character: String
-
-    var body: some View {
-        Button { store.startCall() } label: {
-            Image(character)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 68, height: 68)
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "phone.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.action)
-                        .frame(width: 26, height: 26)
-                        .background(Theme.surface, in: Circle())
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("通話を始める")
     }
 }
 

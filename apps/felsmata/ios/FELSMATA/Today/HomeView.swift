@@ -23,9 +23,10 @@ struct HomeView: View {
             let card = store.nowCard
             ScrollView {
                 VStack(spacing: 12) {
-                    ScreenHeader(title: cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil),
-                                 date: today, character: cheering ? "full_cheer" : card.character)
-                    CallPromptNotice(canRead: canRead && !store.showsFocus && !store.showsCapacity && !store.showsAIIntroduction)
+                    header
+                    HomeCharacter(image: cheering ? "full_cheer" : card.character,
+                                  line: cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil))
+                    CallPromptNotice(canRead: canRead)
                     CallSyncFailure()
                     if store.introduction.isOpen { IntroductionNotice { showsIntroduction = true } }
                     if let prompt = store.startPrompt { StartPromptCard(prompt: prompt) }
@@ -67,8 +68,19 @@ struct HomeView: View {
         .onChange(of: store.cheerCount) { cheer() }
     }
 
-    @ViewBuilder private func todayAction(_ card: NowCard) -> some View {
-        CapacityStrip()
+    private var header: some View {
+        HStack {
+            Text(today)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text2)
+                .monospacedDigit()
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            SettingsButton()
+        }
+    }
+
+    private func todayAction(_ card: NowCard) -> some View {
         TodayDecision(card: card, showsIntroduction: $showsIntroduction)
     }
 
@@ -110,6 +122,52 @@ struct HomeView: View {
         Task {
             do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { cheering = false }
+        }
+    }
+}
+
+struct HomeCharacterImage: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let image: String
+
+    var body: some View {
+        Image(image)
+            .resizable()
+            .scaledToFit()
+            .containerRelativeFrame(.vertical) { length, _ in
+                typeSize.isAccessibilitySize ? 136 : min(204, max(144, length * 0.28))
+            }
+    }
+}
+
+private struct HomeCharacter: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let image: String
+    let line: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            BubbleText(text: line)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
+            Button { store.tab = .call } label: {
+                HomeCharacterImage(image: image)
+                    .background(Theme.glow.frame(width: 340, height: 340).allowsHitTesting(false))
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "waveform")
+                            .font(.headline)
+                            .foregroundStyle(Theme.action)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.surface, in: Circle())
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("通話画面を開く")
+            .accessibilityHint("次の画面で通話を始められます")
+            .accessibilityIdentifier("home-open-call")
         }
     }
 }
@@ -178,8 +236,8 @@ struct BubbleText: View {
         Text(text)
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 16)
-            .padding(.top, 11)
-            .padding(.bottom, 11 + SpeechBubble.tail)
+            .padding(.top, 12)
+            .padding(.bottom, 12 + SpeechBubble.tail)
             .background(Theme.surface, in: SpeechBubble())
             .overlay(SpeechBubble().stroke(Theme.spectrum, lineWidth: 1.2))
     }

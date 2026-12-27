@@ -66,7 +66,8 @@ struct CallPromptNotice: View {
     let canRead: Bool
 
     var body: some View {
-        if canRead && store.callPrompts.needsNotice(store.profile) {
+        if canRead && !store.showsFocus && !store.showsSettings && !store.showsCapacity
+            && !store.showsAIIntroduction && store.activeCall == nil && store.callPrompts.needsNotice(store.profile) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("短い電話を使いますか？").font(.headline)

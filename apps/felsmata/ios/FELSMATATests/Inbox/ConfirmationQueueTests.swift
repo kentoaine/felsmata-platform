@@ -67,9 +67,9 @@ struct ConfirmationQueueTests {
         #expect(store.confirmations.count == 0)
     }
 
-    @Test func openingConfirmationsDismissesCoveringSheetsAndSelectsToday() throws {
+    @Test func openingConfirmationsDismissesCoveringSheetsAndSelectsHome() throws {
         let store = try #require(SampleData.store())
-        store.tab = .tasks
+        store.tab = .condition
         store.showsSettings = true
         store.showsCapacity = true
         store.openConfirmations()

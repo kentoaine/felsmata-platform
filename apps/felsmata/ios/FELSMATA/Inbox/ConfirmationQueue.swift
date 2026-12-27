@@ -21,8 +21,10 @@ struct ConfirmationQueue {
     let team: [TeamTaskDTO]
     let unsent: [TranscriptRecord]
 
+    var callItemCount: Int { calls.reduce(0) { $0 + $1.items.count } }
+
     var count: Int {
-        let items = calls.reduce(agreements.count) { $0 + $1.items.count }
+        let items = callItemCount + agreements.count
         let prompts = (question == nil ? 0 : 1) + (place == nil ? 0 : 1)
         return items + introduced + prompts + briefs.count + taskPrompts.count + context.count + inbox.count + recordings.count + team.count + unsent.count
     }

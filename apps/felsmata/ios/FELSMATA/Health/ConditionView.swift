@@ -9,11 +9,7 @@ struct ConditionView: View {
         let display = MetricBuilder(store.metrics, condition: store.condition, now: now)
         ScrollView {
             VStack(spacing: 12) {
-                HStack {
-                    Text("コンディション").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 4)
-                    SettingsButton()
-                }
+                ScreenHeader(title: "コンディション")
                 VStack(spacing: 16) {
                     ConditionGauge(condition: display.condition)
                     WeekBars(week: display.week)
@@ -49,6 +45,7 @@ struct ConditionView: View {
         .scrollIndicators(.hidden)
         .refreshable { await store.refreshDay() }
         .screenBackground()
+        .onChange(of: store.tab) { detail = nil }
         .sheet(item: $detail) { metric in
             MetricDetailView(metric: metric, now: now)
         }
