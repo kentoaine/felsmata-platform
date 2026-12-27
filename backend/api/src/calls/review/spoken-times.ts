@@ -9,6 +9,12 @@ export const eventWord = /予定|授業|講義|会議|バイト|ゼミ|打ち合
 const spokenClock = new RegExp(`(?:(${dateWord.source})日?の?)?(?:(午前|朝|午後|昼|夕方|夜|晩|深夜)の?)?(?<![\\d:])(\\d{1,2})(?:時(?!間)(?:(半)|(\\d{1,2})分)?|:(\\d{2}))`, "gu");
 const elsewhere = /^(?:まで|頃?に?は?(?:終わ|切り上げ|寝|起き|帰|出る)|(?:が|の|は)?(?:締め?切|期限|提出|必着))/u;
 
+/** 「一番近い締切は、案内状で今日19時やよ」の 19 時。理由や別の日時をはさんだあとの時刻は、締切の話に入れない。 */
+function deadlineTime(before: string, after: string) {
+  const said = /(?:締め?切り?|期限|納期|提出日)(?:は|が|って)([^。!?]*)$/u.exec(before)?.[1];
+  return said !== undefined && !/^(?:から|に(?:始|はじ))/u.test(after) && !said.match(dateWord) && !/(?:けん|けど|から|ので|し|て|なら|が)、/u.test(said);
+}
+
 export function joinWeek(text: string) {
   return text.replace(/(今週|来週)の(?=[日月火水木金土]曜)/gu, "$1");
 }
@@ -33,7 +39,7 @@ export function spokenTimes(text: string, today: string, names: readonly string[
     const work = names.some(name => follows.startsWith(name));
     const event = !work && (eventWord.test(follows.slice(0, 12)) || /の(?:あと|後|前|合間に)$/u.test(follows)
       || /^(?:から)?の[^、。?]{1,15}(?:のあと|の後|の前|の合間|が終わ)/u.test(after));
-    if (elsewhere.test(after) || /(?:から|〜|~|-|今|いま|締め?切り?[はが]?|期限[はが]?)$/u.test(before)) return [];
+    if (elsewhere.test(after) || deadlineTime(before, after) || /(?:から|〜|~|-|今|いま|締め?切り?[はが]?|期限[はが]?)$/u.test(before)) return [];
     return [{ role: event ? "event" as const : "start" as const, index: match.index, end: match.index + said.length,
       ...(day ? { date: spokenDate(day, today) } : {}), minutes }];
   });

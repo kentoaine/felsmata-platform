@@ -23,7 +23,8 @@ type Reading = { kind: "offer"; offer: CallOffer; sure: boolean; ability: boolea
   | { kind: "question" | "statement"; works: string[] };
 
 const past = /昨日|きのう|おととい|この前|前回|さっき/u;
-const choosing = /どっち|どちら|どれ|どの|それとも|または|もしくは|あるいは|何時|いつ/u;
+const choosing = /どっち|どちら|どれ|(?<!ほ)どの|それとも|または|もしくは|あるいは|何時|いつ(?!も)/u;
+const asksWhat = /何(?!時|か(?!ら)|で?も)|なに|誰|だれ|どこ(?!か)|どんな|なんで|なぜ|どうやって|いくつ/u;
 const resumes = /^(?:か(?=[、,\d]|明日|今日|あさって)|それとも|または|もしくは|あるいは)/u;
 const howAbout = String.raw`どう(?:かな|やろう?|でしょうか?|ですか|だろう)?|どない(?:やろう?|や)?`;
 const letUs = String.raw`(?:し|いこ|行こ|やろ|始めよ|はじめよ|進めよ|(?:入れ|置い|やっ|いっ|し)とこ|にしよ|しよ)う?(?:か|や|な|ね)?`;
@@ -32,11 +33,14 @@ const able = String.raw`(?:いけ|行け|やれ|でき|始められ|取りかか
 const willing = String.raw`(?:やってみ(?:ん|ない|る|よう?か?)|(?:始めて|はじめて)みる|せえへん|する|やる|始める|はじめる)`;
 const proposes = new RegExp(`(?:${howAbout}|${letUs}|${fine}|${able}|${willing})$`, "iu");
 const asksAbility = new RegExp(`(?:${fine}|${able}|${howAbout})$`, "iu");
-const confirms = new RegExp(`^(?:ほな|ほんなら|じゃあ?|それじゃあ?|、)*(?:(?:それ|これ|この(?:案|時間|形)|その(?:案|時間|形)|そう|こう)(?:で|は)?)?(?:${howAbout}|${letUs}|${fine}|${able})$`, "iu");
+const itself = String.raw`[こそ]の(?:案|時間|枠|形|一歩)`;
+const theOffer = new RegExp(itself, "u");
+const confirms = new RegExp(`^(?:ほな|ほんなら|じゃあ?|それじゃあ?|まずは?|とりあえず|、)*(?:(?:それ|これ|${itself}|そう|こう)(?:で|は|から|なら)?)?(?:${howAbout}|${letUs}|${fine}|${able}|${willing})$`, "iu");
+const asksStart = new RegExp(`${itself}|始め|はじめ|進め|や(?:ろ|る|って)`, "u");
 const suggests = new RegExp(`(?:\\?|${letUs}|${howAbout})[。!]?$`, "u");
 const declares = /(?:(?:し|入れ|置い)(?:とく|ておく)|にする|でいく|しよう|いこう|やろう|始めよう|決まり|決定)(?:やね|だね|な|ね|わ|で|よ)*$/u;
-const recaps = /^(?:[はをので、]|から|に|\d+分|ほな|じゃあ?|今日|最初|まず|・)*(?:やね|だね|ですね|ね|やな|な)$/u;
-const otherTopic = /締め?切|期限|提出日|予定[はが]?(?:ある|入)|体調|しんど|眠|起き|場所|終わ(?:る|り|っ)|間に合/u;
+const otherTopic = /締め?切|期限|提出日|予定[はが]?(?:ある|入)|体調|しんど|眠|起き|場所|終わ(?:る|り|っ)|間に合|ゴール|目標|目的|一区切り/u;
+const reason = /(?:けん|から|ので|し)$/u;
 const spokenDay = new RegExp(`(?:${dateWord.source})(?:日)?の?$`, "u");
 const spokenPeriod = /(?:午前|朝|午後|昼|夕方|夜|晩|深夜)の?$/u;
 const noun = String.raw`[\p{Script=Han}\p{Script=Katakana}ー]{2,}`;
@@ -103,17 +107,29 @@ function listed(text: string, { start, end }: { start: number; end: number }) {
   return /^(?:と(?!り)|か(?!ら)|や(?=\p{Script=Han}|\p{Script=Katakana})|・)/u.test(text.slice(end)) || /(?:(?<!あ)と|それか|(?<![なん何])か)$/u.test(text.slice(0, start));
 }
 
-/** AI の 1 回の発話が、どの作業をいつ始める提案かを読む。 */
+const without = (text: string, spans: readonly string[]) => spans.reduce((value, span) => value.replace(span, ""), text);
+
+/** 「それでいい？」が指す直前の節が、開始の案の話かどうか。「締切が明日やけん」のような添えた理由は飛ばす。 */
+function confirmsStart(parts: readonly string[], spans: readonly string[], context: Context) {
+  const [question = "", ...before] = [...parts].reverse();
+  if (asksStart.test(question)) return "yes";
+  const subject = before.find(part => !(otherTopic.test(without(part, spans)) && reason.test(part))) ?? "";
+  if (theOffer.test(subject)) return "yes";
+  if (otherTopic.test(without(subject, spans))) return "no";
+  return /\d分/u.test(subject) || startsIn(subject, spans, context).length || mentionedWorks(subject, context.names).length ? "yes" : "unsure";
+}
+
+/** AI の 1 回の発話が、どの作業をいつ始める提案かを読む。問いかけの無い言い切りと、中身を聞く問いは提案にしない。 */
 function readCharacter(said: string, context: Context): Reading {
   const sentences = joinWeek(said).split(/(?<=[。!?])/u).filter(sentence => !past.test(sentence));
   const asked = sentences.filter(sentence => suggests.test(sentence)).at(-1);
   const last = (asked ?? sentences.at(-1) ?? "").replace(/[。!?]+$/u, "");
   const text = sentences.join("");
+  const parts = sentences.slice(0, asked ? sentences.lastIndexOf(asked) + 1 : undefined).join("").split(/[、,。!?]/u).filter(Boolean);
   const mentions = mentionedWorks(text, context.names);
   const works = mentions.map(mention => mention.key);
   const spans = mentions.map(({ start, end }) => text.slice(start, end));
   const starts = startsIn(text, spans, context);
-  const generic = confirms.test(last);
   const aside: Reading = { kind: asked ? "question" : "statement", works };
   if (/[、,]$/u.test(said)) return aside;
   if (!starts.length) {
@@ -121,13 +137,12 @@ function readCharacter(said: string, context: Context): Reading {
     if (work && !another && /何時|いつ/u.test(last) && !otherTopic.test(last)) {
       return { kind: "choice", works, offers: context.offers.filter(offer => context.keyOf(offer) === work) };
     }
-    return generic && !otherTopic.test(text) ? { kind: "confirm", works, alone: sentences.length === 1 } : aside;
+    return confirms.test(last) && !otherTopic.test(text) ? { kind: "confirm", works, alone: sentences.length === 1 } : aside;
   }
+  const confirmed = asked && confirms.test(parts.at(-1) ?? "") ? confirmsStart(parts, spans, context) : undefined;
   const carries = startsIn(last, spans, context).length > 0 || mentionedWorks(last, context.names).length > 0;
-  const bare = spans.reduce((value, span) => value.replace(span, ""), last)
-    .replace(/\d{1,2}(?:時(?:半|\d+分)?|:\d{2})/gu, "").replace(dateWord, "");
-  const proposal = generic || (carries && !otherTopic.test(last.split("、").at(-1) ?? "")
-    && ((asked && proposes.test(last)) || declares.test(last) || (!asked && recaps.test(bare))));
+  const proposal = confirmed ? confirmed !== "no" : carries && !otherTopic.test(without(parts.at(-1) ?? "", spans)) && !asksWhat.test(without(last, spans))
+    && ((asked && proposes.test(last)) || declares.test(last));
   if (!proposal && !choosing.test(last)) return aside;
   const known = starts.filter(start => start.offers.length);
   const pool = known.map(start => nearestDay(start.offers, text.slice(0, start.end), context));
@@ -142,7 +157,8 @@ function readCharacter(said: string, context: Context): Reading {
   const [time] = known;
   const other = !mentions.length && time
     && (nounAfter.exec(text.slice(time.end))?.[1] ?? nounBefore.exec(text.slice(0, time.index))?.[1]);
-  return { kind: "offer", offer, sure: !other || neutral.test(other) || eventWord.test(other), ability: generic || asksAbility.test(last) };
+  return { kind: "offer", offer, sure: confirmed !== "unsure" && (!other || neutral.test(other) || eventWord.test(other)),
+    ability: confirms.test(last) || asksAbility.test(last) };
 }
 
 interface Reply { verdict: Verdict; times: CallOffer[][]; works: string[]; changed: boolean; clashes: (offer: CallOffer) => boolean }
@@ -165,7 +181,7 @@ function readCaller(said: string, ability: boolean, context: Context): Reply {
     }
     const starts = spoken.filter(time => time.role === "start");
     const rest = [...starts].reverse().reduce((value, time) => value.slice(0, time.index) + value.slice(time.end), clause);
-    const plain = spans.reduce((value, span) => value.replace(span, ""), rest);
+    const plain = without(rest, spans);
     const echo = (named || starts.length > 0)
       && /^(?:から|に|で|の|は|を|スタート|開始|\d+分)*(?:です|やね|だね|ね|な|よ|や|で|お願い(?:します)?)*$/u.test(plain);
     const refused = replyVerdict(plain) === "no";
@@ -187,6 +203,8 @@ function readCaller(said: string, ability: boolean, context: Context): Reply {
 }
 
 const refersBack = /やっぱ|さっきの|今の|それ(?:は|も)?(?:なし|やめ|無理)|取り?消|撤回|キャンセル/u;
+const withdraws = /無理|むり|あかん|やめ|やら(?:ん|ない)|し(?:ない|ません)|せえへん|でき(?:ない|ん|へん)|いら(?:ん|ない)|見送/u;
+const closes = /(?:ほか|他)(?:に|は|で)|手伝|何かあ(?:る|れ|った)|確認画面/u;
 const reconsiders = /待って|迷|悩|考え直|どうしよ|自信ない|やめようかな/u;
 
 /**
@@ -206,6 +224,9 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
   const kept = new Map<string, SpokenStart>();
   let last: string | undefined;
   let heard: Reading | undefined;
+  let before = "";
+  let nodded = false;
+  let closing = false;
   let unanswered = false;
 
   const keep = (offer: CallOffer, verdict: SpokenStart["verdict"]) => {
@@ -240,6 +261,8 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
       return;
     }
     if (reply.verdict === "no") {
+      // 締めの「ほかにある？」への「いえ、大丈夫です」は、決めた開始の取り消しではない。
+      if (closing && !back && !named.length && !withdraws.test(text)) return;
       const timed = clauses(joinWeek(text)).flatMap(clause => spokenTimes(clause, context.today))
         .flatMap(time => offersAt(time, [...kept.values()].map(({ offer }) => offer), timeZone));
       if (named.length) named.forEach(key => kept.delete(key));
@@ -295,9 +318,17 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
     if (turn.speaker === "caller") {
       const verdict = answer(turn.text, heard ?? { kind: "statement", works: [] });
       unanswered = heard?.kind === "offer" && ["ask", "unsure"].includes(verdict);
+      nodded = backchannel(turn.text);
       continue;
     }
-    const reading = readCharacter(turn.text, context);
+    let reading = readCharacter(turn.text, context);
+    // 「16時から考察60分やね」「うん」「これでいこか？」。言い切りと、続きの問いを合わせて 1 つの提案として読む。
+    if (nodded && heard?.kind === "statement" && (reading.kind === "confirm" || reading.kind === "choice")) {
+      reading = readCharacter(before.replace(/[。!]*$/u, "。") + turn.text, context);
+    }
+    before = turn.text;
+    nodded = false;
+    closing = closes.test(turn.text) && !startsIn(joinWeek(turn.text), [], context).length;
     const agreed = last ? kept.get(last) : undefined;
     if (reading.kind === "confirm") {
       const waiting = heard?.kind === "offer" ? heard : reading.alone && agreed
