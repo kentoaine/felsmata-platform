@@ -130,12 +130,15 @@ const alerts = {
   on_track: "今の計画なら間に合いそうです。",
 };
 
-export function deliverCallAlert(env: Env, device: PushDevice, kind: AnchorKind | keyof typeof alerts): Promise<Delivery> {
+type CallAlert = AnchorKind | keyof typeof alerts | { callKind: "nudge"; actionId: string; taskId: string };
+
+export function deliverCallAlert(env: Env, device: PushDevice, input: CallAlert): Promise<Delivery> {
+  const kind = typeof input === "string" ? input : input.callKind;
   const anchor = kind === "morning" || kind === "evening";
   const alert = anchor ? { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" } : { title: "FELSMATA", body: alerts[kind] };
   const notification = new Notification(device.token, {
     type: PushType.alert, topic: env.APNS_TOPIC, priority: Priority.immediate, expiration: 0,
-    alert, sound: "default", data: anchor ? { callKind: kind } : {},
+    alert, sound: "default", data: typeof input === "object" ? input : anchor ? { callKind: kind } : {},
   });
   return deliver(device, (environment) => sendPush(env, environment, notification, "alert_push"));
 }

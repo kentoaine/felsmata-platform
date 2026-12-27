@@ -216,7 +216,7 @@ function reserveForToday(rules: CallRules, date: string, today: ContactRecord[],
 export function requiredNotice(subject: Placed["subject"], plan?: LadderPlan) {
   if (subject?.type === "at_risk") return true;
   return subject?.type === "action"
-    && (subject.mustToday ?? plan?.blocks.some(row => row.actionId === subject.actionId && row.mustToday) ?? false);
+    && (subject.agreed === true || (subject.mustToday ?? plan?.blocks.some(row => row.actionId === subject.actionId && row.mustToday) ?? false));
 }
 
 function notification(
@@ -236,6 +236,18 @@ function notification(
   if (focus.some(row => reacted(focusTime(row))) || starts.some(row => reacted(row.startedAt) || reacted(row.declinedAt))
     || today.some(row => row.response === "answered" && reacted(row.answeredAt ?? row.at))) return "notify";
   return "skip";
+}
+
+function todaysContacts(contacts: ContactRecord[], date: string, timeZone: string) {
+  return contacts.filter(item => item.state !== "failed" && planDateFor(new Date(item.at).toISOString(), timeZone) === date);
+}
+
+export function actionNotification(
+  rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[], now: number, focus: FocusStart[],
+): RingChoice {
+  if (nextLadderTime(rules, now, call.kind) !== now || handled(rules, call, contacts, starts, now)) return "skip";
+  const date = planDateFor(new Date(now).toISOString(), rules.timeZone);
+  return notification(call.subject, rules.ladder?.plan, todaysContacts(contacts, date, rules.timeZone), starts, now, focus);
 }
 
 interface RingContext {
@@ -262,7 +274,7 @@ export function decideRing(
   if (nextLadderTime(rules, now, kind) !== now) return "skip";
   if (handled(rules, call, contacts, starts, now)) return "skip";
   const periods = focusPeriods(starts, focus);
-  const today = contacts.filter(item => item.state !== "failed" && planDateFor(new Date(item.at).toISOString(), timeZone) === planDate);
+  const today = todaysContacts(contacts, planDate, timeZone);
   const notify = () => notification(subject, ladder.plan, today, starts, now, focus);
   if (periods.length && (subject?.type === "action" || subject?.type === "at_risk")) {
     const deadline = subject.type === "action" && requiredNotice(subject, ladder.plan) ? subject.dueAt : undefined;

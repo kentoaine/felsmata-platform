@@ -84,9 +84,9 @@ export async function todaysPlan(db: Db, env: PlanEnv, userId: string, input: Da
   const today = await assembleDay(await loadDay(db, env, userId, input), undefined, purpose);
   await syncContact(env, userId, today, checkedAt);
   const { profile, plan, tasks } = today;
-  if (profile.onboarded_at && (profile.morning_call_minutes !== null || profile.evening_call_minutes !== null)
+  if (profile.onboarded_at && (profile.morning_call_minutes !== null || profile.evening_call_minutes !== null || tasks.some(task => task.planned_at))
     && plan.date === planDateFor(new Date(checkedAt).toISOString(), env.TIME_ZONE)) {
-    await syncTaskContact(db, env, userId, { checkedAt, hasPending: tasks.length > 0 });
+    await syncTaskContact(db, env, userId, { checkedAt, tasks });
   }
   return today;
 }

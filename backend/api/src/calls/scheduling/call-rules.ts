@@ -1,4 +1,4 @@
-import { addDays, atLocal, DEFAULT_PROFILE, localDate, planDateFor } from "@felsmata/rhythm";
+import { addDays, atLocal, DEFAULT_PROFILE, localDate, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { z } from "zod";
 
 const MINUTE = 60_000;
@@ -85,11 +85,12 @@ export interface CallRules {
   place?: { label: "home" | "work" | "away"; observedAt: number };
   aiConsent?: boolean;
   ladder?: z.output<typeof ladderInput>;
+  agreedPlan?: LadderPlan;
 }
 
 export type Subject =
   | { type: "before_event"; start: number; covered: boolean }
-  | { type: "action"; actionId: string; dueAt: number; mustToday?: boolean }
+  | { type: "action"; actionId: string; taskId?: string; dueAt: number; mustToday?: boolean; agreed?: boolean }
   | { type: "at_risk"; date: string; taskId?: string }
   | { type: "on_track"; date: string };
 
@@ -340,10 +341,14 @@ export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
   return outlook === "short" || outlook === "overdue";
 }
 
-function deadlineImpact(
+function reminderFor(
   block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string, intensity: keyof typeof ringPolicy.intensity,
 ) {
   const row = plan.outlooks.find(item => item.taskId === block.taskId);
+  if (block.agreed) {
+    const dayEnd = planDayStart(addDays(plan.date, 1), timeZone);
+    return { delay: ringPolicy.intensity[intensity].today, dueAt: Math.min(row?.dueAt ?? dayEnd, dayEnd) };
+  }
   if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "unknown") return;
   const { milestone } = block;
   const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date
@@ -358,7 +363,7 @@ export function reminderDelay(rules: NudgeRules, subject: Extract<Subject, { typ
   const { plan, intensity = "normal" } = rules.ladder ?? {};
   if (subject.type === "action" && plan) {
     const block = plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === subject.actionId);
-    const impact = block && deadlineImpact(block, plan, rules.timeZone, intensity);
+    const impact = block && reminderFor(block, plan, rules.timeZone, intensity);
     if (impact) return impact.delay;
   }
   return ringPolicy.intensity[intensity].tight;
@@ -375,20 +380,21 @@ export function placeNudges(
     for (const block of plannedStarts(plan, focusStarts, rules.timeZone)) {
       const { actionId, start } = block;
       if (block.startedAt !== undefined) continue;
-      const impact = deadlineImpact(block, plan, rules.timeZone, intensity);
-      if (!impact || (block.agreed && !agreed.includes(start))) continue;
+      if (block.agreed && !agreed.some(at => Math.abs(at - start) <= MINUTE)) continue;
+      const impact = reminderFor(block, plan, rules.timeZone, intensity);
+      if (!impact) continue;
       const earlier = pending.find(call => call.date === plan.date && call.subject?.type === "action" && call.subject.actionId === actionId);
       const { delay, dueAt } = impact;
       const target = start + delay;
       const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
       const from = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
-      const timing = deferForFocus(from, periods, delay, { now, pending: earlier, mustDueAt: block.mustToday ? dueAt : undefined });
+      const timing = deferForFocus(from, periods, delay, { now, pending: earlier, mustDueAt: block.mustToday || block.agreed ? dueAt : undefined });
       if (timing.at >= dueAt) continue;
       const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;
       const releasedEarly = earlyEnd !== undefined && timing.at === earlyEnd + delay;
       if (timing.at <= now && !pendingNudge && !releasedEarly) continue;
       placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly, queuedFrom: deferred?.queuedFrom,
-        subject: { type: "action", actionId, dueAt, mustToday: block.mustToday } });
+        subject: { type: "action", actionId, taskId: block.taskId, dueAt, mustToday: block.mustToday, agreed: block.agreed } });
     }
     return placed;
   }

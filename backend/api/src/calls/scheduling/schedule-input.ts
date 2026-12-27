@@ -29,5 +29,5 @@ export const callRulesInput = z.object({
   ladder: ladderInput.optional(),
 });
 export type CallRulesInput = z.input<typeof callRulesInput>;
-export type ScheduleUpdate = z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "eveningCallAuto" | "wakeMinutes">
+export type ScheduleUpdate = z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "eveningCallAuto" | "wakeMinutes" | "agreedPlan">
   & { onboarded: boolean; ringForCalls?: boolean; ringUpdatedAt?: number };

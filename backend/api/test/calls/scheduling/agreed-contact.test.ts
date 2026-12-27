@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { placeNudges, type LadderPlan } from "../../../src/calls/scheduling/call-rules";
+import { request, fakeDb, userId } from "../../groups/group-request";
+import { day, server } from "../../planning/question-api";
+import { fakeNode } from "../../tasks/fake-task-tree";
+import { taskRow } from "../../tasks/task-tree-api";
+import { apns, DAY, env, rules, scheduler, start, token } from "./ring-support";
+
+const minute = 60_000;
+const at = (minutes: number) => start + minutes * minute;
+const iso = (minutes: number) => new Date(at(minutes)).toISOString();
+const date = "2026-12-08";
+const block = { actionId: crypto.randomUUID(), taskId: crypto.randomUUID(), start: at(30), agreed: true };
+const plan: LadderPlan = { date, blocks: [block], outlooks: [] };
+const settings = rules({ morningMinutes: null, ladder: { plan } });
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: start }); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("合意を取り消していない開始の声かけ", () => {
+  it.each([-60_001, -60_000, -1, 0, 1, 60_000, 60_001])("締切がなくてもDBとのずれが1分以内なら予約する。差は %i ms", drift => {
+    const calls = placeNudges(settings, [block.start + drift], [], start);
+    expect(calls.map(row => row.at)).toEqual(Math.abs(drift) <= minute ? [at(35)] : []);
+  });
+
+  it.each([["proactive", 5], ["normal", 5], ["gentle", 10]] as const)(
+    "余裕や見通しの有無によらず %s で %i 分後。集中済みと合意の取り消しでは出さない", (intensity, delay) => {
+      for (const outlook of ["ok", "tight", "unknown"] as const) {
+        const outlooks = [{ taskId: block.taskId, todayMinutes: 25, dueAt: start + DAY, outlook }];
+        const current = { ...settings, ladder: { intensity, plan: { ...plan, outlooks } } };
+        expect(placeNudges(current, [block.start], [], start).map(call => call.at)).toEqual([at(30 + delay)]);
+        expect(placeNudges(current, [block.start], [block.start], start)).toEqual([]);
+        expect(placeNudges(current, [], [], start)).toEqual([]);
+      }
+    });
+
+  it.each([[true, true], [false, true], [true, false], [false, false]])(
+    "問いなし、電話 %s、端末の詳細計画 %s で8:35に一度だけ届け、行動を始めていたら届けない", async (ringForCalls, ladder) => {
+      for (const focused of [false, true]) {
+        vi.setSystemTime(start);
+        const task = taskRow({ id: block.taskId, planned_at: iso(30) });
+        fakeNode(task, "確認", { id: block.actionId });
+        const profile = { onboarded_at: iso(-1), ring_for_calls: ringForCalls, wake_minutes: 420, evening_call_minutes: null };
+        fakeDb(new Map<string, unknown>([["fm_profiles", [profile]], ["fm_tasks", [task]]]));
+        const { object } = scheduler({ ...await env("AGREED"), TIME_ZONE: "Asia/Tokyo" });
+        const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+        await object.setDevice(token, "production");
+        await object.setDevice(token, "production", "push");
+        const body = { ...settings, ladder: ladder ? { plan: {
+          ...plan, blocks: [{ ...block, taskId: block.taskId.toUpperCase(), actionId: block.actionId.toUpperCase() }],
+        } } : undefined };
+        const response = await request("PUT", "/v1/calls/schedule", body, { bindings });
+        expect(await response.json()).toEqual({ calls: [{ at: iso(35), kind: "nudge" }] });
+        if (focused) {
+          vi.setSystemTime(block.start);
+          await object.focusStarted(block.start, block.actionId, 25);
+          expect(await object.scheduled()).toEqual([]);
+        }
+        const sends = apns(200);
+        vi.setSystemTime(at(35));
+        await object.alarm();
+        await object.alarm();
+        expect(sends).toHaveBeenCalledTimes(focused ? 0 : 1);
+        if (focused) continue;
+        const init = sends.mock.calls[0]?.[1];
+        expect(new Headers(init?.headers).get("apns-push-type")).toBe(ringForCalls ? "voip" : "alert");
+        if (typeof init?.body !== "string") throw new Error("missing_body");
+        expect(JSON.parse(init.body)).toMatchObject(ringForCalls ? { kind: "nudge" }
+          : { callKind: "nudge", taskId: block.taskId, actionId: block.actionId });
+      }
+    });
+});
+
+it.each([["normal", 30], ["gentle", 60]] as const)("間隔または上限で電話できない %s の次の合意は通知で届ける", async (intensity, gap) => {
+  const first = { ...block, start: at(0), actionId: crypto.randomUUID(), taskId: crypto.randomUUID() };
+  const second = { ...block, start: at(gap) };
+  const { object } = scheduler(await env("LIMIT"));
+  await object.setDevice(token, "production");
+  await object.setDevice(token, "production", "push");
+  await object.setRules(rules({ morningMinutes: null, ladder: { intensity, plan: { ...plan, blocks: [first, second] } } }));
+  await object.setAgreed([first.start, second.start]);
+  const sends = apns(200);
+  const delay = intensity === "gentle" ? 10 : 5;
+  vi.setSystemTime(at(delay));
+  await object.alarm();
+  await object.answered("nudge");
+  vi.setSystemTime(at(gap + delay));
+  await object.alarm();
+  expect(sends.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"))).toEqual(["voip", "alert"]);
+  expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"nudge"');
+});
+
+it.each([true, false])("電話 %s でタスクの開始時刻を変更・取り消しすると予約も更新する", async ringForCalls => {
+  const task = taskRow({ id: block.taskId });
+  fakeNode(task, "準備", { done_at: iso(-1) });
+  fakeNode(task, "確認", { id: block.actionId });
+  fakeDb().mockImplementation((url, init) => {
+    if (url.pathname.endsWith("/fm_profiles")) return Response.json([{
+      onboarded_at: iso(-1), ring_for_calls: ringForCalls, wake_minutes: 420, evening_call_minutes: null,
+    }]);
+    if (!url.pathname.endsWith("/fm_tasks")) return Response.json([]);
+    if (init.method === "PATCH" && typeof init.body === "string") Object.assign(task, JSON.parse(init.body));
+    if (url.searchParams.has("planned_at") && !task.planned_at) return Response.json([]);
+    return Response.json([task]);
+  });
+  const { object } = scheduler({ ...await env("MOVE"), TIME_ZONE: "Asia/Tokyo" });
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  const ladder = ringForCalls ? { plan: { date, blocks: [], outlooks: [] } } : undefined;
+  const response = await request("PUT", "/v1/calls/schedule", { ...settings, ladder }, { bindings });
+  expect(await response.json()).toEqual({ calls: [] });
+  for (const planned of [30, 60, null]) {
+    vi.setSystemTime(Date.now() + 1);
+    const result = await request("PATCH", "/v1/tasks/" + task.id, { plannedAt: planned && iso(planned) }, { bindings });
+    expect(result.status).toBe(200);
+    expect(await object.scheduled()).toEqual(planned ? [{ at: iso(planned + 5), kind: "nudge" }] : []);
+  }
+});
+
+it("通話で決まった開始は今日の計画の取得だけでも予約し、本人の題名は保存しない", async () => {
+  const now = Date.parse(day.now);
+  vi.setSystemTime(now);
+  const { task, node, profile } = server();
+  task.planned_at = new Date(now + 30 * minute).toISOString();
+  Object.assign(profile, { onboarded_at: day.now, ring_for_calls: false });
+  const { object, values } = scheduler(await env("PLAN"));
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  await object.setRules({ ...rules({ morningMinutes: null }), ringForCalls: false });
+  const response = await request("POST", "/v1/plan/today", day, { bindings });
+  expect(response.status).toBe(200);
+  expect(await object.scheduled()).toEqual([{ at: new Date(now + 35 * minute).toISOString(), kind: "nudge" }]);
+  expect(JSON.stringify([...values])).not.toContain(task.title);
+  expect(JSON.stringify([...values])).not.toContain(node.title);
+});
+
+it.each([true, false])("電話 %s で合意していない配置は締切に響くときだけ声をかける", async ringForCalls => {
+  const { object } = scheduler(await env("DEADLINE"));
+  await object.setDevice(token, "production");
+  await object.setDevice(token, "production", "push");
+  await object.setTaskContact(true, start);
+  for (const outlook of ["ok", "unknown", "tight"] as const) {
+    const outlooks = [{ taskId: block.taskId, dueAt: start + DAY, todayMinutes: 10, outlook }];
+    const ladder = { plan: { date, blocks: [{ ...block, agreed: false }], outlooks } };
+    await object.setRules({ ...settings, ladder, ringForCalls });
+    expect(await object.scheduled()).toEqual(outlook === "tight" ? [{ at: iso(40), kind: "nudge" }] : []);
+  }
+  const sends = apns(200);
+  vi.setSystemTime(at(40));
+  await object.alarm();
+  expect(sends).toHaveBeenCalledOnce();
+  expect(new Headers(sends.mock.calls[0]?.[1].headers).get("apns-push-type")).toBe(ringForCalls ? "voip" : "alert");
+});
+
+it.each(["静かな日", "障害", "合意を取り消し"])("電話が切の開始通知を送る直前にも %s を確認する", async state => {
+  const { object, values } = scheduler(await env("RECHECK"));
+  await object.setDevice(token, "production", "push");
+  await object.setRules({ ...settings, ringForCalls: false });
+  await object.setAgreed([block.start]);
+  expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }]);
+  if (state === "静かな日") await object.quietFromCall(crypto.randomUUID(), start);
+  if (state === "合意を取り消し") await object.setAgreed([]);
+  const sends = apns(state === "障害" ? 503 : 200);
+  vi.setSystemTime(at(35));
+  await object.alarm();
+  if (state === "障害") {
+    expect(values.get("apnsUntil")).toBe(at(95));
+    expect(await object.scheduled()).toEqual([{ at: iso(95), kind: "nudge" }]);
+    const retry = apns(200);
+    vi.setSystemTime(at(95));
+    await object.alarm();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(retry.mock.calls[0]?.[1].body).toContain('"callKind":"nudge"');
+  } else expect(sends).not.toHaveBeenCalled();
+  expect(await object.scheduled()).toEqual([]);
+});

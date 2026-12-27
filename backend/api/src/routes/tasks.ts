@@ -104,7 +104,7 @@ export const tasks = new Hono<AppEnv>()
     }
     const created = await createTask(c.var.db, c.env, input);
     indexAfterSave(c);
-    await syncTaskContact(c.var.db, c.env, c.var.user.userId, { hasPending: true }).catch(() => undefined);
+    await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: created }).catch(() => undefined);
     if (created.status === "open" && created.planned_at) {
       await syncAgreedStarts(c.var.db, c.env, c.var.user.userId).catch(() => undefined);
     }
@@ -139,8 +139,10 @@ export const tasks = new Hono<AppEnv>()
     if (patch.plannedAt !== undefined || patch.status !== undefined) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     if (patch.status === "open") await markLinkedTeamTasksDoing(c.var.db, taskId);
     const task = await oneTask(c.var.db, taskId);
-    if (patch.status !== undefined) await syncTaskContact(c.var.db, c.env, c.var.user.userId, { hasPending: task.status !== "done" });
     const result = accepting ? await startTree(c.var.db, c.env, task) : task;
+    if (patch.status !== undefined || patch.plannedAt !== undefined || (patch.dueAt !== undefined && result.planned_at)) {
+      await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: result });
+    }
     if (patch.title !== undefined || patch.goal !== undefined || patch.status === "open" || patch.status === "inbox") {
       indexAfterSave(c);
     }
@@ -148,7 +150,7 @@ export const tasks = new Hono<AppEnv>()
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
     await c.var.db.remove("fm_tasks", `id=eq.${c.req.valid("param").id}`);
-    await syncTaskContact(c.var.db, c.env, c.var.user.userId);
+    await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: c.req.valid("param").id });
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.body(null, 204);
   })
@@ -182,7 +184,9 @@ export const tasks = new Hono<AppEnv>()
     }
     const result = await oneTask(db, task.id);
     if (result.status === "open" && !step.done_at) indexAfterSave(c);
-    if (result.status !== task.status) await syncTaskContact(db, c.env, c.var.user.userId, { hasPending: result.status !== "done" });
+    if (result.status !== task.status || result.planned_at) {
+      await syncTaskContact(db, c.env, c.var.user.userId, { changed: result });
+    }
     if (result.planned_at && result.status !== task.status) await syncAgreedStarts(db, c.env, c.var.user.userId);
     return c.json(result);
   })

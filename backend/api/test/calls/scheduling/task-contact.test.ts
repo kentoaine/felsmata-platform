@@ -25,7 +25,10 @@ async function setup(status: "open" | "inbox") {
       tasks.splice(0, 1);
       return new Response(null, { status: 204 });
     }
-    if (url.searchParams.get("select") === "planned_at") return Response.json([]);
+    if (url.searchParams.has("planned_at")) {
+      expect(url.searchParams.get("status")).toBe("eq.open");
+      return Response.json([]);
+    }
     if (url.searchParams.get("id")) return Response.json([task]);
     expect(url.searchParams.get("status")).toBe("in.(open,inbox)");
     return Response.json(tasks.filter(row => row.status !== "done"));

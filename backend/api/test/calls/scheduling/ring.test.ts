@@ -3,6 +3,8 @@ import { sendVoipPush } from "../../../src/calls/scheduling/apns";
 import { NUDGE_AFTER_MS } from "../../../src/calls/scheduling/call-rules";
 import { app } from "../../../src/index";
 import { fakeDb, request, userId } from "../../groups/group-request";
+import { fakeNode } from "../../tasks/fake-task-tree";
+import { taskRow } from "../../tasks/task-tree-api";
 import { apns, apnsByEnvironment, DAY, env, hostsOf, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const push = { callId: "c", kind: "evening", expiresAt: "2026-12-08T08:01:00Z" } as const;
@@ -107,7 +109,9 @@ it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻�
   vi.useRealTimers();
   const now = Date.now();
   const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
-  fakeDb(new Map<string, unknown>([["fm_tasks", [{ planned_at: at(15) }]],
+  const task = taskRow({ planned_at: at(15) });
+  fakeNode(task, "最初の作業");
+  fakeDb(new Map<string, unknown>([["fm_tasks", [task]],
     ["fm_profiles", [{ onboarded_at: at(-1), ring_for_calls: true, wake_minutes: 450, evening_call_minutes: null }]]]));
   const { object } = await schedulerWithQuestion(await env("SCHEDULE"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
