@@ -1,3 +1,9 @@
+-- 古い初回確認（v1、v2）の後始末。置き換え先の対話（fm_private.dialogues、dialogue_items、dialogue_questions）は
+-- 20261226153035 で作成済みで、この移行は対話の表の定義もデータも変えない。
+-- 消す 4 表のうち introduction_topics と introduction_questions は固定の一覧。agent_introductions と introduction_items は
+-- 古い初回確認のセッション（send_until と review_until の期限つき）と、その候補と答えの状態。
+-- 古い形式を呼ぶ API と画面は同じ変更で無くなり、移す先も無いので、退避せずに消す。
+-- 公開関数 3 つは、引数、戻り値の型、security definer、search_path = '' を変えず、対話だけを読む本体に置き換える。
 begin;
 set local lock_timeout = '2s';
 set local statement_timeout = '10s';
