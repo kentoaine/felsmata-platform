@@ -22,7 +22,7 @@ extension Store {
         let card = nowCard
         decline(target, at: now)
         send(Reaction(.notNow, for: target, minutes: minutes, at: now))
-        if sharesCallPlan { await reportDecline(target.nodeID) }
+        await reportDecline(target, at: now)
         await replan(holding: card, now: now)
         guard replies.awaitingReason?.actionId == target.nodeID else { return }
         askAboutStart(target, afterDecline: true)

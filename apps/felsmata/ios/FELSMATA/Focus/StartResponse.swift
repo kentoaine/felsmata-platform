@@ -74,16 +74,22 @@ extension Store {
         }
     }
 
-    func reportDecline(_ actionID: UUID) async {
+    /// 電話が切でも、合意した開始の時刻にはサーバーが声をかける。見送ったことを伝えて止める。
+    func reportDecline(_ target: FocusTarget, at now: Date) async {
+        let agreed = task(target.taskID)?.plannedAt.map { Timestamp.planDay($0) == Timestamp.planDay(now) } == true
         for attempt in 1...2 {
-            guard sharesCallPlan, !Task.isCancelled else { return }
+            guard sharesCallPlan || agreed, !schedulingStopped, !Task.isCancelled else { return }
             do {
-                _ = try await notStarted(actionID, reason: nil)
+                _ = try await notStarted(target.nodeID, reason: nil)
                 return
             } catch APIClient.Failure.offline where attempt == 1 {
                 continue
+            } catch APIClient.Failure.server(404, _) where !sharesCallPlan {
+                return
             } catch {
-                if !schedulingStopped { replies.note = "見送りを送れませんでした。電話が届くことがあります。" }
+                if !schedulingStopped {
+                    replies.note = "見送りを送れませんでした。\(sharesCallPlan ? "電話" : "通知")が届くことがあります。"
+                }
                 return
             }
         }

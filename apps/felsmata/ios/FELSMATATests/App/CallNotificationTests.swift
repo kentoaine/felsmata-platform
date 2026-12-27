@@ -6,11 +6,20 @@ import UserNotifications
 private actor ScheduleLog {
     let server: SampleServer
     private(set) var schedules: [Data] = []
+    private(set) var declines: [Data] = []
+    private var declineStatus = 200
 
     init(server: SampleServer) { self.server = server }
 
+    func answerDeclines(with status: Int) { declineStatus = status }
+
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if request.url?.path == "/v1/calls/schedule", let body = request.httpBody { schedules.append(body) }
+        if let url = request.url, url.path == "/v1/calls/not-started", let body = request.httpBody {
+            declines.append(body)
+            let reply = try #require(HTTPURLResponse(url: url, statusCode: declineStatus, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"next":"keep"}"#.utf8), reply)
+        }
         return try await server.respond(to: request)
     }
 }
@@ -104,14 +113,42 @@ struct CallNotificationTests {
         #expect(await offline.preparedCallStart(kind: .morning, invitation: nil).personalFacts.isEmpty)
     }
 
-    @Test func agreedStartsAndFocusReachTheServerWhileThePhoneIsOff() async throws {
-        let server = SampleServer(now: SampleScene.firstPlan.now(), scene: .firstPlan)
-        let log = ScheduleLog(server: server)
-        let sample = try #require(SampleData.store(server: server, scene: .firstPlan))
+    private func withoutPhone() async throws -> (Store, ScheduleLog) {
+        let log = ScheduleLog(server: SampleServer(now: SampleScene.firstPlan.now(), scene: .firstPlan))
+        let sample = try #require(SampleData.store(server: log.server, scene: .firstPlan))
         let api = APIClient(baseURL: sample.api.baseURL, accessToken: { "sample" }, transport: { try await log.respond(to: $0) })
         let store = Store(api: api, database: sample.database, sources: sample.sources)
         await store.load()
         #expect(store.profile?.ringsForCalls != true && !store.sharesCallPlan)
+        return (store, log)
+    }
+
+    @Test(arguments: [(200, false), (404, false), (500, true)])
+    func decliningAnAgreedStartStopsTheServerNoticeWhileThePhoneIsOff(status: Int, warns: Bool) async throws {
+        let (store, log) = try await withoutPhone()
+        await log.answerDeclines(with: status)
+        let piece = try #require(store.nowCard.piece)
+        let index = try #require(store.tasks.firstIndex { $0.id == piece.taskId })
+        store.tasks[index].plannedAt = store.sources.now()
+        await store.reportDecline(piece.target, at: store.sources.now())
+        let sent = try JSONDecoder().decode([String: UUID].self, from: #require(await log.declines.first))
+        #expect(sent == ["actionId": piece.actionId])
+        #expect(store.replies.note == (warns ? "見送りを送れませんでした。通知が届くことがあります。" : nil))
+    }
+
+    @Test func decliningASuggestionStaysOnThePhoneWhileCallsAreOff() async throws {
+        let (store, log) = try await withoutPhone()
+        let piece = try #require(store.nowCard.piece)
+        let index = try #require(store.tasks.firstIndex { $0.id == piece.taskId })
+        for planned in [nil, store.sources.now().addingTimeInterval(2 * 86_400)] {
+            store.tasks[index].plannedAt = planned
+            await store.reportDecline(piece.target, at: store.sources.now())
+        }
+        #expect(await log.declines.isEmpty)
+    }
+
+    @Test func agreedStartsAndFocusReachTheServerWhileThePhoneIsOff() async throws {
+        let (store, log) = try await withoutPhone()
         #expect(await store.scheduleCalls(now: store.sources.now()))
         let schedule = try #require(await log.schedules.last)
         let rules = try #require(JSONSerialization.jsonObject(with: schedule) as? [String: Any])
@@ -119,7 +156,7 @@ struct CallNotificationTests {
         let piece = try #require(store.nowCard.piece)
         store.startNow(piece)
         await store.focusTracker.flush()?.value
-        let recordings = await server.recordings
+        let recordings = await log.server.recordings
         #expect(recordings.map(\.nodeId) == [piece.actionId] && recordings.map(\.taskId) == [piece.taskId])
     }
 }
