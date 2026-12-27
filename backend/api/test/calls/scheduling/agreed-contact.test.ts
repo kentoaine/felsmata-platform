@@ -65,8 +65,11 @@ describe("合意を取り消していない開始の声かけ", () => {
         const init = sends.mock.calls[0]?.[1];
         expect(new Headers(init?.headers).get("apns-push-type")).toBe(ringForCalls ? "voip" : "alert");
         if (typeof init?.body !== "string") throw new Error("missing_body");
-        expect(JSON.parse(init.body)).toMatchObject(ringForCalls ? { kind: "nudge" }
-          : { callKind: "nudge", taskId: block.taskId, actionId: block.actionId });
+        if (ringForCalls) expect(JSON.parse(init.body)).toMatchObject({ kind: "nudge" });
+        else expect(JSON.parse(init.body)).toEqual({
+          aps: { alert: { title: "始める時刻です", body: "今から始められそう？" }, sound: "default" },
+          callKind: "nudge", taskId: block.taskId, actionId: block.actionId,
+        });
       }
     });
 });

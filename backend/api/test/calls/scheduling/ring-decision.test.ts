@@ -72,8 +72,11 @@ describe("鳴らす直前の判断", () => {
     expect(new Headers(init?.headers).get("apns-topic")).toBe("com.felsmata.app");
     expect(new Headers(init?.headers).get("apns-expiration")).toBe("0");
     if (typeof init?.body !== "string") throw new Error("missing_body");
+    const alert = evening
+      ? { title: "今日の振り返り", body: "電話で、残った作業を明日以降に置き直そう。" }
+      : { title: "今日の段取りを決めよう", body: "電話で、何をいつ始めるか相談しよう。" };
     expect(JSON.parse(init.body)).toEqual({
-      aps: { alert: { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" }, sound: "default" },
+      aps: { alert, sound: "default" },
       callKind: kind,
     });
     expect(jev).toHaveBeenCalledOnce();

@@ -120,8 +120,12 @@ it("APNs は予定の前も合図だけ。通常通知には個人の予定・�
     return JSON.parse(init.body) as unknown;
   });
   expect(sent[0]).toEqual({ aps: {}, ...push, callerName: "FELSMATA" });
-  expect(sent.slice(1)).toEqual(["次の予定の準備を確認しよう。", "タイマーを始めますか？", "締切までの進め方を見直そう。", "今の計画なら間に合いそうです。"]
-    .map(body => ({ aps: { alert: { title: "FELSMATA", body }, sound: "default" } })));
+  expect(sent.slice(1)).toEqual([
+    { title: "FELSMATA", body: "次の予定の準備を確認しよう。" },
+    { title: "始める時刻です", body: "今から始められそう？" },
+    { title: "FELSMATA", body: "締切までの進め方を見直そう。" },
+    { title: "FELSMATA", body: "今の計画なら間に合いそうです。" },
+  ].map(alert => ({ aps: { alert, sound: "default" } })));
 });
 
 describe("短い電話の着信データ", () => {
@@ -315,7 +319,7 @@ describe("利用者ごとの予約と配信", () => {
     const body = apple.mock.calls.at(-1)?.[1].body;
     if (typeof body !== "string") throw new Error("missing_body");
     expect(JSON.parse(body)).toEqual({
-      aps: { alert: { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" }, sound: "default" }, callKind: "morning",
+      aps: { alert: { title: "今日の段取りを決めよう", body: "電話で、何をいつ始めるか相談しよう。" }, sound: "default" }, callKind: "morning",
     });
   });
 
