@@ -35,7 +35,14 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        notification.request.content.foregroundPresentation
+    }
+}
+
+extension UNNotificationContent {
+    /// 最初の通話へ誘う通知は、アプリを開いている間は出さない。同じ入口が画面にある。
+    var foregroundPresentation: UNNotificationPresentationOptions {
+        userInfo["callKind"] as? String == CallKind.intake.rawValue ? [] : [.banner, .sound]
     }
 }
 

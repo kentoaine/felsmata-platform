@@ -49,6 +49,18 @@ struct CallNotificationTests {
         #expect(CallAlert(userInfo: payload, action: UNNotificationDismissActionIdentifier) == nil)
     }
 
+    @Test func theInviteToTheFirstCallStaysQuietWhileTheAppIsOpen() {
+        func shown(_ userInfo: [String: String]) -> UNNotificationPresentationOptions {
+            let content = UNMutableNotificationContent()
+            content.userInfo = userInfo
+            return content.foregroundPresentation
+        }
+        #expect(shown(["callKind": "intake"]) == [])
+        for other in [["callKind": "morning"], ["callKind": "reminder"], ["kind": "intake"], [:]] {
+            #expect(shown(other) == [.banner, .sound])
+        }
+    }
+
     @Test func otherNotificationsDoNotStartACall() {
         for value in ["manual", "checkin", "unknown", ""] {
             #expect(CallAlert(userInfo: ["callKind": value], action: tap) == nil)
