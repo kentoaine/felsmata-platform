@@ -11,6 +11,7 @@ import { eveningTime, spokenChoice, spokenDeadline, storedPrompt } from "../call
 import { brainFor, callBrainToken as brainTokenField } from "../calls/brain/call-brain";
 import { recoverOffers } from "../calls/brain/call-brain-recovery";
 import { quietInCall } from "../calls/brain/call-brain-short";
+import { loadOffers } from "../calls/call-offers";
 import { spokenProgress } from "../calls/call-progress";
 import { applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../calls/call-questions";
 import { ruleTitle } from "../calls/call-rule-proposal";
@@ -39,10 +40,12 @@ import { listTasks } from "../tasks/task-data";
 import { loadCallWeights } from "../tasks/task-plan";
 import { deleteConversation } from "../calls/voice-cleanup";
 import { loadProfile } from "../profile-data";
+import { addSpokenStarts } from "../calls/review/agreed-rows";
 import {
   MAX_EXTRACTED_ITEMS, notedItem, confirmedItem, extraction, type Extracted, withMissedAnswer, extractionPrompt,
 } from "../calls/review/extraction";
 import { itemKey, type ReviewRow, itemDetail, isRestNote, localRest, mergeReviewItems } from "../calls/review/items";
+import { spokenStarts } from "../calls/review/spoken-starts";
 import { summarizeApprovedTasks, saveReview, applyChanges, planCreated } from "../calls/review/persistence";
 
 const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
@@ -80,7 +83,7 @@ export const callReview = new Hono<AppEnv>()
     const supportsChanges = c.req.query("supportsMemoryChanges") === "true";
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
-    const [[record], categories, tasks, confirmed, known, weights, asked, consent] = await Promise.all([
+    const [[record], categories, tasks, confirmed, known, weights, asked, offers, consent] = await Promise.all([
       db.select("fm_calls", `select=*&id=eq.${callId}`, callRow.extend({ missed_call: missedCall.nullish(), day_question: storedPrompt.nullish() })),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
@@ -88,6 +91,7 @@ export const callReview = new Hono<AppEnv>()
       knownAtIntake(db),
       loadCallWeights(db),
       input.supportsTaskQuestions ? askedQuestion(db, callId) : undefined,
+      loadOffers(db, callId),
       withinDeadline(1000, signal => hasStoredAIConsent(db, signal)).then(value => value === true),
     ]);
     if (!record) throw new HttpError(404, "call_not_found");
@@ -165,10 +169,15 @@ export const callReview = new Hono<AppEnv>()
     const savedTexts = new Set(known.memories.map(row => memoryKey(row.body)));
     const repeated = !noted.length && !!input.transcript.trim() && (caller?.replies ?? lines).every(line =>
       line.split(/[。！？!?]/u).every(part => !part.trim() || savedTexts.has(memoryKey(part))));
+    // 案と返事を通話の中で照合する通話では、その記録を正とする。
+    const starts = checkedCall ? [] : spokenStarts(lines, offers, { startedAt: at, timeZone: c.env.TIME_ZONE, tasks: open });
     const quietOnly = quiet.only && !noted.length;
-    if (prompt?.options || previous || caller?.hasContent === false || quietOnly || (progress?.only && !noted.length) || repeated) {
+    const nothingSaid = caller?.hasContent === false && !(caller.nods && noted.length);
+    const nothingToRead = !starts.length && (nothingSaid || quietOnly || (progress?.only && !noted.length) || repeated);
+    if (prompt?.options || previous || nothingToRead) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [...plans];
+      addSpokenStarts(review, starts, { callId, open, confirmedKeys });
       let keep: z.infer<typeof storedPrompt> | null = null;
       if (spoken && (!spoken.local || local)) {
         const { record: dayAnswer, label } = spoken;
@@ -220,7 +229,7 @@ export const callReview = new Hono<AppEnv>()
         user: transcript || "（文字起こしなし）",
       }) : Promise.reject(new HttpError(502, "model_error"))).catch((error: unknown) => {
         if (plans.length) return { degradedReason: "model_error", items: [] };
-        if ((noted.length > 0 || checkpoint) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
+        if ((noted.length > 0 || checkpoint || starts.length > 0) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
           return { degradedReason: error.code, items: [] };
         }
         throw error;
@@ -315,8 +324,9 @@ export const callReview = new Hono<AppEnv>()
       }
       rows.push(row);
     }
+    addSpokenStarts(rows, starts, { callId, open, confirmedKeys });
     if (checkpoint) rows.push(checkpoint);
-    const summaryFromApproval = checkedCall || !!checkpoint || revised || !!question || checkEstimates || correctedTask
+    const summaryFromApproval = checkedCall || starts.length > 0 || !!checkpoint || revised || !!question || checkEstimates || correctedTask
       || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
       || rows.some(row => row.detail.invalidDue || (row.item_group === "plan" && !row.detail.taskId && row.detail.dueAt))
       || ("summary" in result && !suitableMemory(result.summary))

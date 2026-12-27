@@ -1,6 +1,8 @@
 import { compact } from "../../planning/placement-rule";
 
-export interface Mention { title: string; start: number; end: number }
+/** 作業 1 つに付いた呼び名。タスクの題名と、その中の一歩の題名は同じ key になる。 */
+export interface WorkName { key: string; name: string }
+export interface Mention { key: string; start: number; end: number }
 
 const everyday = /^(?:作業|予定|時間|今日|明日|今週|来週|最初|一歩|午前|午後|準備|開始|確認|提出|作成|締切|\d+)$/u;
 
@@ -24,11 +26,14 @@ function mentionOf(text: string, title: string) {
 }
 
 /** 話に出た作業を、題名の全体か、題名の中の語で見つける。「英語レポート」と言ったとき「化学レポート」は数えない。 */
-export function mentionedWorks(text: string, titles: readonly string[]): Mention[] {
-  const found = [...new Set(titles)].flatMap(title => {
-    const at = mentionOf(text, title);
-    return at ? [{ title, ...at }] : [];
-  });
+export function mentionedWorks(text: string, names: readonly WorkName[]): Mention[] {
+  const longest = new Map<string, Mention>();
+  for (const { key, name } of names) {
+    const at = mentionOf(text, name);
+    const known = longest.get(key);
+    if (at && (!known || at.end - at.start > known.end - known.start)) longest.set(key, { key, ...at });
+  }
+  const found = [...longest.values()];
   return found.filter(one => !found.some(other =>
     other.start <= one.start && other.end >= one.end && other.end - other.start > one.end - one.start));
 }

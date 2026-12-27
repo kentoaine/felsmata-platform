@@ -5,12 +5,17 @@ import { titleKey } from "../../tasks/task-actions";
 import type { CallOffer } from "../call-offers";
 import { backchannel, clauses, dialogueTurns, replyVerdict, type Turn, type Verdict } from "./dialogue";
 import { eventWord, joinWeek, offersAt, spokenTimes } from "./spoken-times";
-import { mentionedWorks } from "./work-names";
+import { mentionedWorks, type WorkName } from "./work-names";
+
+export function taskNamed<T extends { title: string }>(title: string, tasks: readonly T[]) {
+  const [task, another] = tasks.filter(one => titleKey(one.title) === titleKey(title));
+  return another ? undefined : task;
+}
 
 /** agreed は確認画面で最初から入れ、unsure は切で出す。どちらでもない案は返さない。 */
-export interface SpokenStart { offer: CallOffer; verdict: "agreed" | "unsure" }
+export interface SpokenStart { offer: CallOffer; taskId?: string; verdict: "agreed" | "unsure" }
 
-interface Context { today: string; timeZone: string; titles: readonly string[]; offers: readonly CallOffer[] }
+interface Context { today: string; timeZone: string; names: readonly WorkName[]; offers: readonly CallOffer[]; keyOf: (offer: CallOffer) => string }
 type Reading = { kind: "offer"; offer: CallOffer; sure: boolean; ability: boolean }
   | { kind: "choice"; offers: CallOffer[]; works: string[] }
   | { kind: "unoffered"; works: string[] }
@@ -38,10 +43,6 @@ const noun = String.raw`[\p{Script=Han}\p{Script=Katakana}ー]{2,}`;
 const nounAfter = new RegExp(`^(?:から|に|の)?(?:\\d+分(?:だけ|くらい|ほど)?)?、?[でを]?(${noun})`, "u");
 const nounBefore = new RegExp(`(${noun})[をは]、?(?:${dateWord.source}|午前|朝|午後|昼|夕方|夜|晩)?の?$`, "u");
 const neutral = /予定|時間|作業|集中|休憩|今日|明日|午前|午後|夕方|最初|開始|続き|大丈夫|一緒/u;
-
-export function workKey(offer: Pick<CallOffer, "taskId" | "title">) {
-  return offer.taskId ?? titleKey(offer.title);
-}
 
 /** 相づちで割れた AI の話を元の 1 文に戻す。「16時から考察、」「うん」「か、明日10時？」を 2 つの提案として読むため。 */
 function joinInterrupted(turns: Turn[]): Turn[] {
@@ -94,8 +95,8 @@ function nearestDay(offers: CallOffer[], text: string, { today, timeZone }: Cont
   return offers.filter(offer => localDate(Date.parse(offer.startAt), timeZone) === day);
 }
 
-function oneEach(offers: readonly CallOffer[]) {
-  return [...new Map(offers.map(offer => [workKey(offer) + " " + String(Date.parse(offer.startAt)), offer])).values()];
+function oneEach(offers: readonly CallOffer[], { keyOf }: Context) {
+  return [...new Map(offers.map(offer => [keyOf(offer) + " " + String(Date.parse(offer.startAt)), offer])).values()];
 }
 
 function listed(text: string, { start, end }: { start: number; end: number }) {
@@ -108,8 +109,8 @@ function readCharacter(said: string, context: Context): Reading {
   const asked = sentences.filter(sentence => suggests.test(sentence)).at(-1);
   const last = (asked ?? sentences.at(-1) ?? "").replace(/[。!?]+$/u, "");
   const text = sentences.join("");
-  const mentions = mentionedWorks(text, context.titles);
-  const works = mentions.map(mention => mention.title);
+  const mentions = mentionedWorks(text, context.names);
+  const works = mentions.map(mention => mention.key);
   const spans = mentions.map(({ start, end }) => text.slice(start, end));
   const starts = startsIn(text, spans, context);
   const generic = confirms.test(last);
@@ -118,11 +119,11 @@ function readCharacter(said: string, context: Context): Reading {
   if (!starts.length) {
     const [work, another] = works;
     if (work && !another && /何時|いつ/u.test(last) && !otherTopic.test(last)) {
-      return { kind: "choice", works, offers: context.offers.filter(offer => offer.title === work) };
+      return { kind: "choice", works, offers: context.offers.filter(offer => context.keyOf(offer) === work) };
     }
     return generic && !otherTopic.test(text) ? { kind: "confirm", works, alone: sentences.length === 1 } : aside;
   }
-  const carries = startsIn(last, spans, context).length > 0 || mentionedWorks(last, context.titles).length > 0;
+  const carries = startsIn(last, spans, context).length > 0 || mentionedWorks(last, context.names).length > 0;
   const bare = spans.reduce((value, span) => value.replace(span, ""), last)
     .replace(/\d{1,2}(?:時(?:半|\d+分)?|:\d{2})/gu, "").replace(dateWord, "");
   const proposal = generic || (carries && !otherTopic.test(last.split("、").at(-1) ?? "")
@@ -130,8 +131,8 @@ function readCharacter(said: string, context: Context): Reading {
   if (!proposal && !choosing.test(last)) return aside;
   const known = starts.filter(start => start.offers.length);
   const pool = known.map(start => nearestDay(start.offers, text.slice(0, start.end), context));
-  const named = mentions.length ? pool.map(offers => offers.filter(offer => works.includes(offer.title))) : pool;
-  const offers = oneEach(named.flat());
+  const named = mentions.length ? pool.map(offers => offers.filter(offer => works.includes(context.keyOf(offer)))) : pool;
+  const offers = oneEach(named.flat(), context);
   const moments = new Set(pool.flat().map(offer => Date.parse(offer.startAt)));
   if (choosing.test(text) || moments.size > 1 || (known.length && known.length < starts.length)
     || mentions.some(mention => listed(text, mention))) return { kind: "choice", offers, works };
@@ -148,9 +149,9 @@ interface Reply { verdict: Verdict; times: CallOffer[][]; works: string[]; chang
 
 /** 時刻と題名を外して返事を読む。「16時で」「考察ね」のような復唱は同意になる。 */
 function readCaller(said: string, ability: boolean, context: Context): Reply {
-  const { today, timeZone, titles, offers } = context;
+  const { today, timeZone, names, offers } = context;
   const text = joinWeek(said);
-  const mentions = mentionedWorks(text, titles);
+  const mentions = mentionedWorks(text, names);
   const spans = mentions.map(({ start, end }) => text.slice(start, end));
   const times: CallOffer[][] = [];
   const events: { window: number[]; date?: string }[] = [];
@@ -174,8 +175,8 @@ function readCaller(said: string, ability: boolean, context: Context): Reply {
   });
   return {
     verdict: replyVerdict(words.filter(Boolean).join("。"), { askedAbility: ability }),
-    times, works: mentions.map(mention => mention.title),
-    changed: /やっぱ|変え|変更|ずら|[にが](?:して|する|いい|ええ)/u.test(text),
+    times, works: mentions.map(mention => mention.key),
+    changed: /やっぱ|変え|変更|ずら|[にが](?:して|する|いい|ええ)|から(?:始め|はじめ|やる|する|進める|取りかか)/u.test(text),
     clashes: offer => {
       const at = Date.parse(offer.startAt);
       const start = localMinuteOfDay(at, timeZone);
@@ -192,18 +193,23 @@ const reconsiders = /待って|迷|悩|考え直|どうしよ|自信ない|や�
  * 文字起こしと、通話で出した案から、本人が合意した開始を取り出す。
  * 案に無い時刻、2 つ並べた提案、提案でない問いへの返事は合意にしない。あとの取り消しと変更は、最後の合意に従う。
  */
-export function spokenStarts(lines: readonly string[], offers: readonly CallOffer[], { startedAt, timeZone, titles = [] }: {
-  startedAt: number; timeZone: string; titles?: readonly string[];
+export function spokenStarts(lines: readonly string[], offers: readonly CallOffer[], { startedAt, timeZone, tasks = [] }: {
+  startedAt: number; timeZone: string; tasks?: readonly { id: string; title: string }[];
 }): SpokenStart[] {
   if (!offers.length) return [];
-  const context: Context = { offers, timeZone, today: localDate(startedAt, timeZone), titles: [...offers.map(offer => offer.title), ...titles] };
+  const taskOf = (offer: CallOffer) => offer.taskId ?? taskNamed(offer.title, tasks)?.id;
+  const keyOf = (offer: CallOffer) => taskOf(offer) ?? titleKey(offer.title);
+  const context: Context = {
+    offers, timeZone, keyOf, today: localDate(startedAt, timeZone),
+    names: [...offers.map(offer => ({ key: keyOf(offer), name: offer.title })), ...tasks.map(task => ({ key: task.id, name: task.title }))],
+  };
   const kept = new Map<string, SpokenStart>();
   let last: string | undefined;
   let heard: Reading | undefined;
   let unanswered = false;
 
   const keep = (offer: CallOffer, verdict: SpokenStart["verdict"]) => {
-    const key = workKey(offer);
+    const key = keyOf(offer);
     const before = kept.get(key);
     if (verdict === "unsure" && before?.verdict === "agreed" && Date.parse(before.offer.startAt) !== Date.parse(offer.startAt)) return;
     kept.delete(key);
@@ -211,11 +217,11 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
     last = key;
   };
   const drop = (offer: CallOffer) => {
-    const key = workKey(offer);
+    const key = keyOf(offer);
     if (Date.parse(kept.get(key)?.offer.startAt ?? "") === Date.parse(offer.startAt)) kept.delete(key);
   };
-  const keysOf = (works: string[]) => [...kept].filter(([, { offer }]) => works.includes(offer.title)).map(([key]) => key);
-  const sameWork = (key: string) => (offer: CallOffer) => workKey(offer) === key;
+  const keysOf = (works: string[]) => works.filter(key => kept.has(key));
+  const sameWork = (key: string) => (offer: CallOffer) => keyOf(offer) === key;
 
   const revise = (text: string, reply: Reply) => {
     for (const { offer } of [...kept.values()]) if (reply.clashes(offer)) keep(offer, "unsure");
@@ -228,7 +234,7 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
     if (!target || !kept.has(target)) return;
     const agreed = [...kept.values()].filter(({ offer }) => reply.times.flat().includes(offer));
     if (reply.times.length && !agreed.length && reply.changed && (direct || back || named.length)) {
-      const [next, another] = oneEach(reply.times.flat().filter(sameWork(target)));
+      const [next, another] = oneEach(reply.times.flat().filter(sameWork(target)), context);
       kept.delete(target);
       if (next && !another && reply.verdict !== "no" && reply.verdict !== "ask") keep(next, reply.verdict === "unsure" ? "unsure" : "agreed");
       return;
@@ -257,8 +263,8 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
       return reply.verdict;
     }
     if (reading.kind === "choice") {
-      const picked = oneEach(reading.offers.filter(offer => (!reply.works.length || reply.works.includes(offer.title))
-        && reply.times.every(group => group.includes(offer))));
+      const picked = oneEach(reading.offers.filter(offer => (!reply.works.length || reply.works.includes(keyOf(offer)))
+        && reply.times.every(group => group.includes(offer))), context);
       const [offer, another] = picked;
       const chosen = reply.times.length > 0 || (reply.works.length > 0 && !another);
       if (offer && !another && chosen && ["yes", "unsure", "other"].includes(reply.verdict)) keep(offer, reply.verdict === "unsure" ? "unsure" : "agreed");
@@ -270,14 +276,14 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
       return reply.verdict;
     }
     const { offer, sure } = reading;
-    if (elsewhere && !reply.works.includes(offer.title)) {
+    if (elsewhere && !reply.works.includes(keyOf(offer))) {
       revise(text, reply);
       return reply.verdict;
     }
-    const others = reply.times.filter(group => !group.some(one => workKey(one) === workKey(offer) && Date.parse(one.startAt) === Date.parse(offer.startAt)));
+    const others = reply.times.filter(group => !group.some(one => keyOf(one) === keyOf(offer) && Date.parse(one.startAt) === Date.parse(offer.startAt)));
     if (others.length) {
-      const [next, another] = oneEach(others.flat().filter(sameWork(workKey(offer))));
-      kept.delete(workKey(offer));
+      const [next, another] = oneEach(others.flat().filter(sameWork(keyOf(offer))), context);
+      kept.delete(keyOf(offer));
       if (next && !another && !["no", "ask", "done"].includes(reply.verdict)) keep(next, reply.verdict === "unsure" ? "unsure" : "agreed");
     } else if (reply.clashes(offer) || reply.verdict === "no") drop(offer);
     else if (reply.verdict === "yes") keep(offer, sure ? "agreed" : "unsure");
@@ -296,7 +302,7 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
     if (reading.kind === "confirm") {
       const waiting = heard?.kind === "offer" ? heard : reading.alone && agreed
         ? { kind: "offer" as const, offer: agreed.offer, sure: true, ability: true } : undefined;
-      heard = waiting && (!reading.works.length || reading.works.includes(waiting.offer.title)) ? waiting : { ...reading, kind: "question" };
+      heard = waiting && (!reading.works.length || reading.works.includes(keyOf(waiting.offer))) ? waiting : { ...reading, kind: "question" };
     } else if (reading.kind === "statement" && unanswered && heard?.kind === "offer") {
       const { offer } = heard;
       const repeated = startsIn(joinWeek(turn.text), [offer.title], context);
@@ -308,5 +314,5 @@ export function spokenStarts(lines: readonly string[], offers: readonly CallOffe
     } else heard = reading;
     unanswered = false;
   }
-  return [...kept.values()];
+  return [...kept.values()].map(start => ({ ...start, taskId: taskOf(start.offer) }));
 }

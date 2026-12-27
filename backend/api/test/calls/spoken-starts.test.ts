@@ -24,8 +24,8 @@ const offers = [
   offer("メールの返信", "10T16:00", mail), offer("メールの返信", "10T19:30", mail),
 ];
 
-function read(lines: string[], list = offers, titles: string[] = []) {
-  return spokenStarts(lines, list, { startedAt, timeZone: zone, titles })
+function read(lines: string[], list = offers, tasks: { id: string; title: string }[] = []) {
+  return spokenStarts(lines, list, { startedAt, timeZone: zone, tasks })
     .map(({ offer: { title, startAt }, verdict }) => `${title} ${startAt.slice(8, 16)} ${verdict}`);
 }
 
@@ -131,10 +131,21 @@ describe("開始の合意", () => {
     expect(read(["キャラクター: 16時から英語レポートでどう？", "本人: うん"], list)).toEqual([]);
   });
 
+  it("一歩の題名で出した案も、タスクの題名で呼んだ提案と結び付ける", () => {
+    const list = [offer("参考文献を3つ探す", "10T16:00"), offer("図を描く", "10T19:00")];
+    const tasks = [{ id: report, title: "有機化学レポート" }];
+    expect(read(["キャラクター: 16時から有機化学レポートでどう？", "本人: うん"], list, tasks)).toEqual(["参考文献を3つ探す 10T16:00 agreed"]);
+    expect(read(["キャラクター: 有機化学レポートの参考文献、16時からどう？", "本人: うん"], list, tasks)).toEqual(["参考文献を3つ探す 10T16:00 agreed"]);
+  });
+
+  it("本人が作業を名指しして案に無い時刻を言ったら、前の合意を外す", () => {
+    expect(read(["キャラクター: 16時から考察でどう？", "本人: うん", "キャラクター: ほかに何かある？", "本人: 考察は明日の14時から始める"])).toEqual([]);
+  });
+
   it("案に無い作業の名前を挙げた提案は、最初から入れない", () => {
     const list = [offer("考察", "10T16:00")];
     expect(read(["キャラクター: 16時から洗濯でどう？", "本人: うん"], list)).toEqual(["考察 10T16:00 unsure"]);
-    expect(read(["キャラクター: 16時から洗濯でどう？", "本人: うん"], list, ["洗濯"])).toEqual([]);
+    expect(read(["キャラクター: 16時から洗濯でどう？", "本人: うん"], list, [{ id: mail, title: "洗濯" }])).toEqual([]);
   });
 
   it("案が無い通話には合意も無い", () => {
