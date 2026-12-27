@@ -7,7 +7,6 @@ struct TalkView: View {
     @AppStorage("introduction.muted") private var muted = false
     @State private var playback: TalkPlayback
     @State private var position = ScrollPosition()
-    @State private var calling = false
     let talk: IntroductionTalk
     let introduction: Introduction
     let active: Bool
@@ -82,13 +81,6 @@ struct TalkView: View {
             if kind == .ended, active { playback.update(lines, speaks: speaks) } else { playback.pause() }
         }
         .onDisappear { playback.pause() }
-        .task(id: calling) {
-            guard calling else { return }
-            let ready = await talk.acceptRest()
-            guard !Task.isCancelled else { return }
-            calling = false
-            if ready { finish(true) }
-        }
     }
 
     private struct Feed: Equatable {
@@ -110,13 +102,13 @@ struct TalkView: View {
                     .accessibilityIdentifier("introduction-accept-rest")
                 }
                 if candidates > 0 {
-                    PrimaryButton((talk.unanswered > 0 ? "反映して、" : "") + "通話で確かめる　\(candidates)", symbol: "phone.fill") { calling = true }
-                        .dimmedWhenDisabled(!talk.allowed || !talk.choices.isEmpty || calling)
+                    IntakeCallButton(talk: talk, count: candidates) { if $0 { finish(true) } }
+                        .dimmedWhenDisabled(!talk.allowed)
                         .accessibilityIdentifier("introduction-call")
                     if finished {
                         Button("あとで") { finish(false) }
                             .frame(minHeight: 44)
-                            .dimmedWhenDisabled(!talk.choices.isEmpty || calling)
+                            .dimmedWhenDisabled(!talk.choices.isEmpty)
                             .accessibilityIdentifier("introduction-finish")
                     }
                 } else if finished {

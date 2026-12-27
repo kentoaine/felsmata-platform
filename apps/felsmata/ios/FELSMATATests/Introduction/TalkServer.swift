@@ -115,8 +115,8 @@ final class TalkFixture {
                         transport: { try await server.respond(to: $0) })
     }
 
-    func store() -> Store {
-        let store = Store(api: api, database: database)
+    func store(sources: DeviceSources = .live) -> Store {
+        let store = Store(api: api, database: database, sources: sources)
         store.profile = ProfileDTO(userId: database.owner ?? UUID(), displayName: "ナギ", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                                    metricSources: MetricSources(), onboardedAt: "2026-01-01T00:00:00Z",
                                    aiConsentVersion: AIConsent.currentVersion, aiConsentAt: "2026-01-01T00:00:00Z")

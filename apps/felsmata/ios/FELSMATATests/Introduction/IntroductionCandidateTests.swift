@@ -178,6 +178,37 @@ struct IntroductionCandidateTests {
         #expect(store.activeCall?.kind == .intake)
     }
 
+    @Test func theCallFromTheConfirmationsAlsoTakesTheBackgroundAlong() async throws {
+        let fixture = try TalkFixture()
+        var sources = DeviceSources.live
+        sources.requestMicrophone = { false }
+        let store = fixture.store(sources: sources)
+        let talk = store.introduction
+        await talk.connect(.codex)
+        await fixture.server.answer(.role, ["研究をしている"])
+        await fixture.server.answer(.tasks, ["図の配色をそろえる"], then: .review)
+        await talk.refresh()
+        store.inbox = [InboxItem(id: UUID(), title: "図の配色をそろえる", symbol: "sparkles", project: nil)]
+        let view = NavigationStack { ConfirmationsView() }.environment(store).environment(\.scenePhase, .active)
+        let (window, host) = try mounted(view, height: 1600)
+        defer { window.isHidden = true }
+        func button() -> NSObject? {
+            descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == "反映して、通話で確かめる　1" }
+        }
+        try await waitUntil { button() != nil }
+        await fixture.server.refuse("PATCH", with: 503)
+        #expect(button()?.accessibilityActivate() == true)
+        try await waitUntil { descendantAccessibilityElements(in: host.view).contains { $0.accessibilityLabel == "通信が途切れました。" } }
+        #expect(store.activeCall == nil && talk.unanswered == 1)
+
+        await fixture.server.refuse("PATCH", with: nil)
+        try await waitUntil { button()?.accessibilityTraits.contains(.notEnabled) == false }
+        #expect(button()?.accessibilityActivate() == true)
+        try await waitUntil { store.activeCall?.kind == .intake }
+        #expect(try store.memory.facts().map(\.body) == ["研究をしている"])
+        try await waitUntil { talk.introduction == nil }
+    }
+
     @Test func theFirstIntakeCallExplainsTheAIAndThenResumes() async throws {
         let store = try #require(SampleData.store())
         await store.load()
