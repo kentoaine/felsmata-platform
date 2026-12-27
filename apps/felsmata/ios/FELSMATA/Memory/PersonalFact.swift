@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// いつもの AI との対話で、この人が選んだ基礎情報。このiPhoneに置き、通話を始めるときだけ `CallFact` として通話の相手の AI へ渡す。
+/// いつもの AI との対話で、この人が反映した基礎情報。このiPhoneに置き、通話を始めるときだけ `CallFact` として通話の相手の AI へ渡す。
 /// サーバーには残さない。承認した記憶の検索と計画には混ぜない。
 struct PersonalFact: Codable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "personalFact"

@@ -92,15 +92,17 @@ struct IntroductionCandidateTests {
         #expect(dropped == [items[0].id])
     }
 
-    @Test func theCallIsTheMainActionOnceTheAgentHasFinished() async throws {
+    @Test func theCallTakesTheRestOfTheBackgroundAlongAndWaitsWhenItCannot() async throws {
         let fixture = try TalkFixture()
         let store = fixture.store()
         let talk = store.introduction
         await talk.connect(.codex)
-        await fixture.server.answer(.role, ["研究をしている"])
+        await fixture.server.answer(.role, ["研究をしている", "授業を手伝っている", "以前の担当"])
         await fixture.server.answer(.tasks, ["図の配色をそろえる", "字幕を入れる"], then: .review)
         await talk.refresh()
         let introduction = try #require(talk.introduction)
+        talk.answer([try #require(introduction.pending.last)], accept: false)
+        await talk.waitForChoices()
         var finishes: [Bool] = []
         let (window, host) = try mounted(TalkView(talk: talk, introduction: introduction, shown: introduction.lines.count, active: true,
                                                   api: store.api) { finishes.append($0) })
@@ -108,10 +110,20 @@ struct IntroductionCandidateTests {
         func button(_ label: String) -> NSObject? {
             descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
         }
-        try await waitUntil { button("通話で確かめる　2") != nil }
-        #expect(button("残りをぜんぶ反映　1") != nil && button("完了") == nil)
-        #expect(button("通話で確かめる　2")?.accessibilityActivate() == true)
-        #expect(finishes == [true])
+        let title = "反映して、通話で確かめる　2"
+        try await waitUntil { button(title) != nil }
+        #expect(button("残りをぜんぶ反映　2") != nil && button("完了") == nil)
+        await fixture.server.refuse("PATCH", with: 503)
+        #expect(button(title)?.accessibilityActivate() == true)
+        try await waitUntil { talk.trouble == .interrupted }
+        #expect(finishes.isEmpty && talk.unanswered == 2)
+
+        await fixture.server.refuse("PATCH", with: nil)
+        try await waitUntil { button(title)?.accessibilityTraits.contains(.notEnabled) == false }
+        #expect(button(title)?.accessibilityActivate() == true)
+        try await waitUntil { finishes == [true] }
+        #expect(try store.memory.facts().map(\.body).sorted() == ["授業を手伝っている", "研究をしている"].sorted())
+        #expect(button("通話で確かめる　2") != nil)
     }
 
     @Test func confirmationsStartTheSameCallAndKeepTheirOwnApproval() async throws {

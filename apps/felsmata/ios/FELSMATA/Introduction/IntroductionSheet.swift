@@ -87,9 +87,9 @@ struct IntroductionSheet: View {
         }
     }
 
-    /// 通話の画面は、このシートが閉じてから出す。答え残しがあれば、対話は開いたままにする。
+    /// 通話の画面は、このシートが閉じてから出す。
     private func finish(calling: Bool) {
-        finished = talk.unanswered == 0
+        finished = true
         calls = calling && onFinish == nil
         if calls, store.showsSettings { store.showsSettings = false } else { dismiss() }
         onFinish?(calling)

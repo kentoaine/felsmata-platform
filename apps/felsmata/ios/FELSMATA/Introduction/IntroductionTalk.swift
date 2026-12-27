@@ -269,6 +269,14 @@ final class IntroductionTalk {
 
     func waitForChoices() async { await sending?.value }
 
+    /// 通話へ進む前に、見送っていない残りの答えを反映する。届かないか残せなければ、進まず本人に任せる。
+    func acceptRest() async -> Bool {
+        guard unanswered > 0 else { return true }
+        answer(introduction?.pending ?? [], accept: true)
+        await waitForChoices()
+        return unanswered == 0 && trouble == nil
+    }
+
     /// 1 件ずつ送る。届かなかった答えは送り直さず、押す前に戻して本人に任せる。
     private func sendChoices() async {
         while let next = queue.first, case .open(let progress, _) = stage, let store {

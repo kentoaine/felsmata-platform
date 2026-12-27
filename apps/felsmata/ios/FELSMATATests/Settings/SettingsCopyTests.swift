@@ -51,7 +51,7 @@ struct SettingsCopyTests {
 
     @Test func agentExplainsWhatItCanReadAndDeliver() {
         for phrase in ["AI エージェント", "作業予定とタスク", "Inbox に候補", "対話の答え", "暮らしと進め方の候補", "タスクの下準備",
-                       "開き直すリンク", "✓ を押すまで計画に使いません", "健康の数値や通話の内容は渡しません"] {
+                       "開き直すリンク", "✓ を押すか、見送らずに通話へ進むまで計画に使いません", "健康の数値や通話の内容は渡しません"] {
             #expect(AgentPrompts.sharing.contains(phrase))
         }
         for phrase in ["以前につないだ AI", "つなぎ直して", "PCでログアウト", "許可が残る", "接続を管理", "取り消す"] {
