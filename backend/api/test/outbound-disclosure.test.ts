@@ -42,12 +42,12 @@ it("文章を作るモデルへの依頼は、名前と提供元の組を固定�
     "memory/ingestion.ts ingestion openai",
     "memory/memory-proposals.ts life_context anthropic",
     "memory/memory-ranking.ts task_memory_scores openai",
-    "routes/calls.ts call_outcome openai",
+    "routes/call-review.ts call_outcome openai",
     "routes/capture.ts capture_tasks openai",
     "tasks/task-decomposition.ts decompose_task_tree openai",
   ]);
   expect(filesWith("askStructured(")).toEqual(["ai/checked-output.ts", "memory/ingestion.ts", "memory/memory-proposals.ts",
-    "memory/memory-ranking.ts", "routes/calls.ts", "routes/capture.ts"]);
+    "memory/memory-ranking.ts", "routes/call-review.ts", "routes/capture.ts"]);
   expect(filesWith("askChecked(")).toEqual(["tasks/task-decomposition.ts"]);
   expect(filesWith('provider: "anthropic"')).toEqual(["memory/memory-proposals.ts"]);
 });

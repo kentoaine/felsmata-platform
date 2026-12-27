@@ -10,6 +10,7 @@ import { HttpError } from "./http";
 import { catchUpMemoryIndex } from "./memory/memory-background";
 import { oauth } from "./mcp/oauth";
 import { calls } from "./routes/calls";
+import { callReview } from "./routes/call-review";
 import { callBrain } from "./routes/call-brain";
 import { context } from "./routes/context";
 import { focusSessions } from "./routes/focus-sessions";
@@ -92,6 +93,7 @@ const v1 = new Hono<AppEnv>()
   .route("/", reactions)
   .route("/", placeSuggestions)
   .route("/", calls)
+  .route("/", callReview)
   .route("/", memories)
   .route("/", context)
   .route("/", agentIntroductions)

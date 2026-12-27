@@ -8,6 +8,7 @@ import type { Env } from "../../src/env";
 import { HttpError } from "../../src/http";
 import { callItemRow, callRow } from "../../src/models";
 import { AI_CONSENT_VERSION } from "../../src/ai/ai-consent";
+import { callReview } from "../../src/routes/call-review";
 import { calls } from "../../src/routes/calls";
 import { fakeScheduler } from "./scheduling/fake-scheduler";
 import { apns, DAY, env as ringEnv, rules, schedulerWithQuestion, start, token } from "./scheduling/ring-support";
@@ -164,7 +165,7 @@ function postCall(db: Db, action: "finish" | "apply", body: object, key?: string
       c.set("user", { userId: "user-1", accessToken: "" });
       await next();
     })
-    .route("/", calls)
+    .route("/", calls).route("/", callReview)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
   return app.request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true&supportsActionProgress=true" : ""}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -1925,7 +1926,7 @@ describe("未応答の着信から本人の確認まで", () => {
       c.set("db", db);
       c.set("user", { userId: "user-1", accessToken: "" });
       await next();
-    }).route("/", calls).onError((error, c) => {
+    }).route("/", calls).route("/", callReview).onError((error, c) => {
       if (error instanceof HttpError) return c.json({ error: error.code }, error.status);
       throw error;
     });

@@ -6,6 +6,7 @@ import { Db } from "../../src/db";
 import type { Env } from "../../src/env";
 import { HttpError } from "../../src/http";
 import type { TaskWithTree } from "../../src/models";
+import { callReview } from "../../src/routes/call-review";
 import { calls } from "../../src/routes/calls";
 import { fakeNode, fakeReplaceTree, project } from "../tasks/fake-task-tree";
 import { action, simple } from "../tasks/task-tree-api";
@@ -174,7 +175,7 @@ function app(db: Db) {
       c.set("user", { userId: "user-1", accessToken: "" });
       await next();
     })
-    .route("/", calls)
+    .route("/", calls).route("/", callReview)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
 }
 
