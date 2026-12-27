@@ -130,7 +130,7 @@ extension Store {
             "作業を置かない時間 " + spans.dropFirst(offset).prefix(10).joined(separator: "、")
         }
         let local = (rules + memories).prefix(12).map { $0.clipped(toUTF16: 300) }
-        return CallStartInput(kind: kind, day: day, localMemories: local, invitation: invitation)
+        return CallStartInput(kind: kind, day: day, localMemories: local, personalFacts: callFacts, invitation: invitation)
     }
 
     func dayInput(now: Date = .now) -> DayInput {

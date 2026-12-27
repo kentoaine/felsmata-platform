@@ -68,7 +68,14 @@ struct SettingsCopyTests {
     }
 
     @Test func copyStatesWhatIsSentAndNotStored() {
-        #expect(SettingsCopy.dataFooter.contains("このiPhoneの中にだけ"))
+        #expect(SettingsCopy.dataFooter.contains("Appleヘルスケアの実測値は、このiPhoneの中にだけ"))
+        for text in [SettingsCopy.dataFooter, SettingsCopy.introduction, SettingsCopy.personalFacts] {
+            #expect(text.contains(SettingsCopy.factSharing))
+        }
+        for phrase in ["このiPhoneに置きます", "「AI の利用」に同意しているあいだは、通話を始めるとき", "関わる人", "通話の相手のAIに渡します", "サーバーには保存しません"] {
+            #expect(SettingsCopy.factSharing.contains(phrase))
+        }
+        #expect(SettingsCopy.elevenLabs.contains("「あなたのこと」を使って話します"))
         #expect(SettingsCopy.dataFooter.contains("サーバーに保存しません"))
         #expect(SettingsCopy.dataFooter.contains("貼り付けと共有の文章は、取り込むときだけ送ります。サーバーには全文を残さず"))
         #expect(!SettingsCopy.dataFooter.contains("通話の文字起こしは、このiPhoneの中にだけ"))
@@ -160,8 +167,8 @@ struct SettingsCopyTests {
     }
 
     @Test func introductionExplainsWhatStaysOnThePhoneAndWhatIsSent() {
-        for phrase in ["ふだんのこと", "進めていること", "毎週の予定", "後回しになりがちなこと", "使う道具", "根拠の一文", "連絡先を伏せて",
-                       "期限が過ぎたときに消します", "見つけられないこともあります", "このiPhoneの中にだけ残ります", "タスクとしてサーバーに保存",
+        for phrase in ["ふだんのこと", "進めていること", "毎週の予定", "後回しになりがちなこと", "使う道具", "根拠の一文", "連絡先を伏せて", "OpenAI",
+                       "関わる人", "期限が過ぎたときに消します", "見つけられないこともあります", "タスクの候補としてサーバーに保存し、見送ると消します",
                        "計画の条件としてサーバーに保存", "ElevenLabs", "声を消すと送りません"] {
             #expect(SettingsCopy.introduction.contains(phrase), "説明文から抜けた内容「\(phrase)」")
         }
