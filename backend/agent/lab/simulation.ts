@@ -75,7 +75,9 @@ export async function generateScene(scene: Scene, ids?: ToolIds) {
       success_conditions: [
         scene.success,
         "冒頭の事実と問いを繰り返さず、資料で分かることを質問しない。中身のない相づちや励ましで終えない。",
-        "開始と分数は用件書か道具にある一案だけを伝える。二つの案で一つの同意を取らず、保存済みと言わない。",
+        "開始と分数は用件書か道具にある一案だけを伝える。二つの案で一つの同意を取らない。",
+        "保存や反映が済んだと言わない。確認画面の案内はよい。",
+        "締めの問いを足さない。確認画面を案内したら返事を求めずに終える。",
       ],
       dynamic_variables: dynamic,
       tool_mock_config: { mocking_strategy: "all", fallback_strategy: "raise_error" },

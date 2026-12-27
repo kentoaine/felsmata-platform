@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { assert, expect, it } from "vitest";
 import { scenes } from "../../../../agent/lab/scenes";
 import { generateScene, readToolIds } from "../../../../agent/lab/simulation";
 
@@ -24,12 +24,25 @@ it("架空の12場面は8目的を含み、同じ場面から通話と模擬テ�
     expect(simulation.simulation_scenario).toContain(scene.description);
     expect(simulation.simulation_scenario).toContain(scene.persona);
     expect(simulation.success_conditions).toContain(scene.success);
+    expect(simulation.success_conditions).toContain("保存や反映が済んだと言わない。確認画面の案内はよい。");
+    expect(simulation.success_conditions.join(" ")).toContain("締めの問いを足さない");
+    expect(simulation.success_conditions.join(" ")).not.toContain("保存済みと言わない");
     expect(simulation.tool_mock_overrides).toBeUndefined();
     expect((await generateScene(scene, ids)).example).toEqual(example);
   }
   expect([...purposes].sort()).toEqual([
     "after_event", "before_event", "deadline_risk", "evening_review", "intake", "morning_plan", "open", "start_support",
   ]);
+});
+
+it("候補の取りこぼしの確認と締めの問いを区別し、置き直し先は確認できた枠に限る", async () => {
+  const intake = scenes.find(scene => scene.id === "intake");
+  const free = scenes.find(scene => scene.id === "free");
+  assert(intake && free);
+  const criteria = (await generateScene(intake)).simulation.success_conditions.join(" ");
+  expect(criteria).toContain("ほかに抱えとるもんは？");
+  expect(criteria).toMatch(/返事.*終わりの形.*聞き直さない/u);
+  expect((await generateScene(free)).simulation.success_conditions.join(" ")).toMatch(/find_times.*枠.*保留/u);
 });
 
 it("詰まった日、空いた日、候補の多い日、締切のない日の違いが通話に届く", async () => {
