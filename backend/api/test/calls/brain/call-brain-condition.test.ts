@@ -27,11 +27,11 @@ it("新しい余力の入力からは段階の定型文だけを渡し、点数�
   expect(other).toEqual(first);
 });
 
-it("従来の入力は余裕を未取得とする文も冒頭も変えない", async () => {
+it("従来の入力でも余裕を未取得とし、朝の予定を確かめる", async () => {
   server().tasks.length = 0;
   const old = await start();
   expect(old.condition_note).toBe("今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。");
-  expect(old.opening_line).toBe("聞いとるよ。");
+  expect(old.opening_line).toMatch(/0件.*カレンダー.*？$/u);
 });
 
 it("従来の低い段階の理由は音声変数に送らず、端末には同じ計画とこれまでの項目を返す", async () => {

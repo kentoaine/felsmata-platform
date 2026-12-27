@@ -1,0 +1,142 @@
+import { afterEach, assert, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { callOffer } from "../../../src/calls/call-offers";
+import { request } from "../../groups/group-request";
+import { context, day, server } from "../../planning/question-api";
+import { instant } from "../../planning/student-day";
+import { consented, taskRow } from "../../tasks/task-tree-api";
+import { fakeScheduler } from "../scheduling/fake-scheduler";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const result = z.object({
+  callId: z.uuid(), variables: z.record(z.string(), z.string()), decision: z.object({ question: z.unknown().optional() }),
+});
+const content = z.object({
+  opening: z.string(), purpose: z.string(), background: z.string().array(), unknowns: z.string().array(),
+  offers: z.object({ task: z.string(), id: z.string(), spoken: z.string() }).array(),
+});
+
+function start(input: object) {
+  return request("POST", "/v1/calls", { ...day, kind: "manual", supportsCallBrain: true, ...input }, fakeScheduler());
+}
+
+async function read(input: object) {
+  const response = await start(input);
+  expect(response.status).toBe(201);
+  const call = result.parse(await response.json());
+  const brief = content.parse(JSON.parse(z.string().parse(call.variables.call_brief)));
+  expect(call.variables.opening_line).toBe(brief.opening);
+  return { ...call, brief };
+}
+
+const fact = { topic: "role", text: "広報班で展示の案内を担当" };
+const event = { start: instant("11:00"), end: instant("12:00"), title: "共有前の題名" };
+const title = { start: event.start, title: "原稿の相談会" };
+const material = {
+  personalFacts: [fact, { topic: "tool", text: "睡眠時間を測っている" }],
+  events: [event], eventTitles: [title],
+  places: [{ kind: "home", name: "南棟", start: instant("08:30"), end: instant("11:00") }],
+};
+
+it("候補と背景、予定は用件書で使い、端末の補足と予定名を保存・記録・検索しない", async () => {
+  const { db, calls, profile, task, tasks, node } = server();
+  Object.assign(profile, consented);
+  tasks.push(taskRow({ status: "inbox", title: "配布用の地図", project: "学園祭" }));
+  task.project = "広報誌";
+  task.goal = "春号を発行する";
+  Object.assign(task, { fm_task_preparations: [{ node_id: node.id, summary: "取材先の一覧を整理済み" }] });
+  const logs = (["info", "warn", "error", "log", "debug"] as const).map(key => vi.spyOn(console, key).mockImplementation(() => undefined));
+  const { brief, variables } = await read({ kind: "intake", ...material });
+  expect(brief.purpose).toBe("intake");
+  expect(brief.opening).toMatch(/1件のプロジェクト.*候補が1件.*学園祭.*配布用の地図/u);
+  expect(brief.unknowns.join(" ")).toMatch(/配布用の地図.*締切/u);
+  expect(brief.offers).toEqual([]);
+  const background = brief.background.join(" ");
+  for (const text of [fact.text, title.title, "寝る準備", "就寝", "自宅", "広報誌", "春号を発行", "取材先の一覧"]) {
+    expect(background).toContain(text);
+  }
+  expect(JSON.stringify(variables)).not.toMatch(/南棟|睡眠時間|共有前の題名/u);
+  expect(calls[0]).toMatchObject({ kind: "intake", offers: [] });
+  expect(calls[0]).not.toHaveProperty("day_question");
+  const outbound = db.mock.calls.map(([url, init]) => [url.search, init.body]);
+  for (const text of [fact.text, title.title]) {
+    expect(JSON.stringify([calls, outbound, logs.map(log => log.mock.calls)])).not.toContain(text);
+  }
+});
+
+it("本人が許可していない資料は渡さず、題名を受け取らない予定は時刻で示す", async () => {
+  const { profile, task, node } = server();
+  Object.assign(task, { fm_task_preparations: [{ node_id: node.id, summary: "配布手順の要約" }] });
+  Object.assign(profile, { ai_consent_version: "ai-v1", ai_consent_at: day.now });
+  const unconfirmed = await read(material);
+  expect(JSON.stringify(unconfirmed.variables)).not.toMatch(/広報班|相談会|配布手順|南棟|共有前の題名/u);
+  Object.assign(profile, consented);
+  const omitted = await read({ ...material, eventTitles: [] });
+  expect(omitted.brief.background.join(" ")).toContain("11時からの予定");
+  expect(JSON.stringify(omitted.variables)).not.toMatch(/南棟|共有前の題名/u);
+});
+
+it("用件書の通話では画面の一問を保存せず、通話後に本人の申し出を確認項目に残す", async () => {
+  const { calls, node } = server([context("commitment", { start: instant("09:05"), end: instant("10:00") })]);
+  node.progress_percent = 0;
+  const { callId, variables, decision } = await read({ kind: "morning" });
+  expect(decision.question).toBeTruthy();
+  expect(variables.question_text).toBe("なし");
+  expect(calls[0]).not.toHaveProperty("day_question");
+  const saved = await request("POST", "/v1/calls/" + callId + "/finish?supportsActionProgress=true",
+    { transcript: "本人: 下書きは半分進んだ。" }, fakeScheduler());
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject({
+    items: [{ item_group: "plan", detail: { actionProgress: { actionId: node.id, percent: 50 } } }],
+  });
+});
+
+it.each([true, false])("開始時に全案の作業と行動を通話に記録し、音声には参照名だけを渡す（supportsCallBrain=%s）", async supportsCallBrain => {
+  const { calls, task, node } = server();
+  const { brief, variables } = await read({ supportsCallBrain });
+  const offers = callOffer.array().parse(calls[0]?.offers);
+  expect(offers).toHaveLength(1);
+  expect(offers[0]).toMatchObject({ taskId: task.id, actionId: node.id, title: "下書き", source: "brief" });
+  expect(brief.offers).toEqual(offers.map(({ id, spoken }) => ({ task: "t1", id, spoken })));
+  expect(variables.call_brief).not.toContain(task.id);
+  expect(variables.call_brief).not.toContain(node.id);
+  expect(variables).toMatchObject({ question_options: "[]", user_name: "", call_kind: "manual" });
+});
+
+it("project 列をまだ読めない DB でも候補、締切とゴールを使える", async () => {
+  const { db, tasks } = server();
+  tasks.push(taskRow({ status: "inbox", title: "ポスター", goal: "掲示する", due_at: instant("17:00") }));
+  const handle = db.getMockImplementation();
+  assert(handle);
+  const requests: string[] = [];
+  db.mockImplementation((url, init) => {
+    const fields = url.searchParams.get("select") ?? "";
+    if (url.pathname.endsWith("/fm_tasks") && fields.includes("done_criteria")) {
+      requests.push(fields);
+      if (fields.includes("project")) return new Response(null, { status: 400 });
+    }
+    return handle(url, init);
+  });
+  const { brief } = await read({ kind: "intake" });
+  expect(requests).toHaveLength(2);
+  expect(brief.background.join(" ")).toMatch(/ポスター.*締切.*17時.*掲示する/u);
+});
+
+it.each([
+  { personalFacts: Array.from({ length: 25 }, () => fact) },
+  { personalFacts: [{ ...fact, text: "係".repeat(201) }] },
+  { personalFacts: [{ ...fact, topic: "other" }] },
+  { eventTitles: Array.from({ length: 41 }, () => title) },
+  { eventTitles: [{ ...title, title: "会".repeat(41) }] },
+  { eventTitles: [{ ...title, start: "2026-12-07T11:00:00" }] },
+])("範囲外の補足を保存せず、エラーにも転記しない %#", async input => {
+  const { db } = server();
+  const response = await start(input);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "invalid_input" });
+  expect(db).not.toHaveBeenCalled();
+});

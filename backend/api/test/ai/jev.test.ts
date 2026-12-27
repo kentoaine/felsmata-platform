@@ -74,13 +74,14 @@ async function start(options: {
   return { sent, history, events, ...variables };
 }
 
-it.each(["morning", "evening", "manual", "checkin", "nudge"] as const)("%s は履歴や外部の進行選択を使わず、計画に質問がなければ聞き役になる", async kind => {
+it.each(["morning", "evening", "manual", "checkin", "nudge"] as const)("%s は外部の進行選択を使わず、手元の計画から事実と問いを作る", async kind => {
   const result = await start({ kind });
   expect(result.sent).toEqual([]);
   expect(result.history).toEqual([]);
   expect(result.events).toEqual(["record"]);
-  expect(result.call_goal).toContain("頭の中を話す");
-  expect(result.opening_line).not.toMatch(/[?？]|架空の課題|相談/u);
+  expect(result.call_goal).toContain("分かっていることは聞き返さない");
+  expect(result.opening_line).toMatch(/^[^？?]*\d[^？?]*？$/u);
+  expect(result.opening_line).not.toMatch(/聞いとるよ|架空の課題|相談/u);
 });
 
 it("予定の名前は同意後も通話や Jev に渡さない", async () => {

@@ -27,14 +27,14 @@ it("通話に必要なものだけを保持し、予定名・個人名・未承�
   assert(day && action);
   day.capacity.carry = { shortHours: 3.95, priorDebtHours: 5.82 };
   action.title = personal;
-  const call = prepareCall(context, { opening: "聞いとるよ。", custom: true, source: projection });
+  const { prepared: call } = prepareCall(context, { custom: true, source: projection });
   expect(call.known).toEqual([safe]);
   expect(JSON.stringify(call)).not.toMatch(/非公開の|端末だけ|shortHours|priorDebtHours|"debt":/u);
   const payload = preparedContext(call);
   expect(payload).not.toContain(task.id);
   expect(payload).not.toMatch(/basis|fatigue|cognitive|physical|uncertainty/u);
   expect(payload).toContain(safe);
-  expect(prepareCall(context, { opening: "", custom: true, source: projection, short: "before_event" }).known).toEqual([]);
+  expect(prepareCall(context, { custom: true, source: projection, short: "before_event" }).prepared.known).toEqual([]);
 });
 
 it("履歴のない提案、途中で途切れた提案、別の発言に続く返事を同意にしない", async () => {

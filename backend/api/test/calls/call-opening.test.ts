@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { AI_CONSENT_VERSION } from "../../src/ai/ai-consent";
-import { buildCallVariables, callMemorySources, MANUAL_OPENINGS } from "../../src/calls/call-context";
+import { buildCallVariables, callMemorySources } from "../../src/calls/call-context";
 import { buildDayPlan, type DayPlanInput } from "../../src/planning/day-plan";
 import { fakeNode } from "../tasks/fake-task-tree";
 import { instant, studentDay } from "../planning/student-day";
@@ -25,15 +25,14 @@ async function context(changes: Partial<DayPlanInput> = {}) {
   };
 }
 
-it("聞き役の第一声は短く、表示名や既知の作業と時刻を尋ねない", async () => {
+it("第一声は状況と問いを一つずつ伝え、表示名や既知の作業時刻を尋ねない", async () => {
   const input = await context();
-  for (const index of MANUAL_OPENINGS.keys()) {
-    const call = buildCallVariables(input, () => (index + 0.5) / MANUAL_OPENINGS.length);
-    expect(call.opening_line).not.toMatch(/やで|せや|やねん|やろ|おおきに|ええやけん|聞いてるで|ええで|下書き|何時|[?？]/u);
-    expect(call.user_name).toBe("");
-    expect(JSON.stringify(call)).not.toContain(input.profile.display_name);
-    expect(call.next_action).toContain("09:00から「下書き」（20分）");
-  }
+  const call = buildCallVariables(input);
+  expect(call.opening_line).toMatch(/^[^？?]*1件[^？?]*？$/u);
+  expect(call.opening_line).not.toMatch(/やで|せや|やねん|やろ|聞いとるよ|何時/u);
+  expect(call.user_name).toBe("");
+  expect(JSON.stringify(call)).not.toContain(input.profile.display_name);
+  expect(call.next_action).toContain("09:00から「下書き」（20分）");
   expect(input.profile.display_name).toBe("架空アカウント");
 });
 
@@ -129,15 +128,15 @@ it("記録のある締切はいつかと聞き直さず、変更は承認待ち�
   expect(call.call_goal).toContain("承認");
 });
 
-it("日付だけの締切には便宜上の23時59分を読み上げず、質問の期限が来たら聞き役に戻る", async () => {
+it("日付だけの締切には便宜上の23時59分を読み上げず、期限を過ぎた問いは使わない", async () => {
   const task = draft(instant("23:59"));
   task.fm_task_questions.push({ id: crypto.randomUUID(), position: 0, question: "締切はいつ？", options: ["今日9時10分", "明日17時"] });
   const input = await context({ tasks: [task], questions: { pending: [], answered: new Map() } });
   const call = buildCallVariables(input);
   expect(call.opening_line).toContain("12月7日");
   expect(call.opening_line + call.open_tasks + call.deadline_risk).not.toMatch(/23時59分|23:59/u);
-  const expired = buildCallVariables({ ...input, now: instant("09:10") }, () => 0);
-  expect(expired.opening_line).toBe("聞いとるよ。");
+  const expired = buildCallVariables({ ...input, now: instant("09:10") });
+  expect(expired.opening_line).toMatch(/1件.*足すもんある？$/u);
   expect(expired.question_text).toBe("なし");
   expect(JSON.parse(expired.question_options)).toEqual([]);
 });

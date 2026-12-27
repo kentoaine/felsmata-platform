@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Db } from "../db";
 import { HttpError } from "../http";
 import { preparationSession } from "../mcp/mcp-content";
-import { nodeRow, planningFields, planningNode, planningTask, taskQuestionRow, taskWithTree } from "../models";
+import { nodeRow, planningFields, planningNode, planningTask, taskQuestionRow, taskRow, taskWithTree } from "../models";
 
 const relations = "*,fm_task_steps(*),fm_task_phases(*)";
 const order = "fm_task_steps.order=position.asc&fm_task_phases.order=position.asc";
@@ -19,6 +19,24 @@ const questionOrder = "fm_task_questions.closed_at=is.null&fm_task_questions.ord
 export function listTasks(db: Db, filter: string) {
   return db.select("fm_tasks", `select=${planningRelations},${openQuestions}&${order}&${activeTree}&${questionOrder}&fm_task_questions.asked_call_id=is.null&${filter}`
     + "&order=due_at.asc.nullslast,created_at.asc,id.asc", planningTask);
+}
+
+const callTask = taskRow.pick({ id: true, title: true, status: true, goal: true, due_at: true, project: true, brief: true }).extend({
+  fm_task_nodes: nodeRow.pick({ id: true, done_criteria: true }).array().optional(),
+  fm_task_preparations: planningTask.shape.fm_task_preparations,
+});
+export type CallTask = z.infer<typeof callTask>;
+
+export async function listCallTasks(db: Db) {
+  const read = (project: boolean) => db.selectAll("fm_tasks",
+    `select=id,title,status,goal,due_at,brief${project ? ",project" : ""},fm_task_nodes(id,done_criteria),fm_task_preparations(node_id,summary)`
+    + "&fm_task_nodes.archived_at=is.null&status=in.(open,inbox)&completed_at=is.null&order=due_at.asc.nullslast,created_at.asc,id.asc", callTask);
+  try {
+    return await read(true);
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.code !== "database_error") throw error;
+    return read(false);
+  }
 }
 
 const preparationRow = z.object({

@@ -63,6 +63,7 @@ export const taskBrief = z.strictObject({
 export const taskRow = z.object({
   id: uuid,
   category_id: uuid.nullable(),
+  project: z.string().nullish(),
   title: z.string(),
   goal: z.string(),
   brief: taskBrief.nullable().transform(value => value ?? undefined).optional(),
@@ -166,8 +167,9 @@ export const taskQuestionRow = z.object({
 export type TaskQuestionRow = z.infer<typeof taskQuestionRow>;
 
 export const planningTask = planningFields.extend({
+  project: taskRow.shape.project,
   fm_task_nodes: planningNode.array().optional(),
-  fm_task_preparations: z.object({ node_id: uuid.nullable() }).array().optional(),
+  fm_task_preparations: z.object({ node_id: uuid.nullable(), summary: z.string().optional() }).array().optional(),
   fm_task_questions: taskQuestionRow.array().optional(),
   fm_task_steps: stepRow.pick({ id: true, title: true, position: true, phase_id: true, done_at: true }).array(),
   fm_task_phases: phaseRow.pick({ id: true, load: true }).array().default([]),

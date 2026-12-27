@@ -1,6 +1,6 @@
 import { DEFAULT_PLACEMENT_HABIT } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
-import { buildCallVariables, MANUAL_OPENINGS } from "../../src/calls/call-context";
+import { buildCallVariables } from "../../src/calls/call-context";
 import { buildDayPlan, type DayPlanInput } from "../../src/planning/day-plan";
 import { busyInterval, type CallKind, type ProfileRow, type TaskWithSteps } from "../../src/models";
 import { dayInput } from "../../src/planning/day-input";
@@ -124,46 +124,19 @@ describe("buildDayPlan", () => {
     expect(variables.memory).toContain("移動は30分");
   });
 
-  it("質問がなければ、作業や予定の有無にかかわらず聞き役で始まる", async () => {
+  it("作業がなくても状況と問いで始め、表示名・抽選に左右されない", async () => {
     const plan = await buildDayPlan(input);
-    const line = (kind: "morning" | "evening" | "checkin" | "manual", tasks: DayPlanInput["tasks"]) => buildCallVariables({
-      kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, tasks,
-      categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
-    }, () => 0).opening_line;
-    for (const kind of ["morning", "evening", "checkin"] as const) {
-      expect(line(kind, input.tasks)).toBe("聞いとるよ。");
-      expect(line(kind, [])).toBe("聞いとるよ。");
-    }
-    expect(line("manual", input.tasks)).toBe("聞いとるよ。");
-  });
-
-  it("本人からかけた通話の第一声には、重複しない短い挨拶が6つある", () => {
-    expect(MANUAL_OPENINGS).toHaveLength(6);
-    expect(new Set(MANUAL_OPENINGS).size).toBe(MANUAL_OPENINGS.length);
-    for (const candidate of MANUAL_OPENINGS) {
-      expect(candidate).toMatch(/^[^。！？!?]+。$/u);
-      expect(candidate).not.toMatch(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u);
-      expect(candidate).not.toMatch(/です|ます|でしょう/);
-      expect(candidate).not.toContain("{name}");
-    }
-  });
-
-  it("本人からかけた通話は乱数で第一声を選び、表示名にかかわらず同じ候補を使う", async () => {
-    const plan = await buildDayPlan(input);
-    const line = (value: number, displayName: string) => buildCallVariables({
-      kind: "manual", now: input.now, timeZone: input.timeZone, profile: { ...profile, display_name: displayName },
-      plan, tasks: input.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
-    }, () => value).opening_line;
-
-    for (const value of [0, 1, NaN, -0.1]) {
-      expect(line(value, "")).toBe("聞いとるよ。");
-    }
-    expect(line(1 - Number.EPSILON, "")).toBe(MANUAL_OPENINGS.at(-1));
-    for (const [index, candidate] of MANUAL_OPENINGS.entries()) {
-      const value = (index + 0.5) / MANUAL_OPENINGS.length;
-      expect(line(value, "テスト")).toBe(candidate);
-      expect(line(value, "")).toBe(candidate);
-      expect(candidate).not.toMatch(/^、|、、/u);
+    const line = (kind: CallKind, tasks: DayPlanInput["tasks"], displayName: string) => buildCallVariables({
+      kind, now: input.now, timeZone: input.timeZone, profile: { ...profile, display_name: displayName },
+      plan, tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+    }).opening_line;
+    for (const kind of ["morning", "evening", "checkin", "manual"] as const) {
+      for (const tasks of [input.tasks, []]) {
+        const first = line(kind, tasks, "テスト");
+        expect(first).toMatch(/^[^？?]*[0-9][^？?]*？$/u);
+        expect(first).not.toMatch(/テスト|聞いとるよ|どしたん|[\p{Extended_Pictographic}\p{Emoji_Presentation}]/u);
+        expect(line(kind, tasks, "")).toBe(first);
+      }
     }
   });
 });
@@ -398,7 +371,7 @@ describe("端末で承認した作業の除外時間", () => {
 
   it.each(["checkin", "nudge"] as const)("%s の第一声で今すぐの作業に誘わない", async (kind) => {
     const blocked = await variables(kind, true);
-    expect(blocked.opening_line).not.toMatch(/今すぐ|始めてええ|9時30分/u);
+    expect(blocked.opening_line).not.toMatch(/今すぐ|始めてええ|9時30分から/u);
     expect(blocked.call_goal).toContain("本人の話を聞く");
     expect(blocked.proposed_plan).not.toContain("09:30");
   });
@@ -414,13 +387,13 @@ describe("チェックインの第一声", () => {
   ])("$label 場合、後の空きに置いた作業を時刻付きで提案しない", async ({ events }) => {
     const { plan, variables } = await checkinFor({ ...input, rest: "usual", events, tasks: [{ ...heavy, planned_at: at("12:30") }] });
     expect(plan.decision.next).toMatchObject({ kind: "wait", block: { start: Date.parse(at("12:30")) } });
-    expect(variables.opening_line).not.toMatch(/12:30|推敲|？/u);
+    expect(variables.opening_line).not.toMatch(/12:30|推敲|12時30分/u);
     expect(variables.next_action).toContain("12:30");
   });
 
   it("いま集中できるときの案も終わりのひと言のために渡す", async () => {
     const { variables } = await checkinFor({ ...input, level: "low", score: 30, tasks: [{ ...normal, load: "light" }] });
-    expect(variables.opening_line).not.toMatch(/整理|始め|？/u);
+    expect(variables.opening_line).not.toMatch(/整理|始め/u);
     expect(variables.next_action).toContain("09:30から「資料の整理」");
   });
 

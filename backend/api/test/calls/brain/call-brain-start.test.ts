@@ -56,11 +56,12 @@ for (const custom of [false, true]) {
     const { variables, callBrainToken } = result;
     expect(!!callBrainToken).toBe(custom);
     expect(variables.opening_line).not.toContain("確認せんでええ");
-    expect(variables.opening_line).toEqual(variables.verified_plan_summary);
+    expect(variables.opening_line).toMatch(/^[^？?]+？$/u);
     if (row.risk) {
       expect(variables.opening_line).toContain(`締切まであと${String(row.available)}分で、作業は${String(row.minutes)}分かかる見込みやよ。`);
       expect(variables.opening_line).not.toContain("分足りない");
-      expect(variables.opening_line).toContain("できれば");
+      expect(variables.verified_plan_summary).toContain("できれば");
+      expect(variables.opening_line).toContain("範囲を絞れそう？");
       expect(result.shortCallKind).toBe("at_risk");
       if (callBrainToken) {
         const state = await objects.get(callBrainToken)?.brain.begin([]);
@@ -68,11 +69,11 @@ for (const custom of [false, true]) {
         expect(state?.call.plan?.candidates.map(c => c.taskId)).toEqual([task.id]);
       } else {
         expect(variables.call_goal).toContain("締切");
-        expect(variables.deadline_risk).toBe(variables.opening_line);
+        expect(variables.deadline_risk).toBe(variables.verified_plan_summary);
       }
     } else {
-      expect(variables.opening_line).toBe(`「下書き」は明日${row.slot ?? ""}に置き直したよ。`);
-      expect(variables.opening_line).not.toContain("？");
+      expect(variables.opening_line).toContain(`「下書き」、明日${row.slot ?? ""}から${String(row.minutes)}分`);
+      expect(variables.opening_line).not.toContain("置き直した");
       if (callBrainToken) expect((await objects.get(callBrainToken)?.brain.begin([]))?.call.plan).toBeUndefined();
       else expect(variables.call_goal).toContain("新しく促さない");
     }
@@ -84,7 +85,7 @@ it("締切を過ぎた行動を解消済みにしない", async () => {
   task.due_at = instant("08:55");
   const { variables } = await start({ ...action, actionId: node.id, future });
   expect(variables.opening_line).toContain("締切を過ぎとるよ");
-  expect(variables.deadline_risk).toEqual(variables.opening_line);
+  expect(variables.deadline_risk).toEqual(variables.verified_plan_summary);
 });
 
 function pair() {
@@ -190,7 +191,8 @@ it("設定を足さない新端末でも、予定前・着手・締切の主題�
   expect(first.shortCallKind).toBe("before_event");
   expect(first.variables.short_call_kind).toBe("before_event");
   expect(first.variables.opening_line).toMatch(/10時.*予定.*下書き/u);
-  expect(first.variables.opening_line).toContain(first.variables.verified_plan_summary);
+  expect(first.variables.opening_line).toMatch(/9時から20分.*？$/u);
+  expect(first.variables.verified_plan_summary).toMatch(/10時.*下書き/u);
   expect(JSON.stringify(first.variables)).not.toContain(event.title);
   expect(first).not.toHaveProperty("callBrainToken");
   expect(first).not.toHaveProperty("callProjection");
@@ -220,7 +222,8 @@ it("夜は計画を記録し直す前に履歴を読み、済んだ分と残り�
   expect(call.shortCallKind).toBeNull();
   expect(call.variables.short_call_kind).toBe("");
   expect(call.variables.verified_plan_summary).toMatch(/今日.*構成.*1件.*完了.*1件.*残り.*1件.*明日以降.*下書き/u);
-  expect(call.variables.opening_line).toContain(call.variables.verified_plan_summary);
+  expect(call.variables.opening_line).toMatch(/今日の予定1件.*完了の記録は1件.*？$/u);
+  expect(call.variables.opening_line).not.toContain("明日以降");
   expect(call).not.toHaveProperty("callBrainToken");
   const order = db.mock.calls.map(([url]) => url.pathname);
   const read = order.findIndex(path => path.endsWith("/fm_placements"));

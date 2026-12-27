@@ -17,8 +17,8 @@ async function brief(short: "action" | "at_risk" | "before_event") {
   if (short === "at_risk") engine.tasks.forEach(t => { t.dueAt = Date.parse(instant("09:05")); });
   if (short === "before_event") context.plan.events = context.plan.events.map(event => ({ ...event, start: instant("09:05") }));
   const target = short === "action" ? { actionId: node.id, started: false } : short === "at_risk" ? { taskId: task.id } : undefined;
-  const prepared = prepareCall({ ...context, kind: short === "action" ? "nudge" : "checkin" }, {
-    opening: "", short, source: { engine, ...projectSchedule(engine) }, target, custom: true,
+  const { prepared } = prepareCall({ ...context, kind: short === "action" ? "nudge" : "checkin" }, {
+    short, source: { engine, ...projectSchedule(engine) }, target, custom: true,
   });
   if (short !== "before_event") assert(prepared.plan?.candidates.length);
   return liveCall(false, { ...await exampleSession(), ...prepared });

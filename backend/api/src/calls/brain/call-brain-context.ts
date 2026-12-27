@@ -1,7 +1,7 @@
 import { addDays, planDayStart, verifyDecision, type Placed } from "@felsmata/rhythm";
 import { z } from "zod";
 import { beforeSleep, when, type CallTarget, type CheckedPlan } from "./call-brain-plan";
-import { deadlineWindow } from "../call-context";
+import { deadlineWindow } from "../brief/phrases";
 import { spokenTitle } from "./call-brain-speech";
 import type { Subject } from "../scheduling/call-rules";
 import type { CallProjection } from "../../planning/day-plan";
@@ -22,12 +22,17 @@ export async function requestedTarget(db: Db, short: ShortCallKind | undefined, 
   if (short === "at_risk" && ids.taskId) return { taskId: ids.taskId };
   if (short !== "action" || !ids.actionId) return;
   const { actionId } = ids;
+  const started = await startedActions(db, date, timeZone);
+  return { actionId, started: started?.has(actionId) };
+}
+
+export async function startedActions(db: Db, date: string, timeZone: string) {
   const from = new Date(planDayStart(date, timeZone)).toISOString();
   const until = new Date(planDayStart(addDays(date, 1), timeZone)).toISOString();
   const starts = await withinDeadline(700, signal => db.selectAll("fm_focus_sessions",
     `select=node_id,step_id&started_at=gte.${from}&started_at=lt.${until}&order=started_at.desc,id.asc`,
     z.object({ node_id: z.uuid().nullable(), step_id: z.uuid().nullable() }), signal));
-  return { actionId, started: starts?.some(row => (row.node_id ?? row.step_id) === actionId) };
+  return starts && new Set(starts.flatMap(row => row.node_id ?? row.step_id ?? []));
 }
 
 const placement = z.object({
@@ -97,7 +102,8 @@ export function summarizeCall({ kind, shortCallKind, events, projection, history
   if (inactive === "resolved") return "この件はもう確認せんでええよ。話したいことがあれば、聞くよ。";
   if (inactive === "unknown") return "話したいことがあれば、聞くよ。";
   const checked = projection && !verifyDecision(projection.engine, projection).length ? projection : undefined;
-  if (inactive && checked) return `${spokenTitle(inactive.title)}は${when(inactive.start, checked.engine)}に置き直したよ。`;
+  if (inactive && checked) return checked.engine.calendarChecked
+    ? `${spokenTitle(inactive.title)}の次の案は${when(inactive.start, checked.engine)}やよ。` : "先の予定は未確認やよ。";
   const decision = checked?.decision;
   const target = plan?.target;
   const next = target && "actionId" in target ? decision?.blocks.find(block => block.actionId === target.actionId)

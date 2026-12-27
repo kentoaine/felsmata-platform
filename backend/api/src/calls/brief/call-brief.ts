@@ -3,8 +3,7 @@ import type { CallKind } from "../../models";
 import type { CallProjection } from "../../planning/day-plan";
 import { clockTime, subject } from "../../planning/question-text";
 import type { EarlierPlacement, ShortCallKind } from "../brain/call-brain-context";
-import { when } from "../brain/call-brain-plan";
-import { deadlineWindow } from "../call-context";
+import { deadlineWindow } from "./phrases";
 import type { CallOffer } from "../call-offers";
 import { eventName, offerFor, verifiedProjection, type CallEvent } from "./offers";
 
@@ -72,7 +71,7 @@ const ending: Record<CallPurpose, string> = {
   start_support: "着手済み、次の一歩、置き直し先のどれかを確かめたら終える。",
   before_event: "予定までに進めるか、見送るかが決まったら終える。",
   after_event: "予定の延長か、次の一歩を確かめたら終える。",
-  deadline_risk: "不足について調整する点が決まるか、保留になったら終える。",
+  deadline_risk: "締切に間に合わせるために調整する点が決まるか、保留になったら終える。",
 };
 
 const obstacle = "量が多い、どこからか分からん、いま時間がない、どれが近い？";
@@ -142,7 +141,12 @@ function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: 
 }
 
 function collectOffers(input: BriefInput, plan: CallProjection | undefined, purpose: CallPurpose, open: BriefTask[]) {
-  if (!plan || input.inactive || input.singleQuestion || purpose === "intake") return [];
+  if (!plan || input.singleQuestion || purpose === "intake") return [];
+  if (input.inactive) {
+    if (typeof input.inactive === "string") return [];
+    const moved = offerFor(input.inactive, plan.engine, "brief", "b1");
+    return moved ? [moved] : [];
+  }
   const { decision, engine } = plan;
   if (purpose !== "evening_review" && (decision.next.kind === "rest" || decision.next.kind === "wind_down")) return [];
   const blocks = purpose === "evening_review" ? plan.futureDecisions.flatMap(day => day.blocks) : decision.blocks;
@@ -207,10 +211,9 @@ export function buildCallBrief(input: BriefInput): CallBrief {
   function stepsForCall(): BriefStep[] {
     if (input.singleQuestion) return [{ say: "", ask: input.singleQuestion }];
     if (inactive) {
-      if (typeof inactive !== "string" && plan) {
-        return [{ say: subject(inactive.title) + "の次の案は" + when(inactive.start, plan.engine) + "やよ。", ask: "このままでええ？" }];
-      }
-      return [{ say: "いま新しく確認する用件は0件やよ。", ask: "ほかに用事ある？" }];
+      if (first) return [suggestion(first, open)];
+      const say = inactive === "resolved" ? "この1件はもう確認せんでええよ。" : "いま新しく確認する用件は0件やよ。";
+      return [{ say, ask: "ほかに用事ある？" }];
     }
     switch (purpose) {
       case "intake": {
@@ -253,7 +256,8 @@ export function buildCallBrief(input: BriefInput): CallBrief {
       case "before_event": {
         const event = input.events.find(e => e.start > now);
         if (!event) return [fallback];
-        const say = "このあと" + eventName(event, timeZone) + "があるよ。";
+        const say = first ? "このあと" + eventName(event, timeZone) + "があるよ。"
+          : eventName(event, timeZone) + "までに追加する作業はないよ。";
         return [{ say, ask: first ? "その前に" + subject(first.title) + "を" + first.spoken + "進める？" : "準備の時間にする？" }];
       }
       case "after_event": {
@@ -274,7 +278,8 @@ export function buildCallBrief(input: BriefInput): CallBrief {
   }
   return {
     purpose, opening: firstStep.say + (firstStep.ask ?? ""), steps, offers, unknowns: [...unknowns], background,
-    doneWhen: input.singleQuestion ? "この一問の答えを承認待ちにして終える。" : inactive ? "新しく促さず、用件がなければ終える。" : ending[purpose],
+    doneWhen: input.singleQuestion ? "この一問の答えを承認待ちにして終える。"
+      : inactive ? "新しく促さない。置き直す案を伝えたら本人の返事を待って終える。" : ending[purpose],
   };
 }
 
