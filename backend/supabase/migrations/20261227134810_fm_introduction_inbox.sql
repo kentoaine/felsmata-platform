@@ -80,15 +80,15 @@ exception when invalid_authorization_specification then
   error := '{"error":"inactive"}';
 end $$;
 
-create function fm_private.dialogue_limit(d fm_private.dialogues) returns int
+create function fm_private.dialogue_limit(keys text[]) returns int
 language sql immutable set search_path = '' as $$
-  select case when cardinality(d.questions) > 5 or 'people' = any(d.questions) then 12 else 3 end
+  select case when cardinality(keys) > 5 or 'people' = any(keys) then 12 else 3 end
 $$;
 
 create function fm_private.dialogue_prompt(d fm_private.dialogues) returns jsonb
 language sql stable set search_path = '' as $$
   select case when d.current_turn <= cardinality(d.questions) then
-    fm_private.dialogue_question(d.questions[d.current_turn]) || jsonb_build_object('limit',fm_private.dialogue_limit(d))
+    fm_private.dialogue_question(d.questions[d.current_turn]) || jsonb_build_object('limit',fm_private.dialogue_limit(d.questions))
   when d.current_turn <= cardinality(d.questions) + jsonb_array_length(d.follow_ups) then
     jsonb_build_object('key','tasks','limit',12,'follow_up',d.current_turn - cardinality(d.questions),
       'text',d.follow_ups->(d.current_turn - cardinality(d.questions) - 1)->>'ask') end
@@ -112,7 +112,7 @@ language sql stable set search_path = '' as $$
   )
   select coalesce(jsonb_agg(prompt order by n,priority),'[]') from (
     select prompt, priority, row_number() over (partition by priority order by position) n from gaps
-      where fm_private.dialogue_limit(d) = 12 and 'tasks' = any(d.questions)
+      where fm_private.dialogue_limit(d.questions) = 12 and 'tasks' = any(d.questions)
         and (priority = 1 or (select count(*) from tasks) < 12)
       order by n,priority limit 3
   ) ranked
@@ -134,13 +134,13 @@ language sql stable security invoker set search_path = '' as $$
             'id',a.id,'text',a.statement,'basis',a.basis,'evidence',a.evidence,
             'due_on',case when task.id is null then a.due_on else (task.due_at at time zone 'Asia/Tokyo')::date end,
             'answer',a.answer,'masked',a.masked,'created_task',a.created_task)
-            || case when fm_private.dialogue_limit(d) = 12 then jsonb_build_object('project',coalesce(task.project,a.project))
+            || case when fm_private.dialogue_limit(d.questions) = 12 then jsonb_build_object('project',coalesce(task.project,a.project))
               else '{}' end order by a.position)
           from fm_private.dialogue_items a left join public.fm_tasks task on task.id = a.created_task
             and task.user_id = g.user_id and task.status = 'inbox'
           where a.dialogue_id = d.id and a.question = q.key
         ),'[]'::jsonb))
-        || case when fm_private.dialogue_limit(d) = 12 then jsonb_build_object('follow_ups',coalesce((
+        || case when fm_private.dialogue_limit(d.questions) = 12 then jsonb_build_object('follow_ups',coalesce((
           select jsonb_agg(jsonb_build_object('ask',f.item->>'ask',
             'state',case when f.n + cardinality(d.questions) = d.current_turn then 'asked' else 'answered' end) order by f.n)
           from jsonb_array_elements(d.follow_ups) with ordinality f(item,n)
@@ -158,6 +158,7 @@ declare
   access record;
   ordered text[];
   session_id uuid;
+  session_limit int;
 begin
   select array_agg(key order by position) into ordered from fm_private.dialogue_questions where key = any(p_questions);
   if p_questions is null or cardinality(p_questions) not between 1 and 8 or p_follow_up is null
@@ -166,9 +167,8 @@ begin
   if access.error is not null then return access.error; end if;
   delete from fm_private.dialogues d where d.grant_id = p_grant and current_turn > cardinality(questions) + jsonb_array_length(follow_ups)
     and not exists (select from fm_private.dialogue_items where dialogue_id = d.id and answer = 'pending');
-  select id into session_id from fm_private.dialogues where grant_id = p_grant;
-  if found and (select fm_private.dialogue_limit(d) = 12 from fm_private.dialogues d where id = session_id)
-    <> (cardinality(ordered) > 5 or 'people' = any(ordered)) then return '{"error":"conflict"}'; end if;
+  select id,fm_private.dialogue_limit(questions) into session_id,session_limit from fm_private.dialogues where grant_id = p_grant;
+  if found and session_limit <> fm_private.dialogue_limit(ordered) then return '{"error":"conflict"}'; end if;
   if not found then
     insert into fm_private.dialogues(grant_id,questions,expires_at)
       values (p_grant,ordered,clock_timestamp() + case when p_follow_up then interval '24 hours' else interval '30 minutes' end)
@@ -224,12 +224,13 @@ begin
   end if;
   if p_follow_up > 0 then extra := d.follow_ups->(p_follow_up - 1); end if;
   return (select jsonb_build_object(
-    'limit',fm_private.dialogue_limit(d),'ai_consent_version',p.ai_consent_version,'ai_consent_at',p.ai_consent_at,
+    'limit',fm_private.dialogue_limit(d.questions),'ai_consent_version',p.ai_consent_version,'ai_consent_at',p.ai_consent_at,
     'display_name',p.display_name,'project',extra->>'project',
     'task',(select statement from fm_private.dialogue_items where dialogue_id = d.id and id = (extra->>'task')::uuid),
-    'titles',array(select statement from fm_private.dialogue_items where dialogue_id = d.id and question = 'tasks'
-      and answer <> 'declined' and d.current_turn = cardinality(d.questions) + jsonb_array_length(d.follow_ups)
-      order by position))
+    'titles',case when d.current_turn = cardinality(d.questions) + jsonb_array_length(d.follow_ups)
+      and (p_follow_up > 0 or p_question = 'tasks' or fm_private.dialogue_follow_ups(d) = '[]')
+      then array(select statement from fm_private.dialogue_items where dialogue_id = d.id and question = 'tasks'
+        and answer <> 'declined' order by position) end)
     from public.fm_mcp_grants g join public.fm_profiles p on p.user_id = g.user_id where g.id = d.grant_id);
 end $$;
 
@@ -249,7 +250,7 @@ begin
     select array_agg(id order by position) ids, jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
       'title',statement,'due_at',(due_on + time '23:59') at time zone 'Asia/Tokyo',
       'origin',jsonb_build_object('kind','chat','label','初回の対話',
-        'excerpt',case when fm_private.dialogue_limit(d) = 12 then evidence end))) order by position) proposals
+        'excerpt',case when fm_private.dialogue_limit(d.questions) = 12 then evidence end))) order by position) proposals
     from fm_private.dialogue_items where dialogue_id = d.id and question = 'tasks' and answer in ('pending','accepted')
     group by (position-1)/10 order by (position-1)/10
   loop
@@ -280,6 +281,9 @@ begin
         due_at = case when not conflict then coalesce(due_at,(item.due_on + time '23:59') at time zone 'Asia/Tokyo') end
         where id = candidate and ((project is null and item.project is not null) or (conflict and due_at is not null)
           or (not conflict and due_at is null and item.due_on is not null));
+      if fm_private.dialogue_limit(d.questions) = 12 and item.evidence is not null then
+        update public.fm_task_origins set excerpt = item.evidence where task_id = candidate and excerpt is null;
+      end if;
       update fm_private.dialogue_items set created_task = candidate where id = item.id;
     end loop;
   end loop;
@@ -317,14 +321,20 @@ begin
     if jsonb_typeof(item) <> 'object' or item - array['text','basis','evidence','due_on','masked','project','condition'] <> '{}'
       or (item->>'basis' in ('user_said','inferred')) is not true
       or jsonb_typeof(item->'masked') is distinct from 'boolean'
-      or jsonb_typeof(item->'text') is distinct from 'string' or not fm_private.mcp_material_ok(item->>'text',120)
-      or (item ? 'evidence' and (jsonb_typeof(item->'evidence') <> 'string' or not fm_private.mcp_material_ok(item->>'evidence',160)))
-      or (item ? 'project' and (jsonb_typeof(item->'project') <> 'string' or not fm_private.mcp_material_ok(item->>'project',60)))
+      or jsonb_typeof(item->'text') is distinct from 'string' or char_length(item->>'text') not between 1 and 120
+      or (item ? 'evidence' and (jsonb_typeof(item->'evidence') <> 'string' or char_length(item->>'evidence') not between 1 and 160))
+      or (item ? 'project' and (jsonb_typeof(item->'project') <> 'string' or char_length(item->>'project') not between 1 and 60))
       or (item ? 'due_on' and (p_question <> 'tasks' or item->>'basis' <> 'user_said'
         or (item->>'due_on' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') is not true
         or not pg_input_is_valid(item->>'due_on','date'))) then return '{"error":"invalid"}'; end if;
   end loop;
   for item in select value from jsonb_array_elements(p_items) loop
+    if not fm_private.mcp_material_ok(item->>'text',120)
+      or (item ? 'evidence' and not fm_private.mcp_material_ok(item->>'evidence',160))
+      or (item ? 'project' and not fm_private.mcp_material_ok(item->>'project',60)) then
+      p_dropped := p_dropped || jsonb_build_object('invalid',(p_dropped->>'invalid')::int + 1);
+      continue;
+    end if;
     if p_follow_up > 0 then
       select * into previous from fm_private.dialogue_items where dialogue_id = d.id and question = 'tasks'
         and (id = (extra->>'task')::uuid or fm_private.mcp_title_key(statement) = fm_private.mcp_title_key(item->>'text'))
@@ -421,7 +431,7 @@ begin
   return fm_private.dialogue_result(p_id);
 end $$;
 
-revoke all on function fm_private.dialogue_limit(fm_private.dialogues), fm_private.dialogue_prompt(fm_private.dialogues),
+revoke all on function fm_private.dialogue_limit(text[]), fm_private.dialogue_prompt(fm_private.dialogues),
   fm_private.dialogue_follow_ups(fm_private.dialogues), fm_private.dialogue_propose(fm_private.dialogues,text,jsonb),
   public.fm_mcp_get_introduction(text,uuid,text,int,text),
   public.fm_mcp_answer_introduction(text,uuid,text,jsonb,jsonb,int,text,jsonb)

@@ -66,6 +66,9 @@ begin
       if info->>'ai_consent_version' is distinct from 'ai-v2' or info->>'limit' is distinct from '12'
         or public.fm_mcp_get_introduction(md5('intake-three'),sid,keys[i],0,digest)->>'error' is distinct from 'inactive'
         then raise exception '読み取り前に対話の所有接続と同意を確認できない'; end if;
+      if info->'titles' is distinct from (case when client = 2 and keys[i] = 'tools'
+        then '["図面を整える","原稿を見直す","文房具をそろえる"]'::jsonb else 'null'::jsonb end)
+        then raise exception '候補の照合には最後の回答でだけ用件を渡す'; end if;
       items := case keys[i]
         when 'projects' then '[{"text":"星図、制作、試作中","project":"星図","basis":"user_said","masked":false},
           {"text":"展示、広報、準備中","project":"展示","basis":"user_said","masked":false}]'::jsonb
@@ -74,7 +77,7 @@ begin
           '[{"text":"図面を整える","project":"星図","basis":"user_said","evidence":"下書き済み","masked":false},
             {"text":"原稿を見直す","project":"星図","basis":"inferred","masked":false}]'::jsonb
           else '[{"text":"図面を整える","basis":"user_said","due_on":"2028-03-04","masked":false},
-            {"text":"原稿を見直す","project":"星図","basis":"user_said","due_on":"2028-04-10","masked":false},
+            {"text":"原稿を見直す","project":"星図","basis":"user_said","due_on":"2028-04-10","masked":false,"evidence":"初稿を書き終えた"},
             {"text":"文房具をそろえる","project":"展示","basis":"user_said","due_on":"2028-04-01","masked":false}]' end
         when 'routine' then jsonb_build_array(jsonb_build_object('text','週に二度の集まり','basis','user_said','masked',false,'condition',weekly))
         when 'rhythm' then jsonb_build_array(jsonb_build_object('text','職場では細かい作業がはかどらない','basis','user_said',
@@ -102,6 +105,10 @@ begin
           then raise exception '深掘りの問いか再開先が不正 %',n; end if;
         set local role service_role;
         digest := repeat(md5('extra'||n::text),2);
+        info := public.fm_mcp_get_introduction(k,sid,'tasks',n,digest);
+        if info->'titles' is distinct from (case when n = 3
+          then '["図面を整える","原稿を見直す","見本を掲示する"]'::jsonb else 'null'::jsonb end)
+          then raise exception '深掘りの最終回答前に照合したか、対象の用件が欠けている'; end if;
         if public.fm_mcp_answer_introduction(k,sid,'tasks','[]',dropped,0,digest,null)->>'error' is distinct from 'conflict'
           then raise exception '古い問いへの回答を深掘りに使った'; end if;
         items := (array[
@@ -137,7 +144,8 @@ begin
     else
       if (session#>>'{turns,3,items,0,created_task}')::uuid is distinct from candidate_id or session#>>'{turns,3,items,0,due_on}' is not null
         or not exists (select from public.fm_tasks where id = candidate_id and project = '星図' and due_at is null)
-        or not exists (select from public.fm_tasks where title = '原稿を見直す' and due_at = '2028-04-10 23:59+09')
+        or not exists (select from public.fm_tasks t join public.fm_task_origins o on o.task_id = t.id
+          where t.title = '原稿を見直す' and t.due_at = '2028-04-10 23:59+09' and o.excerpt = '初稿を書き終えた')
         or not exists (select from public.fm_tasks where title = '文房具をそろえる' and project = '展示')
         then raise exception '2接続で重複したか、締切の相違・不足またはプロジェクトの不足を扱えない'; end if;
       item_id := (session#>>'{turns,3,items,1,id}')::uuid;
@@ -184,7 +192,13 @@ begin
   set local role anon;
   perform public.fm_mcp_get_introduction(k);
   set local role service_role;
-  perform public.fm_mcp_answer_introduction(k,sid,'people','[]',dropped);
+  reply := public.fm_mcp_answer_introduction(k,sid,'people','[
+    {"text":"編集担当に原稿を渡す","basis":"user_said","masked":false},
+    {"text":"窓口に質問する","basis":"inferred","masked":false,"project":"架空町一丁目"},
+    {"text":"制作担当と相談する","basis":"inferred","masked":false,"evidence":"健康の話"}
+  ]',dropped);
+  if reply->>'received' is distinct from '1' or reply#>>'{dropped,invalid}' is distinct from '2'
+    then raise exception 'DBで除いた項目と一緒に安全な項目も落ちた'; end if;
   select jsonb_agg(jsonb_build_object('text','図版'||i||'を清書する','masked',false,'basis','user_said','due_on','2028-05-06'))
     into items from generate_series(1,12) i;
   if public.fm_mcp_answer_introduction(k,sid,'tasks',items || (items->0),dropped)->>'error' is distinct from 'invalid'
