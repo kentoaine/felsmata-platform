@@ -56,7 +56,8 @@ export async function startBrain(env: Env, userId: string, callId: string, prepa
   const brain = brainFor(env, token);
   if (!brain) return;
   const startedAt = Date.now();
-  const expiresAt = startedAt + (prepared.short ? 180_000 : 900_000);
+  const short = prepared.short && !(source && prepared.consultation);
+  const expiresAt = startedAt + (short ? 3 : 15) * MINUTE;
   const started = await withinDeadline(1800, async signal => {
     const tools = source && await sealTools(token, callId, source);
     signal.throwIfAborted();

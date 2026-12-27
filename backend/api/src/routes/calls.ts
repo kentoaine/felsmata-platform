@@ -105,6 +105,7 @@ export const calls = new Hono<AppEnv>()
     const singleQuestion = legacyQuestionCall ? legacyQuestion(contextWithKnown) : undefined;
     const { brief, material, prepared } = prepareCall(contextWithKnown, {
       singleQuestion, source: callProjection, short, history, custom: voice.custom, target,
+      consultation: input.kind === "nudge" && (!input.actionId || !!input.taskId),
     });
     const [[call]] = await Promise.all([
       db.insert("fm_calls", {

@@ -15,6 +15,7 @@ export interface PreparedCall {
   kind: CallKind;
   consentVersion?: string;
   short?: ShortCallKind;
+  consultation?: boolean;
   topic?: "matched" | "resolved" | "inactive";
   summary: string;
   opening: string;
@@ -87,9 +88,10 @@ function topicFor(input: CallContextInput, target?: CallTarget, checked?: Checke
 
 export function prepareCall(input: CallContextInput, args: {
   singleQuestion?: string; short?: ShortCallKind; source?: CallProjection; history?: EarlierPlacement[]; custom: boolean; target?: CallTarget;
+  consultation?: boolean;
 }): { prepared: PreparedCall; brief: CallBrief; material: BriefInput } {
   const { kind, known } = input;
-  const { custom, source, target } = args;
+  const { custom, source, target, consultation } = args;
   const safe = safeForCall(input);
   const title = (text: string) => safe(text) ? text : "作業";
   const history = args.history?.map(row => ({ ...row, step: row.step && { title: title(row.step.title) } }));
@@ -112,12 +114,13 @@ export function prepareCall(input: CallContextInput, args: {
     focus: target ? plan?.focus : undefined,
     actionId: plan?.target && "actionId" in plan.target ? plan.target.actionId : undefined,
   });
+  if (consultation) material.background.push("本人が始めた相談");
   const brief = buildCallBrief(material);
   const memories = custom && !short && known ? [...known.way, ...known.fact] : [];
   const approved = memories.filter(row => row.confirmed_at && activeMemory(row) && safe(row.body) && row.body.length <= 400).map(row => row.body);
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
   const prepared: PreparedCall = {
-    kind, short, topic, summary, opening: brief.opening, known: [...new Set(approved)].slice(0, 64), plan,
+    kind, short, consultation, topic, summary, opening: brief.opening, known: [...new Set(approved)].slice(0, 64), plan,
     consentVersion: custom ? grantedAIVersion(input.profile) : undefined,
     tasks: plan?.engine.tasks.map(({ id }) => {
       const task = tasks.get(id);

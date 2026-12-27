@@ -107,6 +107,37 @@ it("印の無い通話、別の通話、有効期限切れと通話終了後を�
   expect(b.state.alarm()).toBeUndefined();
 });
 
+it.each([true, false])("本人が始めた相談では対象の指定が %s でも道具を15分使える", async targeted => {
+  const { start, task: work, node } = await setup();
+  const now = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  const target = targeted ? { actionId: node.id, taskId: work.id } : {};
+  const { post, state, variables } = await start({ kind: "nudge", shortCallKind: "action", ...target });
+  vi.setSystemTime(now + 180_000);
+  expect((await post("task_detail")).status).toBe(200);
+  expect(variables.call_brief).toContain("本人が始めた相談");
+  state.brain = state.restart();
+  vi.setSystemTime(now + 899_999);
+  const { offers } = returned.parse(await (await post("find_times")).json());
+  expect(offers.length).toBeGreaterThan(0);
+  vi.setSystemTime(now + 900_000);
+  expect((await post("task_detail")).status).toBe(401);
+  expect(state.data.size).toBe(0);
+});
+
+it("行動だけを指定したサーバー着信の道具は3分で切れる", async () => {
+  const { start, node } = await setup();
+  const now = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  const { post, state, variables } = await start({ kind: "nudge", shortCallKind: "action", actionId: node.id });
+  expect(variables.call_brief).not.toContain("本人が始めた相談");
+  vi.setSystemTime(now + 179_999);
+  expect((await post("task_detail")).status).toBe(200);
+  vi.setSystemTime(now + 180_000);
+  expect((await post("task_detail")).status).toBe(401);
+  expect(state.data.size).toBe(0);
+});
+
 it("資料と印と本人の補足は保管領域で読めず、再起動後にも本人の RLS で照合する。許可撤回後は返さない", async () => {
   const { start, calls, db, profile, node } = await setup();
   const { variables, token, state, post } = await start();
