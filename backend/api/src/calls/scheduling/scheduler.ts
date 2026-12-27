@@ -82,6 +82,10 @@ function actionRules(rules: CallRules): CallRules {
   return { ...rules, ladder: { ...rules.ladder, plan: rules.agreedPlan } };
 }
 
+function usesActionRules(call: ScheduledCall) {
+  return call.subject?.type === "action" || call.retry === "notify";
+}
+
 function updateAgreements(rules: CallRules, { plan, taskId, removed }: AgreedUpdate) {
   const device = rules.ladder?.plan;
   if (device?.date === plan.date) {
@@ -621,13 +625,16 @@ export class CallScheduler extends DurableObject<Env> {
       this.permission(), this.ctx.storage.get<number>("apnsUntil"),
     ]);
     if (!permission.onboarded) return "skip";
-    if (rules && call.subject?.type === "action") rules = actionRules(rules);
+    if (rules && usesActionRules(call)) rules = actionRules(rules);
     if (!permission.enabled) {
       if (!rules || call.retry === true) return "skip";
       const date = planDateFor(new Date(now).toISOString(), rules.timeZone);
       const quiet = [quietPlanDate, rules.ladder?.quietDate].some(day => day === date || day === localDate(now, rules.timeZone));
       if (quiet) return "skip";
-      if (isAnchor(call.kind)) return now >= permission.anchorUntil || (held && now < held) ? "skip" : "notify";
+      if (isAnchor(call.kind)) {
+        if (call.retry === "notify" && rules.ladder && nextLadderTime(rules, now, call.kind) !== now) return "skip";
+        return now >= permission.anchorUntil || (held && now < held) ? "skip" : "notify";
+      }
       if (call.subject?.type !== "action" || !call.subject.taskId || !rules.ladder) return "skip";
     }
     if (!rules) return quietPlanDate === planDateFor(new Date(now).toISOString(), this.env.TIME_ZONE) ? "notify" : "ring";
@@ -664,7 +671,7 @@ export class CallScheduler extends DurableObject<Env> {
       && (call.kind !== "nudge" || call.test || call.subject || canNudge(this.nudgeRules(rules), now, sentNudges)));
     const latestAt = due.at(-1)?.at;
     const waiting = (item: ScheduledCall) => item.at === latestAt || requiredNotice(item.subject, reminders?.ladder?.plan);
-    const lateRetries = rules?.ladder ? due.filter(item => item.retry === "notify" && !waiting(item)) : [];
+    const lateRetries = reminders?.ladder ? due.filter(item => item.retry === "notify" && !waiting(item)) : [];
     const simultaneous = [...due.filter(waiting), ...lateRetries];
     const extras: ScheduledCall[] = [];
     let call = simultaneous.shift();
@@ -688,7 +695,7 @@ export class CallScheduler extends DurableObject<Env> {
       settleAnswer(history, now);
       await this.ctx.storage.put("history", history);
     }
-    let ladder = call?.subject?.type === "action" ? reminders?.ladder : rules?.ladder;
+    let ladder = call && usesActionRules(call) ? reminders?.ladder : rules?.ladder;
     let decision: Decision | undefined = (ladder && !call?.test) || policy === "notify"
       ? { decision: policy, decisionSource: "default" } : undefined;
     if (policy === "ring" && call && !call.test && !call.retry && isAnchor(call.kind) && call.date && rules) {
@@ -963,19 +970,19 @@ export class CallScheduler extends DurableObject<Env> {
       }
       if (!isAnchor(call.kind)) return [];
       if (call.retry === true && rules?.ladder) return [];
-      if (call.retry === "notify" && !rules?.ladder && permission.enabled) return [];
+      if (call.retry === "notify" && !reminders?.ladder && permission.enabled) return [];
       if (!rules || (call.kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return [];
+      if (call.retry !== true && call.date && call.date <= (done[call.kind] ?? "")) return [];
       if (call.reconsiderFrom !== undefined && call.date) {
-        if (call.date <= (done[call.kind] ?? "")) return [];
         const at = reconsiderAt(rules, call.date, Math.max(now, call.reconsiderFrom));
         if (call.at <= now && at === now) return [call];
         return at === null ? [] : [{ ...call, at }];
       }
       if (!call.retry && call.date) {
         const { kind, date, at } = call;
-        return date > (done[kind] ?? "") && placeAnchor(rules, kind, date) === at ? [{ kind, date, at }] : [];
+        return placeAnchor(rules, kind, date) === at ? [{ kind, date, at }] : [];
       }
-      if (rules.ladder) return [call];
+      if (rules.ladder || (call.retry === "notify" && reminders?.ladder)) return [call];
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
     const legacyStarts = plan ? [] : focusStarts.filter(row => typeof row === "number" || !row.endOnly).map(focusTime);

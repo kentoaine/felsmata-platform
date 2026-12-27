@@ -248,6 +248,87 @@ it.each([[false, 10], [true, 10], [false, 33], [true, 33]] as const)(
     expect(await sync()).toEqual({ calls: [nudge(1440 + 35)] });
   });
 
+describe("端末の詳細計画がなく、合意した開始と朝夜が重なるとき", () => {
+  async function overlap(kind: "morning" | "evening", offset: number, ringForCalls: boolean, {
+    second = false, busy = [],
+  }: { second?: boolean; busy?: { start: string; end: string }[] } = {}) {
+    const { object } = scheduler(await env("DEFERANCHOR"));
+    const first = { ...block, start: at(offset - 6) };
+    const blocks = [first];
+    if (second) blocks.push({ ...block, actionId: crypto.randomUUID(), taskId: crypto.randomUUID(), start: at(offset + 41) });
+    const anchor = kind === "morning" ? { morningMinutes: 480 + offset } : { morningMinutes: null, eveningMinutes: 480 + offset };
+    const input = { ...rules({ ...anchor, busy }), ringForCalls, agreedPlan: { ...plan, blocks } };
+    await object.setDevice(token, "production");
+    await object.setDevice(token, "production", "push");
+    await object.setRules(input);
+    await object.setTaskContact(true, start);
+    await object.setAgreed(blocks.map(row => row.start));
+    const sends = apns(200);
+    const wake = async (elapsed: number) => {
+      vi.setSystemTime(at(offset + elapsed));
+      await object.alarm();
+    };
+    await wake(0);
+    expect(sends).toHaveBeenCalledOnce();
+    expect(sends.mock.calls[0]?.[1].body).toContain('"nudge"');
+    return { object, sends, wake, input };
+  }
+
+  it.each([["morning", 35], ["evening", 815]] as const)("電話が入なら先に声をかけ、%s は45分後に通知する", async (kind, offset) => {
+    const { object, sends, wake, input } = await overlap(kind, offset, true);
+    const later = [{ at: iso(offset + 45), kind }];
+    expect(await object.scheduled()).toEqual(later);
+    await object.setRules(input);
+    expect(await object.scheduled()).toEqual(later);
+    await wake(45);
+    await wake(45);
+    expect(sends.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"))).toEqual(["voip", "alert"]);
+    expect(sends.mock.calls[1]?.[1].body).toContain(`"callKind":"${kind}"`);
+    expect(await object.scheduled()).toEqual([]);
+  });
+
+  it.each([["morning", 35], ["evening", 815]] as const)("電話が切で %s の繰り延べが1分遅れて別の開始と重なっても残す", async (kind, offset) => {
+    const { object, sends, wake } = await overlap(kind, offset, false, { second: true });
+    expect(await object.scheduled()).toEqual([{ at: iso(offset + 45), kind }, { at: iso(offset + 46), kind: "nudge" }]);
+    await wake(46);
+    expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"nudge"');
+    expect(await object.scheduled()).toEqual([{ at: iso(offset + 91), kind }]);
+    await wake(91);
+    await wake(91);
+    expect(sends).toHaveBeenCalledTimes(3);
+    expect(sends.mock.calls[2]?.[1].body).toContain(`"callKind":"${kind}"`);
+    expect(await object.scheduled()).toEqual([]);
+  });
+
+  it.each([953, 955])("予定が8時から %i 分後に終わるとき、夜の通知が就寝に収まれば繰り延べる", async end => {
+    const { object, sends, wake } = await overlap("evening", 875, false, { busy: [{ start: iso(920), end: iso(end) }] });
+    expect(await object.scheduled()).toEqual(end === 953 ? [{ kind: "evening", at: iso(958) }] : []);
+    await wake(end + 5 - 875);
+    expect(sends).toHaveBeenCalledTimes(end === 953 ? 2 : 1);
+    if (end === 953) expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"evening"');
+  });
+
+  it.each([true, false])("繰り延べた朝に予定が入ったら、電話 %s でも終わった後の通知にする", async ring => {
+    const { object, sends, wake, input } = await overlap("morning", 35, ring);
+    await object.setRules({ ...input, busy: [{ start: at(75), end: at(90) }] });
+    await wake(45);
+    expect(sends).toHaveBeenCalledOnce();
+    expect(await object.scheduled()).toEqual([{ at: iso(95), kind: "morning" }]);
+    await wake(60);
+    expect(sends).toHaveBeenCalledTimes(2);
+    expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"morning"');
+  });
+
+  it("繰り延べの間に新しい時刻で朝を通知したら、元の通知は送らない", async () => {
+    const { object, sends, wake, input } = await overlap("morning", 35, false);
+    await object.setRules({ ...input, morningMinutes: 540 });
+    await wake(25);
+    expect(sends.mock.calls[1]?.[1].body).toContain('"callKind":"morning"');
+    await wake(45);
+    expect(sends).toHaveBeenCalledTimes(2);
+  });
+});
+
 it.each(["継続", "静かな日", "完了"])("電話を切にして開始と重なった朝は、通知だけを45分後へ回す。再同期後は %s", async state => {
   const { object } = scheduler(await env("OVERLAP"));
   const urgent = { ...plan, blocks: [{ ...block, mustToday: true }] };
