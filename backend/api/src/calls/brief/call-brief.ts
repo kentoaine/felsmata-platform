@@ -265,6 +265,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         ];
       }
       case "morning_plan": {
+        if (!open.length && !inbox.length) return [fallback];
         const nearest = open.filter(t => t.dueAt).sort((a, b) => Date.parse(a.dueAt ?? "") - Date.parse(b.dueAt ?? ""))[0];
         const count = inbox.length ? "未確認の候補が" + String(inbox.length) + "件あるよ。" : "抱えとる作業は" + String(open.length) + "件やよ。";
         const next = nearest ? "一番近い締切は" + label(nearest) + "の" + (due(nearest, timeZone) ?? "") + "やよ。" : "";

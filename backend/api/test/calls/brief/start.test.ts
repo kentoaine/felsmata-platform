@@ -61,6 +61,20 @@ it.each(["morning", "evening", "manual"])("旧端末の %s は候補や作業の
   }
 });
 
+it("作業も確認できる候補もない朝は、予定の抜けを聞かずに新しい用件だけを受け付ける", async () => {
+  const { tasks } = server();
+  tasks.length = 0;
+  const empty = await read({ kind: "morning", supportsTaskDecisions: true });
+  expect(empty.brief.opening).toMatch(/0件.*足すもんある？/u);
+  expect(empty.brief.unknowns).toEqual(["足すもんある？"]);
+  expect(empty.variables.call_brief).not.toMatch(/カレンダー|足りない条件/u);
+  tasks.push(taskRow({ title: "掲示物", status: "inbox" }));
+  const legacy = await read({ kind: "morning" });
+  expect(legacy.brief.opening).toBe(empty.brief.opening);
+  const current = await read({ kind: "morning", supportsTaskDecisions: true });
+  expect(current.brief.opening).toContain("候補が1件");
+});
+
 it("終わりの形を確認できる端末にだけ、あいまいな作業を切り出す", async () => {
   const { task } = server();
   task.fm_task_nodes = [];
