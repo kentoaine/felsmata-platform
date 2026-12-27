@@ -73,6 +73,64 @@ it("締切のない作業と候補だけを確かめ、既知のゴールや締�
   expect(brief.offers[0]).toMatchObject({ taskId: work.id, actionId: work.actions[0]?.id, minutes: 20, source: "brief" });
 });
 
+it("候補の確認では担当と締切を残し、候補ごとの終わりの形や既存の作業を質問にしない", async () => {
+  const { input, work, candidate } = await scene();
+  work.dueAt = undefined;
+  candidate.dueAt = instant("17:00");
+  const second = { ...candidate, ref: "t3", id: crypto.randomUUID(), title: "会場の予約", dueAt: undefined };
+  const brief = buildCallBrief({ ...input, kind: "intake", tasks: [work, candidate, second] });
+  expect(brief.unknowns.join(" ")).not.toMatch(/案内状|終わりの形|引っかかり/u);
+  for (const task of [candidate, second]) {
+    const questions = brief.unknowns.filter(question => question.includes(task.title));
+    expect(questions.filter(q => q.includes("用件"))).toHaveLength(1);
+    expect(questions.filter(q => q.includes("締切"))).toHaveLength(1);
+  }
+  expect(brief.unknowns).toContain("ほかに抱えとるもんは？");
+});
+
+it("着手、締切の不足、従来の一問を扱うときは、別の候補や作業の問いを足さない", async () => {
+  const { input, work, candidate } = await scene("09:00", instant("09:05"));
+  input.tasks.push(candidate, { ...work, id: crypto.randomUUID(), ref: "t3", title: "別作業", actions: [], dueAt: undefined, goal: undefined });
+  const risk = buildCallBrief(input);
+  expect(risk.unknowns).toEqual(["先に仕上げる範囲を絞れそう？"]);
+  work.plannedAt = instant("08:30");
+  const late = buildCallBrief(input);
+  expect(late.unknowns).toContain("もう始めとる？");
+  expect(late.unknowns.join(" ")).not.toMatch(/掲示物|別作業|締切|終わりの形/u);
+  const single = buildCallBrief({ ...input, singleQuestion: "この時間は空けとく？" });
+  expect(single.unknowns).toEqual(["この時間は空けとく？"]);
+});
+
+it("予定を提案するとき、他の見送り中の作業や、断る前の理由を尋ねない", async () => {
+  const { input, work } = await scene();
+  input.tasks.push({ ...work, ref: "t2", id: crypto.randomUUID(), title: "別作業", paused: true, dueAt: undefined, goal: undefined, actions: [] });
+  const brief = buildCallBrief(input);
+  expect(brief.unknowns).toContain("この時間で始めよか？");
+  expect(brief.unknowns.join(" ")).not.toMatch(/別作業|どれが近い|各案への同意/u);
+  expect(brief.unknowns.join(" ")).toMatch(/断られ.*だけ.*引っかかり/u);
+});
+
+it("確認済みの夜や解決した声かけには、用件に関係ない締めの問いを足さない", async () => {
+  const { input, work, candidate } = await scene("18:00");
+  work.progressNote = "発送準備まで完了";
+  const night = buildCallBrief({ ...input, kind: "evening", projection: undefined, tasks: [work, candidate] });
+  const resolved = buildCallBrief({ ...input, kind: "nudge", inactive: "resolved" });
+  for (const brief of [night, resolved]) {
+    expect(brief.unknowns).toEqual([]);
+    expect(brief.steps.every(step => !step.ask)).toBe(true);
+  }
+});
+
+it("予定の前後に動かす作業がなければ、準備や延長を尋ねない", async () => {
+  const { input } = await scene();
+  const before = buildCallBrief({ ...input, kind: "checkin", short: "before_event", tasks: [] });
+  const after = buildCallBrief({ ...input, kind: "checkin", now: Date.parse(instant("12:05")), tasks: [] });
+  for (const brief of [before, after]) {
+    expect(brief.unknowns).toEqual([]);
+    expect(brief.opening).not.toContain("？");
+  }
+});
+
 it("本人発信は過ぎた開始、締切の不足、候補の順。着手済みなら聞き直さない", async () => {
   const { work, candidate, input } = await scene("09:00", instant("09:05"));
   input.tasks.push(candidate);
@@ -163,7 +221,11 @@ it("検査に落ちた配置、見送り中の作業、予定の無い日の架�
   expect(buildCallBrief(input).offers).toEqual([]);
   for (const [, kind, short] of cases) {
     const empty = buildCallBrief({ ...input, tasks: [], events: [], projection: undefined, kind, short });
-    expect(empty.opening).toMatch(/\d.*？$/u);
+    if (kind === "evening" || empty.purpose === "after_event") {
+      expect(empty.opening).toMatch(/\d/u);
+      expect(empty.opening).not.toContain("？");
+      expect(empty.unknowns).toEqual([]);
+    } else expect(empty.opening).toMatch(/\d.*？$/u);
     expect(empty.opening).not.toMatch(/案内|宛名|聞いとる/u);
   }
 });
