@@ -38,7 +38,8 @@ async function setup() {
   };
   async function start(input: object = {}) {
     const result = await request("POST", "/v1/calls", {
-      ...day, kind: "manual", supportsCallBrain: true, future: { through: "2026-12-09", calendarChecked: true, busy: [] },
+      ...day, kind: "manual", supportsCallBrain: true, supportsTaskDecisions: true,
+      future: { through: "2026-12-09", calendarChecked: true, busy: [] },
       personalFacts: [{ topic: "role", text: localFact }], ...input,
     }, { bindings });
     expect(result.status).toBe(201);
@@ -304,6 +305,17 @@ it("遅らせたときの見通しを検査し、試算そのものは開始の�
   const moved = await post("check_change", { ...task, change: "postpone", until: instant("12:00") });
   expect(await moved.json()).toMatchObject({ fits: true, remainingMinutes: 20 });
   expect(calls).toEqual(before);
+});
+
+it("採否に対応しない端末では、候補を用件書にも通話中の道具にも渡さない", async () => {
+  const { start, tasks } = await setup();
+  tasks.push(taskRow({ title: "掲示物", status: "inbox" }));
+  const legacy = await start({ supportsTaskDecisions: false });
+  expect(legacy.variables.call_brief).not.toContain("掲示物");
+  expect((await legacy.post("task_detail", { task: "t2" })).status).toBe(400);
+  const current = await start();
+  expect(current.variables.opening_line).toContain("掲示物");
+  expect((await current.post("task_detail", { task: "t2" })).status).toBe(200);
 });
 
 it("短い通話は対象に限り、未入力の ID や題名を勝手に読み出させない", async () => {

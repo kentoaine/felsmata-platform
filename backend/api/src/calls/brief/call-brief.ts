@@ -43,6 +43,7 @@ export interface BriefTask {
 
 export interface BriefInput {
   kind: CallKind;
+  supportsTaskDecisions: boolean;
   now: number;
   timeZone: string;
   tasks: BriefTask[];
@@ -210,9 +211,10 @@ export function buildCallBrief(input: BriefInput): CallBrief {
     background.push(task.ref + " " + name + "（" + details.join("、") + "）");
     if (task.status === "inbox") unknowns.add(name + "が本人の用件か" + (deadline ? "、候補の締切で合うか" : ""));
     if (unknownDeadline(task)) unknowns.add(name + "の締切の有無と期限");
-    if (unclear(task)) unknowns.add(name + "の終わりの形");
+    if (input.supportsTaskDecisions && unclear(task)) unknowns.add(name + "の終わりの形");
   }
   const active = open.filter(t => !t.paused && !t.started);
+  const vague = input.supportsTaskDecisions && active.find(unclear);
   const late = active.filter(t => t.plannedAt && Date.parse(t.plannedAt) < now)
     .sort((a, b) => Date.parse(b.plannedAt ?? "") - Date.parse(a.plannedAt ?? ""))[0];
   const risk = plan?.decision.outlooks.find(o => (!input.focus || o.taskId === input.focus)
@@ -268,7 +270,6 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         if (inbox[0]) return [candidateStep(inbox[0])];
         const unscheduled = offers.find(o => active.some(t => t.id === o.taskId && !t.plannedAt));
         if (unscheduled) return [suggestion(unscheduled, input)];
-        const vague = active.find(unclear);
         if (vague) return [
           { say: label(vague) + "は終わりの形がまだ決まっとらんね。", ask: "何ができたら一区切りにする？" },
           { say: (unknownDeadline(vague) ? "締切を確かめ、" : "") + "find_times で小さい一歩を一案だけ出す。", ask: "この一歩から始めよか？" },
@@ -302,7 +303,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
   const steps = stepsForCall();
   const firstStep = steps[0] ?? fallback;
   for (const step of steps) if (step.ask) unknowns.add(step.ask);
-  if (offers.length || (!input.singleQuestion && purpose !== "intake" && active.some(unclear))) {
+  if (offers.length || (!input.singleQuestion && purpose !== "intake" && vague)) {
     unknowns.add("各案への同意と、断られた場合だけ引っかかり・置き直し先");
     unknowns.add(obstacle);
   }

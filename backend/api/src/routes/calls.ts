@@ -34,11 +34,12 @@ const startCall = dayInput.extend({
   eventTitles: eventTitle.array().max(40).default([]),
   localMemories: z.array(z.string().max(300)).max(LOCAL_LIMIT).default([]),
   supportsTaskQuestions: z.boolean().default(false),
+  supportsTaskDecisions: z.boolean().default(false),
   supportsCallBrain: z.boolean().default(false),
   shortCallKind: shortCallKind.optional(),
   actionId: z.uuid().toLowerCase().optional(),
   taskId: z.uuid().toLowerCase().optional(),
-});
+}).refine(input => input.kind !== "intake" || input.supportsTaskDecisions);
 
 async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S): Promise<z.infer<S>> {
   const response = await fetch(`${ELEVENLABS}/${path}`, { headers: { "xi-api-key": env.ELEVENLABS_API_KEY } });
@@ -84,6 +85,7 @@ export const calls = new Hono<AppEnv>()
     ]);
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
+      supportsTaskDecisions: input.supportsTaskDecisions,
       declined: input.declined, calendarUnconfirmed: !input.future?.calendarChecked,
       categories: categories.map((category) => category.name),
       recentSummaries: recent.map((item) => item.summary),

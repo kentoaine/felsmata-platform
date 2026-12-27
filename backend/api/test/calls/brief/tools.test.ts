@@ -31,7 +31,7 @@ async function scenario(options: {
   const projection = (await buildDayPlan(input, "call")).callProjection;
   const material = toolMaterial({
     kind: options.evening ? "evening" : "manual", now: Date.parse(input.now), timeZone: input.timeZone,
-    projection, tasks: [subject], events: [], background: ["端末だけの補足"],
+    supportsTaskDecisions: true, projection, tasks: [subject], events: [], background: ["端末だけの補足"],
   });
   const engine = material.engine;
   assert(engine);

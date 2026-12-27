@@ -22,7 +22,8 @@ async function scene(clock = "09:00", due = "2026-12-08T19:00:00+09:00") {
     id: crypto.randomUUID(), ref: "t2", title: "掲示物", project: "学園祭", status: "inbox", actions: [],
   };
   const input: BriefInput = {
-    kind: "manual", tasks: [work], projection: plan.callProjection, now: Date.parse(instant(clock)), timeZone: "Asia/Tokyo",
+    kind: "manual", supportsTaskDecisions: true, tasks: [work], projection: plan.callProjection,
+    now: Date.parse(instant(clock)), timeZone: "Asia/Tokyo",
     events: [{ start: Date.parse(event.start), end: Date.parse(event.end) }], background: [],
   };
   return { work, candidate, input, plan, projection: plan.callProjection };

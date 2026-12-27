@@ -17,6 +17,7 @@ export const personalFact = z.strictObject({
 export const eventTitle = z.strictObject({ start: z.iso.datetime({ offset: true }), title: z.string().trim().min(1).max(40) });
 
 export interface CallMaterials {
+  supportsTaskDecisions?: boolean;
   personalFacts?: z.infer<typeof personalFact>[];
   eventTitles?: z.infer<typeof eventTitle>[];
   subjects?: CallTask[];
@@ -58,6 +59,7 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
   const result: BriefTask[] = [];
   const seen = new Set<string>();
   for (const task of [...input.tasks, ...input.subjects?.filter(t => t.status === "inbox") ?? []]) {
+    if (task.status === "inbox" && !input.supportsTaskDecisions) continue;
     if (task.status === "done" || seen.has(task.id) || ("completed_at" in task && task.completed_at)) continue;
     seen.add(task.id);
     const detail = extras.get(task.id);
@@ -84,7 +86,8 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
       progressNote: actions[0]?.progress ? undefined : progressNote,
       plannedAt: "planned_at" in task ? task.planned_at ?? undefined : undefined, preparation: prep(null), actions, paused,
       started: first ? input.started?.has(first) : undefined,
-      needsOutline: task.status === "open" && "fm_task_steps" in task && !task.fm_task_nodes?.length && !task.fm_task_steps.length,
+      needsOutline: input.supportsTaskDecisions && task.status === "open" && "fm_task_steps" in task
+        && !task.fm_task_nodes?.length && !task.fm_task_steps.length,
     });
   }
   return result;
@@ -114,5 +117,5 @@ export function briefMaterial(input: CallContextInput, options: Pick<BriefInput,
     for (const memory of input.known?.place ?? []) if (safe(memory.body)) background.push("場所の記憶 " + memory.body);
   }
   const places = consent ? options.projection?.engine.places : undefined;
-  return { kind, now, timeZone, tasks, events, places, background, ...options };
+  return { kind, now, timeZone, tasks, events, places, background, supportsTaskDecisions: input.supportsTaskDecisions ?? false, ...options };
 }

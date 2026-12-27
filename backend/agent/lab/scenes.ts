@@ -147,7 +147,8 @@ export async function compileScene(scene: Scene) {
     confirmed_at: today("07:30"), context_kind: "place", context: { place: "home", stance: "suits", load: "light" },
   }];
   const input: CallContextInput = {
-    ...day, plan, subjects, kind: scene.kind, categories: [], recentSummaries: [], memories, localMemories: [], taskWeights: [],
+    ...day, plan, subjects, kind: scene.kind, supportsTaskDecisions: true,
+    categories: [], recentSummaries: [], memories, localMemories: [], taskWeights: [],
     known: knownForCall({ memories }, day.profile), personalFacts: [{ topic: "role", text: "企画展で出展者への連絡を担当" }],
     eventTitles: appointments.flatMap(([start, , title]) => title ? [{ start: today(start), title }] : []),
   };

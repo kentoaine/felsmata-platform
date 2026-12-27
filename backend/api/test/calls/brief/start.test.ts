@@ -42,6 +42,34 @@ const material = {
   places: [{ kind: "home", name: "南棟", start: instant("08:30"), end: instant("11:00") }],
 };
 
+it.each([undefined, false, "true"])("採否に対応しない端末の intake は通話を作る前に断る（%s）", async supportsTaskDecisions => {
+  const { db } = server();
+  const response = await start({ kind: "intake", supportsTaskDecisions });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "invalid_input" });
+  expect(db).not.toHaveBeenCalled();
+});
+
+it.each(["morning", "evening", "manual"])("旧端末の %s は候補や作業の終わりの確認なしで始められる", async kind => {
+  const { tasks } = server();
+  tasks.push(taskRow({ status: "inbox", title: "配布用の地図" }), taskRow({ title: "掲示物" }));
+  for (const flags of [{ supportsCallBrain: false }, {}, { supportsTaskDecisions: false }]) {
+    const { variables, brief } = await read({ kind, ...flags });
+    expect(variables.call_kind).toBe(kind);
+    expect(variables.call_brief).not.toMatch(/配布用の地図|候補|終わりの形|一区切り/u);
+    expect(brief.background.join(" ")).toContain("下書き");
+  }
+});
+
+it("終わりの形を確認できる端末にだけ、あいまいな作業を切り出す", async () => {
+  const { task } = server();
+  task.fm_task_nodes = [];
+  const legacy = await read({});
+  expect(legacy.variables.call_brief).not.toMatch(/終わりの形|一区切り|この一歩/u);
+  const current = await read({ supportsTaskDecisions: true });
+  expect(current.brief.opening).toContain("何ができたら一区切りにする？");
+});
+
 it("候補と背景、予定は用件書で使い、端末の補足と予定名を保存・記録・検索しない", async () => {
   const { db, calls, profile, task, tasks, node } = server();
   Object.assign(profile, consented);
@@ -50,7 +78,7 @@ it("候補と背景、予定は用件書で使い、端末の補足と予定名�
   task.goal = "春号を発行する";
   Object.assign(task, { fm_task_preparations: [{ node_id: node.id, summary: "取材先の一覧を整理済み" }] });
   const logs = (["info", "warn", "error", "log", "debug"] as const).map(key => vi.spyOn(console, key).mockImplementation(() => undefined));
-  const { brief, variables } = await read({ kind: "intake", ...material });
+  const { brief, variables } = await read({ kind: "intake", supportsTaskDecisions: true, ...material });
   expect(brief.purpose).toBe("intake");
   expect(brief.opening).toMatch(/1件のプロジェクト.*候補が1件.*学園祭.*配布用の地図/u);
   expect(brief.unknowns.join(" ")).toMatch(/配布用の地図.*締切/u);
@@ -175,7 +203,7 @@ it("project 列をまだ読めない DB でも候補、締切とゴールを使�
     }
     return handle(url, init);
   });
-  const { brief } = await read({ kind: "intake" });
+  const { brief } = await read({ kind: "intake", supportsTaskDecisions: true });
   expect(requests).toHaveLength(2);
   expect(brief.background.join(" ")).toMatch(/ポスター.*締切.*17時.*掲示する/u);
 });
