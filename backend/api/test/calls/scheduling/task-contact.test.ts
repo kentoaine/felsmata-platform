@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDb, request, userId } from "../../groups/group-request";
 import { day, server } from "../../planning/question-api";
+import { fakeEditNode, fakeNode } from "../../tasks/fake-task-tree";
 import { taskRow } from "../../tasks/task-tree-api";
 import { apns, DAY, env, rules, scheduler, start, token } from "./ring-support";
 
@@ -16,6 +17,11 @@ async function setup(status: "open" | "inbox") {
   };
   fakeDb().mockImplementation((url, init) => {
     if (url.pathname.endsWith("/fm_profiles")) return Response.json([profile]);
+    if (url.pathname.endsWith("/fm_task_nodes")) return Response.json(task.fm_task_nodes.filter(node =>
+      url.searchParams.get("id") === "eq." + node.id));
+    if (url.pathname.endsWith("/rpc/fm_edit_task_node")) {
+      return Response.json(fakeEditNode(task, typeof init.body === "string" ? JSON.parse(init.body) : null));
+    }
     if (url.pathname.endsWith("/rpc/fm_complete_task")) {
       task.status = "done";
       return Response.json(null);
@@ -38,13 +44,31 @@ async function setup(status: "open" | "inbox") {
   const sync = (extra: object = {}) => request("PUT", "/v1/calls/schedule", { ...daily, ...extra }, { bindings });
   const change = (method: "PATCH" | "DELETE") => request(method, "/v1/tasks/" + task.id,
     method === "PATCH" ? { status: "done" } : undefined, { bindings });
-  return { ...state, bindings, profile, sync, tasks, change };
+  return { ...state, bindings, profile, sync, task, tasks, change };
 }
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: start }); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("今日の未完了と候補による朝夜の連絡", () => {
+  it("最後の行動を完了すると朝夜の予約が外れ、取り消すと同期を待たずに戻る", async () => {
+    const { object, task, bindings, sync } = await setup("open");
+    const first = fakeNode(task, "下書きを作る");
+    const last = fakeNode(task, "見直す");
+    const mark = (id: string, done: boolean) => request("PATCH", "/v1/nodes/" + id, { done }, { bindings });
+    const scheduled = async () => (await object.scheduled()).map(call => call.kind);
+    expect((await sync()).ok).toBe(true);
+    vi.setSystemTime(start + 1);
+    expect((await mark(first.id, true)).ok).toBe(true);
+    expect(await scheduled()).toEqual(["morning", "evening"]);
+    vi.setSystemTime(start + 2);
+    expect((await mark(last.id, true)).ok).toBe(true);
+    expect(await scheduled()).toEqual([]);
+    vi.setSystemTime(start + 3);
+    expect((await mark(last.id, false)).ok).toBe(true);
+    expect(await scheduled()).toEqual(["morning", "evening"]);
+  });
+
   it.each([["open", "PATCH"], ["inbox", "DELETE"]] as const)(
     "問いがなくても %s を一件持つ人に朝夜だけを予約し、最後の一件の %s で取り消す", async (status, method) => {
       const { object, sync, change } = await setup(status);

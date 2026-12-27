@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../planning/agreed-starts";
+import { syncTaskContact } from "../calls/scheduling/task-contact";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
@@ -107,6 +108,9 @@ export const nodes = new Hono<AppEnv>()
     });
     const result = await oneTask(c.var.db, task.id);
     if (undo) indexAfterSave(c);
+    if (input.done !== undefined && (result.status !== task.status || result.planned_at)) {
+      await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: result });
+    }
     if (result.planned_at && result.status !== task.status) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json(result);
   })
