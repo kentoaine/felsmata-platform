@@ -1,4 +1,3 @@
-import hashlib
 import io
 import json
 import re
@@ -95,8 +94,9 @@ class AgentSettingsTests(unittest.TestCase):
         prompt = self.invoke([], FELSMATA_CALL_BRAIN_URL="https://example.invalid/v1",
                              FELSMATA_CALL_BRAIN_SECRET_ID="reference")
         self.assertNotIn("custom_llm", prompt)
-        self.assertEqual(hashlib.sha256(prompt["prompt"].encode()).hexdigest(),
-                         "9ccc4522273d51c742f5803e60f295ba7a8caa834f277c8e10d87551bf5bde35")
+        self.assertIn("{{call_brief}}", prompt["prompt"])
+        self.assertEqual(create_agent.PLACEHOLDERS["call_brief"], "")
+        self.assertEqual(prompt["built_in_tools"]["end_call"], create_agent.END_CALL)
         self.assertNotIn("verified_plan_summary", prompt["prompt"])
         self.assertNotIn("short_call_kind", prompt["prompt"])
         self.assertNotIn("overrides", self.api.saved["platform_settings"])
@@ -110,7 +110,7 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(prompt["llm"], "gpt-6.1-terra")
             self.assertNotIn("custom_llm", prompt)
             for phrase in ("{{short_call_kind}}", "{{verified_plan_summary}}", "before_event", "action",
-                           "at_risk", "30〜45秒", "夜", "数字を変えず", "聞き直さない", "アプリの『今日』で確かめられるよ"):
+                           "at_risk", "約30秒", "夜", "数字を変えず", "聞き直さない", "確認画面"):
                 self.assertIn(phrase, prompt["prompt"])
             self.assertNotIn("案を送るね", prompt["prompt"])
             self.check_variables()
@@ -326,18 +326,37 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertNotIn("25", properties["minutes"]["description"])
             self.assertIn("指定した分数", tool["description"])
 
-    def test_uses_only_the_answer_outcome_and_supplied_action_minutes(self):
+    def test_one_offer_one_reply_and_no_fictional_work(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
         self.assertLessEqual(len(prompt), 6396 // 2)
         self.assertLessEqual(len(prompt.encode()), 17206 // 2)
-        for phrase in ("{{question_text}}", "{{question_options}}", "outcome", "聞き直さない",
-                       "{{next_action}}", "行動の分数", "check_slot", "find_slots"):
+        for phrase in ("{{question_text}}", "{{question_options}}", "outcome", "聞き直さない", "unknowns",
+                       "{{call_brief}}", "steps", "doneWhen", "background", "offers", "spoken",
+                       "事実は一つ", "問いも一つ", "一案への「うん」は合意", "時刻を二つ並べない",
+                       "プロジェクト", "何を、いつ、何分", "約2分", "約30秒", "今夜に作業を足さない",
+                       "find_times", "task_detail", "check_change", "確認画面"):
             self.assertIn(phrase, prompt)
-        self.assertNotRegex(prompt, "今日は何個|25分|25 分|何分空ける|電話に出られなかった")
+        self.assertNotRegex(prompt, "今日は何個|聞いとるよ|どしたん|だけは同意にしない|check_slot|find_slots|secret__")
         examples = create_agent.PLACEHOLDERS
         self.assertEqual(json.loads(examples["question_options"]), [])
-        self.assertIn("20分", examples["proposed_plan"])
-        self.assertNotIn("聞くこと", examples["task_kinds"])
+        for name in ("call_brief", "opening_line", "open_tasks", "proposed_plan", "next_action",
+                     "task_kinds", "categories", "schedule", "now_local", "today_local", "bedtime"):
+            self.assertIn(examples[name], ("", "なし"))
+
+    def test_turn_down_and_stop_are_different(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            for phrase in ("「無理」「あとで」", "量が多い", "何から手をつけるか分からん", "いま時間がない",
+                           "一度だけ", "小さい一歩", "別の枠", "終わりの形", "15〜25分",
+                           "二度目の断り", "押し返さず終える", "合意にはしない", "今は話せん"):
+                self.assertIn(phrase, prompt)
+
+    def test_deployed_voice_override_is_preserved(self):
+        for args in ([], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
+            self.api = ToolAPI()
+            self.api.read_back = True
+            self.invoke(args, FELSMATA_VOICE_ID="fixture-voice")
+            self.assertEqual(self.api.saved["conversation_config"]["tts"]["voice_id"], "fixture-voice")
 
     def test_call_variables_match_prompt_on_create_and_update(self):
         for args in ([], WITH_PROMPT):
@@ -364,7 +383,7 @@ class AgentSettingsTests(unittest.TestCase):
         for args in ([], WITH_PROMPT):
             prompt = self.invoke(args)["prompt"]
             self.assertNotRegex(prompt, "関西弁|ワイ|ほなまたな|足りへん")
-            for phrase in ("やけん", "聞いとる", "もう無理", "不足", "今日はここまで", "作業を勧めない", "未着", "本名"):
+            for phrase in ("やけん", "一度に一案", "無理", "不足", "今日はここまで", "今は見送り", "未着", "本名"):
                 self.assertIn(phrase, prompt)
             config = self.api.saved["conversation_config"]
             self.assertEqual(config["tts"]["model_id"], "eleven_v4_turbo")
@@ -380,13 +399,11 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertIn("{{deadline_risk}}", prompt)
             self.assertRegex(prompt, r"休むときは.*不足や期限超過.*聞かれるのを待たず.*一件だけ")
             self.assertIn("すでに伝えた事実は繰り返さない", prompt)
-            self.assertIn("「なし」や未確認なら一文目で終え", prompt)
             self.assertIn("進捗を報告した直後は古い見積もりを使わず", prompt)
             self.assertIn("作業名が出たらその作業だけ", prompt)
-            self.assertIn("残り時間・空き時間・不足", prompt)
-            self.assertIn("不足をゼロ分と読まない", prompt)
+            self.assertIn("不足を引き算で求めない", prompt)
             self.assertIn("不明なら未確認と伝える", prompt)
-            self.assertRegex(prompt, r"今は話せん.*締切の話は一切しない")
+            self.assertRegex(prompt, r"今は話せん.*締切の話も一切しない")
             self.assertNotIn("明日で間に合う？」と聞かれた場合だけ", prompt)
 
     def test_rest_uses_only_the_projection_for_that_decision(self):
@@ -394,12 +411,12 @@ class AgentSettingsTests(unittest.TestCase):
             prompt = self.invoke(args)["prompt"]
             rule = "全部休むなら、その作業の休む場合の試算を見通しより優先"
             self.assertIn(rule, prompt)
-            self.assertIn("試算がなければ今の案の見通しを使う", prompt)
+            self.assertIn("見通しは check_change で確かめる", prompt)
             self.assertIn("余裕をみると", prompt)
             self.assertIn("一部だけ休む場合や朝だけに、全体の試算を使わない", prompt)
             self.assertIn("新しい予定", prompt)
             self.assertIn("「今日はここまで」「今は見送り」の作業を促さない", prompt)
-            self.assertIn("下準備は許可がある場合だけ提案", prompt)
+            self.assertIn("下準備を新たに依頼しない", prompt)
             self.assertNotIn("必ず「見通し」欄を確認する", prompt)
 
     def test_spoken_style_change_never_replaces_attached_tools(self):
