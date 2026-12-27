@@ -117,8 +117,8 @@ struct AgentHandoff {
         {"jsonrpc":"2.0","id":1,"method":"tools/list"}
         次に問いを取得します。
         {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_introduction"}}
-        result.structuredContent の rules に従い、知っていることだけで答えます。下の ID と KEY を返された id と question.key に置き換え、items に答えを入れます。分からなければ空の配列です。
-        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"answer_introduction","arguments":{"id":"ID","question":"KEY","items":[]}}}
+        result.structuredContent の rules に従い、知っていることだけで答えます。下の ID と KEY を返された id と question.key に、TEXT を 120 字までの一文に置き換えます。items は 0〜3 件で、basis は私が言ったことなら user_said、推測なら inferred です。分からなければ items を空の配列にします。
+        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"answer_introduction","arguments":{"id":"ID","question":"KEY","items":[{"text":"TEXT","basis":"user_said"}]}}}
         同じ対話の id と next.key で一問ずつ、next が null になるまで続けてください。各 POST の外側の id は増やし、inactive なら終了してください。
         """
     }

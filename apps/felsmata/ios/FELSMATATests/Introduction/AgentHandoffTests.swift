@@ -91,7 +91,8 @@ struct AgentHandoffTests {
     @Test func dotGetsValidRequestsForDirectHTTPInOrder() throws {
         let text = AgentKind.dot.handoff(link: link).text
         for required in ["POST", "JSON-RPC 2.0", "Content-Type: application/json", "User-Agent: Dot/1.0", "403",
-                         "私専用の鍵", "ほかの人やサービスに見せず", "rules", "question.key", "next.key", "next が null"] {
+                         "私専用の鍵", "ほかの人やサービスに見せず", "rules", "question.key", "next.key", "next が null",
+                         "120 字", "0〜3 件", "inferred", "空の配列"] {
             #expect(text.contains(required))
         }
         #expect(!text.contains("MCP") && !text.contains("initialize"))
@@ -102,7 +103,8 @@ struct AgentHandoffTests {
             ["jsonrpc": "2.0", "id": 1, "method": "tools/list"],
             ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "get_introduction"]],
             ["jsonrpc": "2.0", "id": 3, "method": "tools/call",
-             "params": ["name": "answer_introduction", "arguments": ["id": "ID", "question": "KEY", "items": []]]],
+             "params": ["name": "answer_introduction",
+                        "arguments": ["id": "ID", "question": "KEY", "items": [["text": "TEXT", "basis": "user_said"]]]]],
         ])
     }
 
