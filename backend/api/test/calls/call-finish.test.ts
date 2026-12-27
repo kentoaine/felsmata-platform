@@ -1389,6 +1389,27 @@ describe("単発の予定を端末で確かめる", () => {
     expect(await ranged.json()).toMatchObject({ items: [{ title, detail: { startAt, oneOff: { endAt } } }] });
   });
 
+  it.each([
+    ["終わりまで言えば今日の予定", "本人: 13時から17時はバイト", 0, "2026-12-08T13:00:00+09:00", "2026-12-08T17:00:00+09:00"],
+    ["予定を聞かれた答えは開始だけでよい", "キャラクター: カレンダーに載っとらん予定、ある？\n本人: 13時からバイト", 1, "2026-12-08T13:00:00+09:00", null],
+    ["聞かれた日の予定", "キャラクター: 明日の予定はどう？\n本人: えっと\n本人: 13時から17時はバイト", 2, "2026-12-09T13:00:00+09:00", "2026-12-09T17:00:00+09:00"],
+    ["今日のその時刻を過ぎていれば明日", "本人: 8時から9時はバイト", 0, "2026-12-09T08:00:00+09:00", "2026-12-09T09:00:00+09:00"],
+  ])("日を言わない予定も確認に出し、名前を残さない %s", async (_, transcript, sourceLine, start, endAt) => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    const asked = stubUpstreams({ model: model([{ ...plan, title: "バイト", startAt: start, oneOff: { sourceLine, endAt } }]) });
+    const response = await postCall(db, "finish", { ...input, transcript, noted: [{ group: "plan", title: "バイト", startAt: start }] }, "test");
+    expect(await response.json()).toMatchObject({ items: [{ title: "バイト", detail: { startAt: start, oneOff: { endAt } } }] });
+    expect(JSON.stringify(sent)).not.toContain("バイト");
+    expect(JSON.stringify(asked.slice(1))).not.toContain("バイト");
+  });
+
+  it.each(["本人: 13時からバイト", "本人: 平日は13時から17時までバイト", "本人: 毎週13時から17時はバイト", "本人: 13時から17時はバイトかも", "本人: 13時から17時のバイトはなくなった",
+    "キャラクター: 今日と明日の予定は？\n本人: 13時から17時はバイト"])("日も終わりも無い話、くり返し、迷いは予定にしない %s", async transcript => {
+    stubUpstreams({ model: model([{ ...plan, title: "バイト", startAt: "2026-12-08T13:00:00+09:00",
+      oneOff: { sourceLine: transcript.split("\n").length - 1, endAt: transcript.includes("17時") ? "2026-12-08T17:00:00+09:00" : null } }]) });
+    expect(await (await finish(fakePostgrest({ ended_at: null, summary: "" }).db, { ...input, transcript })).json()).toMatchObject({ items: [] });
+  });
+
   it.each(["キャラクター: 今日19時から友達とご飯\n本人: うん", "本人: 明日19時から友達とご飯", "本人: 今日19時から読書",
     "本人: 今日19時半から友達とご飯", "本人: 今日友達とご飯", "本人: 19時から友達とご飯",
     "本人: 今日19時から友達とご飯かも", "本人: 今日19時から友達とご飯は中止", "本人: 今日19時から友達とご飯。頭痛",

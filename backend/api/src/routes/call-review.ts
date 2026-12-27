@@ -28,7 +28,7 @@ import { knownAtIntake, memoryKey, numberedMemories, semanticNeighbors } from ".
 import { captureNotes } from "../memory/memory-notes";
 import { confirmedMissed, missedAnswer, repeatsMissed } from "../calls/missed-call";
 import { normalizedId, callItemRow, callRow, categoryRow, type CallItemRow, type PlanningTask } from "../models";
-import { localOneOff, localOneOffs, mentionsDatedTime, mentionsOneOffTime } from "../planning/one-off-plan";
+import { localOneOff, localOneOffs, mentionsDatedTime, mentionsOneOffTime, mentionsPlan } from "../planning/one-off-plan";
 import { askStructured } from "../ai/openai";
 import { compact, localPlacements, mentionsPlacement, mentionsPlacementRule, repeatsPlacement } from "../planning/placement-rule";
 import { missedCall, missedRule, preferredTime } from "../calls/scheduling/ring-history";
@@ -232,7 +232,8 @@ export const callReview = new Hono<AppEnv>()
     const answerSchema = asked ? outcomeSchema.extend({ questionAnswer: spokenAnswer }) : outcomeSchema;
     const transcript = (supportsDecisions || missed || evening || asked || input.supportsPlacementRules || input.supportsOneOffPlans) && input.transcript
       ? lines.map((line, index) => `${String(index)}: ${line}`).join("\n") : input.transcript;
-    const memoryTranscript = (caller ? lines.filter(callerReply) : lines).filter(memoryCandidate).join("\n");
+    const memoryTranscript = lines.filter((line, index) => (!caller || callerReply(line)) && memoryCandidate(line)
+      && (mentionsDatedTime(line) || !mentionsPlan(lines, index))).join("\n");
     const neighbors = consent ? semanticNeighbors(known.memories.filter(row => suitableMemory(row.body)), memoryTranscript) : [];
     const canExtract = (!checkedCall || consent) && c.env.OPENAI_API_KEY.trim() && c.env.OPENAI_MODEL.trim();
     const [outcome, life] = await Promise.allSettled([
@@ -280,7 +281,7 @@ export const callReview = new Hono<AppEnv>()
     const isRest = (item: Extracted) => item.restMinutes !== null || isRestNote(item)
       || (item.notedIndex !== null && isRestNote(noted[item.notedIndex]));
     const oneOffs = result.items.filter((item) => item.oneOff);
-    const dated = lines.filter(mentionsDatedTime).map(compact).filter((line) => line.startsWith("本人:"));
+    const dated = lines.filter((_, index) => mentionsPlan(lines, index)).map(compact).filter((line) => line.startsWith("本人:"));
     const privateNames = oneOffs.flatMap((item) => [item.title, noted[item.notedIndex ?? -1]?.title ?? ""])
       .map((name) => compact(name).toLowerCase()).filter(Boolean);
     const privateText = (value: string | null) => protectedText(value)
