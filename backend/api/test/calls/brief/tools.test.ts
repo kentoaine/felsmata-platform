@@ -132,6 +132,15 @@ it("今日止める場合と希望の時刻まで先送りする場合の締切�
   expect(undated.check({ change: "stop_today" })).toEqual({ outlook: "unknown", fits: null });
 });
 
+it("古い端末が予定を確認した印を省いたら、明日以降の空きを前提に間に合うとは言わない", async () => {
+  const later = await scenario();
+  later.engine.calendarChecked = undefined;
+  expect(later.check({ change: "stop_today" })).toEqual({ outlook: "unknown", fits: null });
+  const today = await scenario({ due: instant("15:00") });
+  today.engine.calendarChecked = undefined;
+  expect(today.check({ change: "stop_today" })).toMatchObject({ fits: false, outlook: "short" });
+});
+
 it("作業の資料は ID を除き、下準備、締切と終わりの形を返す", async () => {
   const { subject, action } = await scenario();
   const result = detail(subject);

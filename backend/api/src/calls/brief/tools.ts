@@ -139,6 +139,7 @@ export function checkChange(engine: EngineInput, subject: BriefTask, request: Ch
   const unknown = { outlook: "unknown", fits: null };
   if (!subject.dueAt || subject.status !== "open") return unknown;
   const tomorrow = planDayStart(addDays(engine.date, 1), engine.timeZone);
+  if (!engine.calendarChecked && Date.parse(subject.dueAt) > tomorrow) return unknown;
   const until = request.until ?? tomorrow;
   const last = engine.days.at(-1);
   if (!last || until <= engine.now || (until > tomorrow && (!engine.calendarChecked || until >= last.windDown))) return unknown;
