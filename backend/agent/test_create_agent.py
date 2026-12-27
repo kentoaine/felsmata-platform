@@ -113,7 +113,7 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(prompt["llm"], "gpt-6.1-terra")
             self.assertNotIn("custom_llm", prompt)
             for phrase in ("{{short_call_kind}}", "{{verified_plan_summary}}", "before_event", "action",
-                           "at_risk", "約30秒", "夜", "数字を変えず", "聞き直さない", "確認画面"):
+                           "at_risk", "最長90秒", "夜", "数字を変えず", "聞き直さない", "確認画面"):
                 self.assertIn(phrase, prompt["prompt"])
             self.assertNotIn("案を送るね", prompt["prompt"])
             self.check_variables()
@@ -352,7 +352,7 @@ class AgentSettingsTests(unittest.TestCase):
         for phrase in ("{{question_text}}", "{{question_options}}", "outcome", "聞き直さない", "unknowns",
                        "{{call_brief}}", "steps", "doneWhen", "background", "offers", "spoken",
                        "事実は一つ", "問いも一つ", "一案への「うん」は合意", "時刻を二つ並べない",
-                       "プロジェクト", "何を、いつ、何分", "約2分", "約30秒", "今夜に作業を足さない",
+                       "プロジェクト", "何を、いつ、何分", "約2分", "最長90秒", "今夜に作業を足さない",
                        "find_times", "task_detail", "check_change", "確認画面"):
             self.assertIn(phrase, prompt)
         self.assertNotRegex(prompt, "今日は何個|聞いとるよ|どしたん|だけは同意にしない|check_slot|find_slots|secret__")
@@ -361,6 +361,19 @@ class AgentSettingsTests(unittest.TestCase):
         for name in ("call_brief", "opening_line", "open_tasks", "proposed_plan", "next_action",
                      "task_kinds", "categories", "schedule", "now_local", "today_local", "bedtime"):
             self.assertIn(examples[name], ("", "なし"))
+
+    def test_only_ringing_calls_have_the_device_limit_in_the_hosted_prompt(self):
+        for args in ([], ["--summary"], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
+            self.api = ToolAPI()
+            prompt = self.invoke(args)["prompt"]
+            self.assertNotIn("約30秒", prompt)
+            self.assertRegex(prompt, r"声かけは最長90秒.*引っかかり.*小さい一歩")
+            self.assertRegex(prompt, r"本人が始めた相談.*時間で切らない")
+            config = self.api.saved["conversation_config"]
+            if "--update" in args:
+                self.assertNotIn("max_duration_seconds", config.get("conversation", {}))
+            else:
+                self.assertEqual(config["conversation"]["max_duration_seconds"], 600)
 
     def test_turn_down_and_stop_are_different(self):
         for args in ([], WITH_PROMPT):
