@@ -1,0 +1,115 @@
+import { assert, expect, it } from "vitest";
+import { buildCallBrief, serializeBrief, type BriefInput, type BriefTask, type CallPurpose } from "../../../src/calls/brief/call-brief";
+import { buildDayPlan } from "../../../src/planning/day-plan";
+import { instant, studentDay } from "../../planning/student-day";
+import { taskRow } from "../../tasks/task-tree-api";
+import { fakeNode } from "../../tasks/fake-task-tree";
+
+async function scene(clock = "09:00", due = "2026-12-08T19:00:00+09:00") {
+  const task = taskRow({ title: "案内状", load: "light", due_at: due });
+  const action = fakeNode(task, "宛名を整える", { minutes: 20, minutes_source: "stated", splittable: false });
+  const event = { start: instant("11:00"), end: instant("12:00"), title: "" };
+  const plan = await buildDayPlan({
+    ...studentDay(clock, "usual"), events: [event], tasks: [task],
+    future: { through: "2026-12-09", calendarChecked: true, busy: [] },
+  }, "call");
+  assert(plan.callProjection);
+  const work: BriefTask = {
+    ref: "t1", id: task.id, title: task.title, status: "open", project: "展示会", goal: "案内を発送する", dueAt: due,
+    actions: [{ id: action.id, title: action.title, parent: "発送準備" }],
+  };
+  const candidate: BriefTask = {
+    id: crypto.randomUUID(), ref: "t2", title: "掲示物", project: "学園祭", status: "inbox", actions: [],
+  };
+  const input: BriefInput = {
+    kind: "manual", tasks: [work], projection: plan.callProjection, now: Date.parse(instant(clock)), timeZone: "Asia/Tokyo",
+    events: [{ start: Date.parse(event.start), end: Date.parse(event.end) }], background: [],
+  };
+  return { work, candidate, input, plan, projection: plan.callProjection };
+}
+
+const cases: [CallPurpose, BriefInput["kind"], BriefInput["short"], string, RegExp][] = [
+  ["intake", "intake", undefined, "09:00", /候補.*掲示物/u],
+  ["morning_plan", "morning", undefined, "09:00", /件.*カレンダー/u],
+  ["open", "manual", undefined, "09:00", /展示会.*宛名を整える.*9時から20分/u],
+  ["evening_review", "evening", undefined, "22:30", /残っとる.*1件/u],
+  ["start_support", "nudge", "action", "09:00", /宛名を整える.*もう始めとる/u],
+  ["before_event", "checkin", "before_event", "09:00", /11時.*予定.*宛名を整える/u],
+  ["after_event", "checkin", undefined, "12:05", /12時.*延びとる/u],
+  ["deadline_risk", "checkin", "at_risk", "09:00", /締切まであと10分.*20分/u],
+];
+
+it.each(cases)("%s はひとつの事実と問いで始め、確認する点と終わり方を指定する", async (purpose, kind, short, clock, fact) => {
+  const { input, candidate } = await scene(clock, purpose === "deadline_risk" ? instant("09:10") : undefined);
+  if (purpose === "intake") input.tasks.push(candidate);
+  const source = { ...input, kind, short };
+  const original = structuredClone(source);
+  const brief = buildCallBrief(source);
+  expect(brief.purpose).toBe(purpose);
+  expect(brief.opening).toMatch(fact);
+  expect(brief.opening).toMatch(/^[^？?]+？$/u);
+  expect(brief.opening).not.toMatch(/聞いとるよ|どしたん|話せるとこ/u);
+  expect(brief.steps.length).toBeLessThanOrEqual(4);
+  expect(brief.unknowns).toContain(brief.steps[0]?.ask);
+  expect(brief.doneWhen).not.toBe("");
+  expect(buildCallBrief(source)).toEqual(brief);
+  expect(source).toEqual(original);
+});
+
+it("締切のない作業と候補だけを確かめ、既知のゴールや締切、内部 ID は質問にしない", async () => {
+  const { input, work, candidate } = await scene();
+  const undated = { ...work, id: crypto.randomUUID(), ref: "t3", title: "返送", dueAt: undefined };
+  input.tasks.push(candidate, undated);
+  const brief = buildCallBrief(input);
+  expect(brief.opening).toContain("掲示物");
+  expect(brief.unknowns).toEqual(expect.arrayContaining([expect.stringMatching(/返送.*締切/u), expect.stringMatching(/掲示物.*締切/u)]));
+  expect(brief.unknowns.join(" ")).not.toMatch(/案内状.*締切|案内を発送|12月8日/u);
+  expect(brief.background.join(" ")).toMatch(/展示会.*案内状.*12月8日.*案内を発送.*発送準備/u);
+  const serialized = serializeBrief(brief, input.tasks);
+  expect(serialized).not.toContain(work.id);
+  expect(serialized).not.toContain(candidate.id);
+  expect(serialized).toContain('"task":"t1"');
+  expect(brief.offers[0]).toMatchObject({ taskId: work.id, actionId: work.actions[0]?.id, minutes: 20, source: "brief" });
+});
+
+it("本人発信は過ぎた開始、締切の不足、候補の順。着手済みなら聞き直さない", async () => {
+  const { work, candidate, input } = await scene("09:00", instant("09:05"));
+  input.tasks.push(candidate);
+  work.plannedAt = instant("08:30");
+  expect(buildCallBrief(input).opening).toMatch(/宛名を整える.*もう始めとる/u);
+  work.plannedAt = undefined;
+  expect(buildCallBrief(input).opening).toContain("締切まであと5分");
+  work.started = true;
+  expect(buildCallBrief(input).opening).toContain("掲示物");
+  expect(buildCallBrief(input).offers).toEqual([]);
+});
+
+it("夜は今夜の空きがあっても明日以降に置き直し、各日の寝る準備までに収める", async () => {
+  const { input, projection } = await scene("18:00");
+  assert(projection.decision.blocks.length);
+  const brief = buildCallBrief({ ...input, kind: "evening" });
+  expect(brief.offers).toHaveLength(1);
+  expect(brief.offers[0]?.spoken).toMatch(/^明日/u);
+  for (const offer of brief.offers) {
+    const start = Date.parse(offer.startAt);
+    expect(projection.engine.days.slice(1).some(d => start >= d.dayStart && start + offer.minutes * 60_000 <= d.windDown)).toBe(true);
+  }
+  projection.engine.calendarChecked = false;
+  expect(buildCallBrief({ ...input, kind: "evening" }).offers).toEqual([]);
+});
+
+it("検査に落ちた配置、見送り中の作業、予定の無い日の架空の用件を口にしない", async () => {
+  const { input, work, projection } = await scene();
+  work.paused = true;
+  expect(buildCallBrief(input).offers).toEqual([]);
+  work.paused = false;
+  const block = projection.decision.blocks[0];
+  assert(block);
+  block.end = Date.parse(instant("23:59"));
+  expect(buildCallBrief(input).offers).toEqual([]);
+  for (const [, kind, short] of cases) {
+    const empty = buildCallBrief({ ...input, tasks: [], events: [], projection: undefined, kind, short });
+    expect(empty.opening).toMatch(/\d.*？$/u);
+    expect(empty.opening).not.toMatch(/案内|宛名|聞いとる/u);
+  }
+});

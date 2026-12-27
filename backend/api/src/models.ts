@@ -200,7 +200,7 @@ export type ConditionLevel = ConditionRow["level"];
 
 export const callRow = z.object({
   id: uuid,
-  kind: z.enum(["morning", "evening", "checkin", "nudge", "manual"]),
+  kind: z.enum(["morning", "evening", "checkin", "nudge", "manual", "intake"]),
   conversation_id: z.string().nullable(),
   started_at: z.string(),
   ended_at: z.string().nullable(),
