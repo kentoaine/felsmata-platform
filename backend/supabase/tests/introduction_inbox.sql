@@ -224,7 +224,10 @@ begin
     then raise exception '通話で確定したタスクを後からの見送りで消した'; end if;
   perform public.fm_close_introduction(sid);
   reset role;
-  if (select count(*) from fm_private.mcp_writes where user_id = md5('intake')::uuid and action = 'inbox') <> 16
+  if (select count(*) from fm_private.mcp_writes where user_id = md5('intake')::uuid and action = 'introduction') <> 16
+    or exists (select from fm_private.mcp_writes where user_id = md5('intake')::uuid and action = 'inbox')
     then raise exception '重複や見送りで候補の作成枠が変わった'; end if;
 end $$;
 rollback;
+
+\ir introduction_limits.sql
