@@ -20,9 +20,9 @@ struct CallEventTitle: Encodable, Equatable {
 }
 
 extension Store {
-    /// 今日と明日の予定の題名。「AI の利用」に同意し、カレンダーを許可しているあいだだけ渡す。
+    /// 今日と明日の予定の題名。渡すことに同意し、カレンダーを許可しているあいだだけ渡す。
     func callEventTitles(at now: Date) -> [CallEventTitle] {
-        guard profile?.allowsAdditionalAI == true, sources.calendarAvailable(),
+        guard profile?.allowsCallSharing == true, sources.calendarAvailable(),
               let today = LifeBlockSchedule.planWindow(now: now),
               let end = Timestamp.planCalendar.date(byAdding: .day, value: 1, to: today.upperBound) else { return [] }
         return CallEventTitle.select(from: sources.events(today.lowerBound, end), in: today.lowerBound..<end)

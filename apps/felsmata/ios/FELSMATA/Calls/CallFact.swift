@@ -37,9 +37,9 @@ struct CallFact: Encodable, Equatable {
 }
 
 extension Store {
-    /// AI との対話で選んだ基礎情報なので、「AI の利用」に同意しているあいだだけ渡す。
+    /// AI との対話で選んだ基礎情報なので、渡すことに同意しているあいだだけ渡す。
     var callFacts: [CallFact] {
-        guard profile?.allowsAdditionalAI == true else { return [] }
+        guard profile?.allowsCallSharing == true else { return [] }
         do {
             return CallFact.select(from: try memory.facts())
         } catch {

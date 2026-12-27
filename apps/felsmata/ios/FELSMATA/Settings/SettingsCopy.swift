@@ -31,7 +31,7 @@ enum SettingsCopy {
     ・今日と明日のカレンダーの予定の題名と開始時刻
     FELSMATA のサーバーは通話のあいだだけ使い、残しません。
     """
-    static let consentChanged = "前に同意したあと、通話のAIに渡すものが増えました。もう一度選んでください。"
+    static let consentChanged = "前に同意したあと、通話のAIに渡すものが2つ増えました。同意するまで渡しません。"
 
     /// 基礎情報の置き場所と、外へ渡すとき。
     static let factSharing = """

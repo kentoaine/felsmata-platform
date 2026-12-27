@@ -46,6 +46,9 @@ final class IntroductionTalk {
         return store.database.owner == nil || store.database.owner == profile.userId
     }
 
+    /// 反映した基礎情報を、通話の相手にも渡すか。
+    var sharesFacts: Bool { store?.profile?.allowsCallSharing == true }
+
     var connections: [McpConnection] {
         guard allowed, let store else { return [] }
         return store.preparationConnections.filter { $0.canIntroduce == true }

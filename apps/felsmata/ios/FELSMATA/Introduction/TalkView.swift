@@ -145,7 +145,7 @@ private struct TalkResult: View {
                 total(facts, "このiPhoneに", symbol: "iphone")
                 if candidates > 0 { total(candidates, "候補", symbol: "tray") }
             }
-            if facts > 0 {
+            if facts > 0, talk.sharesFacts {
                 Label("通話のとき、AIにも渡します", systemImage: "phone.arrow.up.right")
                     .font(.footnote).foregroundStyle(Theme.text2)
             }

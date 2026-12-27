@@ -194,14 +194,14 @@ struct SettingsCopyTests {
         UserDefaults.standard.set(true, forKey: previous)
         defer { UserDefaults.standard.removeObject(forKey: previous) }
         store.profile = profile
-        #expect(!profile.allowsAdditionalAI)
+        #expect(!profile.allowsCallSharing)
         #expect(profile.needsAIIntroduction)
         store.startCall()
         #expect(store.showsAIIntroduction)
         #expect(store.activeCall == nil)
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
         #expect(store.profile?.aiConsentVersion == "ai-v3")
-        #expect(store.profile?.allowsAdditionalAI == true)
+        #expect(store.profile?.allowsAdditionalAI == true && store.profile?.allowsCallSharing == true)
         #expect(store.profile?.needsAIIntroduction == false)
     }
 

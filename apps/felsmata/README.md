@@ -23,7 +23,7 @@ open FELSMATA.xcodeproj
 - 対話の進み具合は端末に残り、アプリを閉じても終了しても同じ対話に戻ります。中断後の再開と回答の反映は `IntroductionTalkTests`、読み上げの順番、消音、音声の再取得と通話との切り替えは `TalkPlaybackTests`、AI ごとのリンク、コピー文と手順は `AgentHandoffTests` で確認します。[接続先と対話の契約](../../backend/README.md#felstuning-と接続先-ai-の対話)も参照してください。
 - 題名だけの追加では開始・締切とも未指定です。日付だけの締切、固定した開始の解除、週をまたぐ配分、途中の申告と今日の見送りは `QuickTaskDraftTests`、`TaskSchedulingUITests`、`TaskPlanningTests`、`ActionCheckpointTests`、`DayRepliesTests` で確認します。計画日は日本時間の午前4時に切り替わります。
 - タスクを開くと締切までの行動を日別に読めます。先の時間帯は最長42日、500区間までです。欠ける日は配分の対象にしません。旧APIでは受け取れた範囲までを表示し、進捗欄のない行動に途中の申告は出しません。配分と表示は `TaskDayPlanTests.swift` と `TaskDayPlanUITests.swift` で確認します。
-- 「AI の利用」に同意しているあいだは、通話を始めるときに、今日と明日の予定の題名（40件、各40字まで。終日の予定は除く）を開始時刻と一緒に渡します。計画の入力には題名を入れません。同意の版が上がると、前の版に同意した人にはアプリを開いたときに一度だけ確かめ、同意するまで基礎情報と題名を送りません。文面は `SettingsCopyTests`、送る項目は `CallEventTitleTests` と `CallFactTests`、確かめ直しは `AIConsentTests` で確認します。
+- 「AI の利用」に同意しているあいだは、通話を始めるときに、今日と明日の予定の題名（40件、各40字まで。終日の予定は除く）を開始時刻と一緒に渡します。計画の入力には題名を入れません。同意の版が上がると、前の版に同意した人にはアプリを開いたときに一度だけ確かめます。同意するまで基礎情報と題名は送らず、前の版で同意した範囲はそのまま使います。文面は `SettingsCopyTests`、送る項目は `CallEventTitleTests` と `CallFactTests`、確かめ直しは `AIConsentTests` で確認します。
 - 予定を取得できなかった日は、明日の空きを確認済みとして通話に渡しません。計画と通話に渡す項目は `CallStartInputTests` で確認します。
 - 睡眠・HRV・安静時心拍は取得元を端末で記録します。取得元が不明な旧記録を別の取得元の比較に使わないことを `MetricSourceTests` で確認します。
 - 前面表示中は同じ機種、近い時間帯の HRV を比較します。直近のサンプルは端末のメモリに限り、個人の計画の一時的な調整と、共有対象になり得る日次判定を分けます。期限切れと更新の中断は `HRVSampleTests`、`ForegroundRecoveryTests`、`RecoverySyncTests` で確認します。

@@ -4,7 +4,7 @@ extension ProfileDTO {
     private var introductionKey: String { "aiIntroduction.\(AIConsent.currentVersion).\(userId.uuidString)" }
 
     var needsAIIntroduction: Bool {
-        !allowsAdditionalAI && !UserDefaults.standard.bool(forKey: introductionKey)
+        !allowsCallSharing && !UserDefaults.standard.bool(forKey: introductionKey)
     }
 
     func markAIIntroductionSeen() {
@@ -136,7 +136,7 @@ struct AIConsentSettings: View {
             defer { saving = false }
             do {
                 try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: enabled)))
-                failed = store.profile?.allowsAdditionalAI != enabled
+                failed = (enabled ? store.profile?.allowsCallSharing : store.profile?.allowsAdditionalAI) != enabled
             } catch {
                 failed = true
             }

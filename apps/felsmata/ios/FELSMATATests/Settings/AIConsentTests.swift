@@ -20,6 +20,15 @@ struct AIConsentTests {
         #expect(store.showsAIIntroduction == asked && store.callAfterAIIntroduction == nil)
     }
 
+    @Test(arguments: [("ai-v1", false, false), ("ai-v2", true, false), ("ai-v3", true, true), ("ai-v4", false, false)])
+    func anEarlierConsentKeepsItsScopeButNotTheNewSharing(version: String, additional: Bool, sharing: Bool) async throws {
+        let store = try await store(version: version)
+        #expect(store.profile?.allowsAdditionalAI == additional && store.profile?.allowsCallSharing == sharing)
+        #expect(store.introduction.allowed == additional && store.introduction.sharesFacts == sharing)
+        store.profile?.aiConsentAt = nil
+        #expect(store.profile?.allowsAdditionalAI == false && store.profile?.allowsCallSharing == false)
+    }
+
     @Test func theQuestionAppearsOnOpeningOnceAndStartsNoCall() async throws {
         let store = try await store(version: "ai-v2")
         let (window, host) = try mounted(RootView().environment(store).environment(\.accessibilityEnabled, true))
@@ -53,19 +62,17 @@ struct AIConsentTests {
         try await waitUntil("同意のボタンが出る") { agree() != nil }
         #expect(agree()?.accessibilityActivate() == true)
         try await waitUntil("確認が閉じる") { host.presentedViewController == nil }
-        #expect(store.profile?.allowsAdditionalAI == true && store.profile?.hasOutdatedAIConsent == false)
+        #expect(store.profile?.allowsCallSharing == true && store.profile?.hasOutdatedAIConsent == false)
         #expect(store.activeCall == nil)
     }
 
-    @Test func aRunningConversationWaitsForTheNewConsentButEndsWhenItIsWithdrawn() async throws {
+    @Test func aRunningConversationContinuesOnTheEarlierConsentAndEndsWhenItIsWithdrawn() async throws {
         let store = try TalkFixture().store()
         let talk = store.introduction
         await talk.connect(.codex)
         #expect(talk.isOpen)
         store.profile?.aiConsentVersion = "ai-v2"
-        #expect(!talk.allowed && talk.isOpen)
-        store.profile?.aiConsentVersion = AIConsent.currentVersion
-        #expect(talk.allowed && talk.isOpen)
+        #expect(talk.allowed && talk.isOpen && !talk.sharesFacts)
         store.profile?.aiConsentVersion = nil
         store.profile?.aiConsentAt = nil
         #expect(!talk.isOpen)

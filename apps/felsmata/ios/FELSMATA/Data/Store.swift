@@ -40,7 +40,7 @@ final class Store {
             if profile?.allowsAdditionalAI != true || oldValue?.userId != profile?.userId {
                 intake.firstReview = nil
             }
-            if let profile, !profile.allowsAdditionalAI, !profile.hasOutdatedAIConsent { introduction.abandon() }
+            if profile?.allowsAdditionalAI == false { introduction.abandon() }
         }
     }
     var plan: DayPlanDTO?
