@@ -392,6 +392,15 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertIn("締めの問いを足さない", prompt)
             self.assertEqual(settings["built_in_tools"]["end_call"], create_agent.END_CALL)
 
+    def test_the_call_ends_only_on_the_persons_reply_and_never_asks_for_more(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        self.assertRegex(prompt, r"終えるのは、本人の返事で doneWhen に達したときだけ")
+        self.assertRegex(prompt, r"案を出した直後.*質問に答えた直後.*返事を待つ")
+        self.assertRegex(prompt, r"予定の変更.*終えずに.*find_times.*一案")
+        self.assertRegex(prompt, r"steps に残る問いのない段.*終える前に伝える")
+        self.assertRegex(prompt, r"決まったことがあれば.*確認画面.*なければ「またね」")
+        self.assertRegex(prompt, r"ほかに手伝えることは？.*ほかに話したいことは？.*どの通話でも聞かない")
+
     def test_rest_is_not_an_obstacle_and_rescheduling_requires_a_tool_result(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
         self.assertRegex(prompt, r"今日は無理.*今日はここまで.*休む.*理由を聞かない")
