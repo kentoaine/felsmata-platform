@@ -1,4 +1,4 @@
-import type { DayDecision, Outlook } from "@felsmata/rhythm";
+import type { DayDecision, Outlook, TentativeStart } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { Db } from "../db";
 import type { DayPlanInput } from "./day-plan";
@@ -15,13 +15,16 @@ const asked = z.object({
 const taskHistory = z.object({
   id: z.uuid(),
   fm_day_outlooks: z.object({
-    outlook: z.enum(["ok", "tight", "short", "overdue", "unknown"]), offered_question: z.string().nullable(),
+    plan_date: z.iso.date(), outlook: z.enum(["ok", "tight", "short", "overdue", "unknown"]), offered_question: z.string().nullable(),
   }).array(),
   fm_progress_questions: asked.array(),
 });
 const placement = z.object({
   step_id: z.uuid(), plan_date: z.iso.date(), placed_at: stamp, first_placed_at: stamp, planned_minutes: z.int().positive(),
-  outcome: z.enum(["pending", "missed", "dropped", "done"]),
+  outcome: z.enum(["pending", "missed", "dropped", "done"]), part_index: z.int().positive(), agreed: z.boolean(),
+});
+const assignment = z.object({
+  task_id: z.uuid(), plan_date: z.iso.date(), actions: z.object({ action_id: z.uuid(), starts_at: stamp }).array(),
 });
 
 export type ProgressAnswer = z.infer<typeof answer>;
@@ -34,25 +37,31 @@ export interface ProgressHistory {
   placements: ReadonlyMap<string, { dates: Set<string>; elapsed: boolean }>;
 }
 
-export async function loadPlanHistory(db: Db, date: string, now: number) {
+export async function loadPlanHistory(db: Db, date: string, now: number, through = date) {
   const signal = AbortSignal.timeout(2500);
-  const [tasks, rows] = await Promise.all([
-    db.selectAll("fm_tasks", "select=id,fm_day_outlooks(outlook,offered_question),"
+  const [tasks, rows, assignments] = await Promise.all([
+    db.selectAll("fm_tasks", "select=id,fm_day_outlooks(plan_date,outlook,offered_question),"
       + "fm_progress_questions(question_id,plan_date,action_id,asked_state,criterion,answer,option_hash,answered_at,"
       + "fm_task_nodes(title,done_at,archived_at))&or=(status.eq.open,fm_progress_questions.not.is.null)&order=id.asc",
     taskHistory, signal),
-    db.selectAll("fm_placements", "select=step_id,plan_date,placed_at,first_placed_at,planned_minutes,outcome,fm_tasks!inner(status)"
+    db.selectAll("fm_placements", "select=step_id,plan_date,placed_at,first_placed_at,planned_minutes,outcome,part_index,agreed,fm_tasks!inner(status)"
       + "&fm_tasks.status=eq.open&step_id=not.is.null&outcome=in.(pending,missed)&plan_date=lte." + date
       + "&order=plan_date.desc,id.asc", placement, signal),
+    db.selectAll("fm_day_assignments", "select=task_id,plan_date,actions&status=eq.active&plan_date=gte." + date
+      + "&plan_date=lte." + through + "&order=plan_date.asc,task_id.asc", assignment, signal).catch(() => []),
   ]);
   const previous = new Map<string, PreviousOutlook>();
+  const plannedToday = new Set<string>();
   const questions: ProgressRecord[] = [];
   for (const task of tasks) {
     if (task.fm_day_outlooks[0]) previous.set(task.id, task.fm_day_outlooks[0]);
+    if (task.fm_day_outlooks[0]?.plan_date === date) plannedToday.add(task.id);
     for (const q of task.fm_progress_questions) if (q.plan_date <= date) questions.push({ ...q, taskId: task.id });
   }
   questions.sort((a, b) => b.plan_date.localeCompare(a.plan_date));
   const placements = new Map<string, { dates: Set<string>; elapsed: boolean }>();
+  const previousStarts = new Map<string, TentativeStart[]>();
+  const today: TentativeStart[] = [];
   for (const row of rows) {
     if (row.plan_date > date || row.outcome === "dropped" || row.outcome === "done") continue;
     const stored = placements.get(row.step_id) ?? { dates: new Set<string>(), elapsed: false };
@@ -60,8 +69,22 @@ export async function loadPlanHistory(db: Db, date: string, now: number) {
     const start = Math.min(Date.parse(row.placed_at), Date.parse(row.first_placed_at));
     if (start + row.planned_minutes * MINUTE <= now) stored.elapsed = true;
     placements.set(row.step_id, stored);
+    if (row.plan_date === date && row.outcome === "pending" && !row.agreed && Date.parse(row.placed_at) >= now) {
+      today.push({ actionId: row.step_id, partIndex: row.part_index, start: Date.parse(row.placed_at) });
+    }
   }
-  return { previous, progress: { asked: questions, placements } };
+  if (today.length) previousStarts.set(date, today);
+  for (const row of assignments) {
+    if (row.plan_date === date && plannedToday.has(row.task_id)) continue;
+    const starts = previousStarts.get(row.plan_date) ?? [];
+    for (const { action_id: actionId, starts_at } of row.actions) {
+      if (row.plan_date === date && placements.get(actionId)?.dates.has(date)) continue;
+      const start = Date.parse(starts_at);
+      if (start >= now) starts.push({ actionId, start, partIndex: 1 });
+    }
+    if (starts.length) previousStarts.set(row.plan_date, starts);
+  }
+  return { previous, progress: { asked: questions, placements }, previousStarts };
 }
 
 export function actionProgress(input: DayPlanInput, decision: DayDecision) {

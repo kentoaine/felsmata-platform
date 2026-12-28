@@ -1,12 +1,13 @@
 import { addDays, planDayStart } from "../time.js";
 import type { PlanningDays } from "./bands.js";
 import { cutoff } from "./deadlines.js";
+import type { StartDelay } from "./stability.js";
 import type { DayDecision, EngineInput, Projection, StartBy } from "./types.js";
 import { displaced, shortage } from "./verification-projection.js";
 
 const MAX_REPLANS = 42;
 const MAX_ACTIONS_REPLAYED = 120;
-type Replay = (input: EngineInput, days: PlanningDays) => Projection;
+type Replay = (input: EngineInput, days: PlanningDays, delay: StartDelay) => Projection;
 
 function keepsAgreements(input: EngineInput, plan: Projection) {
   const days = [plan.decision, ...plan.futureDecisions];
@@ -49,7 +50,7 @@ export function setStartDays(input: EngineInput, calendar: PlanningDays, plan: P
       remaining--;
       const notBefore = Math.max(day.start, task.notBefore ?? -Infinity);
       const delayed = input.tasks.map(t => t === task ? { ...t, notBefore } : t);
-      const trial = replay({ ...input, tasks: delayed }, calendar);
+      const trial = replay({ ...input, tasks: delayed }, calendar, { original: plan, notBefore });
       if (!shortage(trial, taskId) && keepsAgreements(input, trial) && !displaced(input, plan, trial, taskId).length) {
         return { taskId, state: "ahead", day: date };
       }

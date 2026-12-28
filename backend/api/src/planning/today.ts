@@ -15,7 +15,7 @@ import type { DayInput } from "./day-input";
 import { buildDayPlan, type DayPlanInput } from "./day-plan";
 import { prepareDay } from "./day-projection";
 import { completedHeavyMinutes, loadPlacementHabit } from "./placements";
-import { latestProgress } from "./progress-history";
+import { latestProgress, loadPlanHistory } from "./progress-history";
 import { withTimeChange, type LocalTime } from "./time-questions";
 
 const planCondition = z.object({
@@ -31,7 +31,7 @@ export async function loadDay(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
 ): Promise<DayPlanInput> {
   const today = planDateFor(input.now, env.TIME_ZONE);
-  const [profile, tasks, rows, habit, preferences, ratios, questions, links] = await Promise.all([
+  const [profile, tasks, rows, habit, preferences, ratios, questions, history, links] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
     input.omitCondition || input.capacity ? [] :
@@ -39,7 +39,8 @@ export async function loadDay(
     loadPlacementHabit(db, Date.parse(input.now), env.TIME_ZONE),
     contextFor(db, { purpose: "plan" }),
     loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
-    loadQuestions(db, input.now, today).catch(() => undefined),
+    loadQuestions(db, input.now).catch(() => undefined),
+    loadPlanHistory(db, today, Date.parse(input.now), input.future?.through).catch(() => undefined),
     db.selectAll("fm_group_task_links", `select=fm_task_id&user_id=eq.${userId}&order=fm_task_id.asc`,
       z.object({ fm_task_id: z.uuid() }), AbortSignal.timeout(2500)).catch(() => []),
   ]);
@@ -49,8 +50,11 @@ export async function loadDay(
   }
   const condition = rows.find((row) => row.day === today);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
+  for (const q of history?.progress.asked ?? []) if (q.option_hash) questions?.answered.set(q.question_id, q.option_hash);
   return {
-    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios, questions,
+    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios,
+    questions: questions && { ...questions, previous: history?.previous, progress: history?.progress },
+    previousStarts: history?.previousStarts,
     teamTaskIds: new Set(links.map(link => link.fm_task_id)),
     doneHeavyMinutesToday: input.capacity ? await completedHeavyMinutes(db, tasks, habit) : habit.doneHeavyMinutesToday,
     timePreferences: preferences.time, placePreferences: preferences.place,

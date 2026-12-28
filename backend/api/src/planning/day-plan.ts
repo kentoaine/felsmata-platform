@@ -1,7 +1,7 @@
 import {
   DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, STEP_MINUTES, summarizeCapacity,
   withoutInterval, type Block, type ConditionAxes, type DayDecision, type EngineInput, type EngineTask, type FreeWindow, type MealClockMinutes,
-  type CapacitySignals, type LegacyCapacityInput, type PlacementHabit, type PlacementReasonKey, type Projection,
+  type CapacitySignals, type LegacyCapacityInput, type PlacementHabit, type PlacementReasonKey, type Projection, type TentativeStart,
 } from "@felsmata/rhythm";
 import { loadFor } from "../tasks/action-works";
 import { callSlotDay, type CallSlotContext } from "../calls/call-slots";
@@ -98,6 +98,7 @@ export interface DayPlanInput {
   tasks: PlanningTask[];
   teamTaskIds?: ReadonlySet<string>;
   questions?: QuestionState;
+  previousStarts?: ReadonlyMap<string, TentativeStart[]>;
   level?: ConditionLevel | null;
   score?: number | null;
   axes?: ConditionAxes | null;

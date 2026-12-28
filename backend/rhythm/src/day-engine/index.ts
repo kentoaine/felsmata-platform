@@ -8,4 +8,4 @@ export { tryChange, type Trial } from "./trial.js";
 export { focusBreaks } from "./pacing.js";
 export { firstPieceMinutes, needOf, reviewWork } from "./piece.js";
 export { compareAnswers } from "./answers.js";
-export type { Alternative, DayDecision, DayWindow, EngineInput, EngineTask, Milestone, Outlook, Placed, PlanChange, Projection, StartBy } from "./types.js";
+export type { Alternative, DayDecision, DayWindow, EngineInput, EngineTask, Milestone, Outlook, Placed, PlanChange, Projection, StartBy, TentativeStart } from "./types.js";

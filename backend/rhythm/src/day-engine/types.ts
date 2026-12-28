@@ -5,6 +5,12 @@ import type { PlacementHabit } from "../placement-habit.js";
 
 export type Band = 0 | Demand;
 
+export interface TentativeStart {
+  actionId: string;
+  partIndex: number;
+  start: number;
+}
+
 export interface DayWindow {
   date: string;
   free: FreeWindow[];
@@ -14,6 +20,7 @@ export interface DayWindow {
   dayStart: number;
   capacity: Capacity;
   agreed?: EngineInput["agreed"];
+  previous?: TentativeStart[];
   times?: EngineInput["times"];
 }
 
@@ -115,6 +122,7 @@ export type PlanChange = { taskId: string } & (Adjustment | { kind: "decline"; a
 
 export interface DayDecision {
   capacity: Capacity;
+  movedTentativeBlocks: number;
   startBy: StartBy[];
   incompleteStartByTaskIds?: string[];
   milestones: Milestone[];

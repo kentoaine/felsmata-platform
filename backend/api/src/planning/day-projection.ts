@@ -78,17 +78,31 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
     const starts = agreedBlocks(tasks, ordered, date, timeZone, Date.parse(input.now));
     return date === today.date ? starts.filter(start => !pauses.setAside.has(start.actionId)) : starts;
   };
+  const pending = input.previousStarts?.size ? new Map(tasks.flatMap(t => t.actions.map(a => [a.id, a] as const))) : undefined;
+  const previous = (date: string, fixed: EngineInput["agreed"]) => {
+    const saved = input.previousStarts?.get(date);
+    if (!saved || !pending || (date !== today.date && input.future?.calendarChecked === false)) return;
+    const starts = saved.filter(({ actionId, partIndex }) => {
+      const action = pending.get(actionId);
+      if (!action || (partIndex === 1 && fixed.some(b => b.actionId === actionId))) return false;
+      return date !== today.date || (!action.continued && !input.habit?.historyUnavailable && !input.habit?.startedActions?.has(actionId));
+    });
+    return starts.length ? starts : undefined;
+  };
   const time = (date: string) => timeBandsFor(date, timeZone, input.timePreferences);
   const place = placeBandsFor(spans, input.placePreferences);
   const timeBands = time(today.date);
   const doneHeavy = input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0;
+  const fixed = agreed(today.date);
   const engine: EngineInput = {
     date: today.date, now: Date.parse(input.now), timeZone, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
     preparationAllowed, calendarChecked: input.future?.calendarChecked,
-    days: [today, ...future.map(day => ({
-      ...day, agreed: agreed(day.date), times: timesFor(input, day.date, time(day.date), placeBandsFor([])),
-    }))],
-    agreed: agreed(today.date), places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
+    days: [{ ...today, previous: previous(today.date, fixed) }, ...future.map(day => {
+      const starts = agreed(day.date);
+      return { ...day, agreed: starts, previous: previous(day.date, starts),
+        times: timesFor(input, day.date, time(day.date), placeBandsFor([])) };
+    })],
+    agreed: fixed, places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
     doneMinutesToday: input.doneMinutesToday ?? input.habit?.doneMinutesToday ?? 0,
     undatedToday: input.habit?.undatedToday,
     doneHeavyMinutesToday: typeof doneHeavy === "number" ? { cognitive: doneHeavy, physical: doneHeavy } : doneHeavy,

@@ -109,6 +109,7 @@ export function server(items: ReturnType<typeof context>[] = []) {
         if (url.searchParams.get("select")?.includes("fm_day_outlooks(")) return Response.json(history.rows());
         return Response.json(url.searchParams.get("select") === "planned_at" ? tasks.filter(t => t.planned_at) : tasks);
       case "fm_placements": return Response.json(history.placements);
+      case "fm_day_assignments": return Response.json(history.assignments);
       case "fm_action_history": return Response.json(history.samples);
       case "rpc/fm_record_day_decision": return history.save(JSON.parse(z.string().parse(init.body)));
       case "fm_mcp_grants": return Response.json(grants);

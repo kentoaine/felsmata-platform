@@ -150,6 +150,8 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 `decision.startBy` は締切のある作業ごとの着手期限です。計画日ごとに `fm_task_start_days` に保存します。通話の課題の注記と MCP の `get_schedule` の `deadlines[].start_by` には、まだ始めておらず期日を確認できたものだけ日付を出します。MCP は当日の計画と作業の更新日時が合わない場合も `null` を返します。
 
+`decision.movedTentativeBlocks` は前回の仮の枠から開始が動いた件数です。今日は `fm_placements` の未着手の枠、先の日は `fm_day_assignments` の行動ごとの最初の開始を使います。当日の計画をまだ保存していないときは前日までに示した配分を引き継ぎます。合意した枠は固定し、締切や休息を守り、各行動の分数と配置の点数が変わらない案どうしで比べます。
+
 - `rest` は `usual`、`short`、`very_short`、`unknown` のいずれかです。省略時は保存済みの `sleep_band` を使います。`easeToday` は `rest` がないときだけ効きます。
 - `dayStart`、`tiredAt`、`lighterUntil` と `declined` の各項目の `until` は時差付きの日時です。`declined` は `actionId` と `until` の組の配列です。これらの入力と `rest` は保存しません。
 - 同じ行動を分けたとき、`spread` の個数は初めて置いた日にだけ加え、分数は各日に置いた分を加えます。続きを置いた日は0個でも分数があります。

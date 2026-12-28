@@ -26,7 +26,8 @@ Worker の `POST /v1/plan/today` と `POST /v1/calls` では、`dayAvailability`
 - `next.kind` が `start` または `wait` なら `next.block` は `blocks` の一片。`part.index` は行動ごとに1から始まり、`part.more` が真なら続きがある。`rest` は `until` まで休み、`wind_down` は寝る準備、`clear` は提案できる作業がない状態。
 - `todayMinutes` はそのタスクに今日置いた合計。`usedMinutes` は今日の完了分と全作業枠の合計。期限超過は `overdue` として見通しに残す。
 - [`startBy`](src/day-engine/start-by.ts) は、締切の近い順に `notBefore` を締切側から1日ずつ戻して配置し直し、全量が入り、合意を動かさず、ほかの不足が増えない最後の日を返す。今日が最後なら最初の枠に `start_today` が付く。着手済みは `started`、確認できない場合は `unknown` で、どちらも日付は `null`。
-- 着手期限の試算は先読みの42日と、延べ120行動分の少ない方を上限にする（最低1回）。30行動なら4回まで。上限で確認できなかった作業は `incompleteStartByTaskIds` でも返す。
+- 着手期限の試算は先読みの42日と、延べ120行動分の少ない方を上限にする（最低1回）。30行動なら4回まで。上限で確認できなかった作業は `incompleteStartByTaskIds` でも返す。指定した開始日以降、全行動の残りが元の計画に一致したら以後の配置を再利用する。合意の衝突があった場合や、余力の幅によって配分が変わる場合は最後まで置き直す。
+- `days[i].previous` は前回見せた仮の開始。行動と分割番号を照合し、合意を固定したまま各枠の分数と適性の点数が同じなら、前回の時刻に近い案も1回試す。[比較](src/day-engine/stability.ts)では動いた件数、次に移動時間の合計が小さい方を採る。先読み内で開始が変わった枠と同じ日に置けなかった枠を `movedTentativeBlocks` に数え、新規の枠は数えない。
 
 [`compareAnswers(input, questions)`](src/day-engine/answers.ts) の各回答には、回答を反映した `input` を渡す。任意の `applicable(decision)` が偽なら、その回答は採点から外す。例えば、別の作業をずらすとその作業の時間が足りなくなる案を除ける。`ranked` には変化のある質問と回答別の計画が入る。`card` は2点以上、`contact` は3点以上の最上位の1問。候補がなければどちらも `null` になる。
 

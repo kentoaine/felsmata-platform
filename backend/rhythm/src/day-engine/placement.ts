@@ -8,7 +8,8 @@ import { ancestors, orderedTask } from "./dependencies.js";
 import { comparePlanIds } from "./order.js";
 import { BREAK } from "./pacing.js";
 import { firstPieceMinutes, minimumPiece, needOf, RUN_MINUTES, SHORT_ACTION, SMALLEST_PIECE } from "./piece.js";
-import type { DayDecision, EngineInput, EngineTask, PendingAction, Placed } from "./types.js";
+import { preferStable, type Ranking } from "./stability.js";
+import type { DayDecision, EngineInput, EngineTask, PendingAction, Placed, TentativeStart } from "./types.js";
 
 /** 締切のない作業は、1日に合わせてこの長さまで。1つ目が分けられないときだけ50分まで許す。 */
 const OPTIONAL_MINUTES = 25;
@@ -19,6 +20,7 @@ interface Schedule {
   blocks: Placed[];
   conflicts: DayDecision["conflicts"];
   lighterThan?: Placed;
+  ranking?: Ranking;
 }
 
 function finished(blocks: Placed[], action: ActionWork) {
@@ -107,7 +109,7 @@ function place(schedule: Schedule, request: Omit<Request, "harder" | "lighterTha
   const budget = urgent ? request.budget : Math.min(request.budget, room);
   if (budget <= 0) return;
   const harder = need === 1 && input.tasks.some(t => t.actions.some(a => needOf(a) > 1 && !finished(blocks, a)));
-  const block = selectBlock(input, today, blocks, { ...request, budget, harder, lighterThan });
+  const block = selectBlock(input, today, blocks, { ...request, budget, harder, lighterThan }, schedule.ranking);
   if (!block) return;
   if (!extendRun(schedule, action, block)) {
     blocks.push(block);
@@ -272,13 +274,27 @@ function prioritizeBranches(source: EngineInput, days: PlanningDays, task: Engin
   });
 }
 
-export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: Placed) {
+export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: Placed, previous?: TentativeStart[]) {
   const tasks = source.tasks.map(task => prioritizeBranches(source, days, task));
   const input = { ...source, tasks };
   const schedule: Schedule = { input, days, lighterThan, blocks: [], conflicts: [] };
   agreements(schedule);
   const fixed = [...schedule.blocks];
   const due = deadlines(input, days, fixed, task => lastWindowMinutes(schedule, task));
+  if (previous?.length) schedule.ranking = { choices: new WeakMap() };
+  fillDay(schedule, fixed, due);
+  if (previous && schedule.ranking) {
+    schedule.blocks = preferStable(previous, schedule.blocks, schedule.ranking, ranking => {
+      const draft = { ...schedule, blocks: [...fixed], ranking };
+      fillDay(draft, fixed, due);
+      return draft.blocks;
+    });
+  }
+  return { ...schedule, fixed, due };
+}
+
+function fillDay(schedule: Schedule, fixed: Placed[], due: Deadline[]) {
+  const { input, days } = schedule;
   const undated = input.undatedToday?.minutes ?? 0;
   const shares = { near: 0, flexible: -Math.max(0, input.doneMinutesToday - undated) };
   const placed = placeRequired(schedule, fixed, due);
@@ -327,7 +343,6 @@ export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: 
       place({ ...schedule, days: { ...days, today } }, { task, action, budget, must: false });
     }
   }
-  return { ...schedule, fixed, due };
 }
 
 export type Placement = ReturnType<typeof placeDay>;

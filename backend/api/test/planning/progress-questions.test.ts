@@ -9,7 +9,8 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 function slot(id: string, date: string, time = "07:30", outcome = "pending") {
   const at = date + "T" + time + ":00+09:00";
-  return { step_id: id, plan_date: date, placed_at: at, first_placed_at: at, planned_minutes: 20, outcome };
+  return { step_id: id, plan_date: date, placed_at: at, first_placed_at: at, planned_minutes: 20, outcome,
+    part_index: 1, agreed: false };
 }
 
 function repeat() {

@@ -15,16 +15,17 @@ const reply = z.object({
 });
 
 export function planHistory(tasks: TaskWithTree[]) {
-  const previous = new Map<string, PreviousOutlook>();
+  const previous = new Map<string, PreviousOutlook & { plan_date?: string }>();
   const asked: (z.infer<typeof offer> & {
     plan_date: string; question_id: string; answer: string | null; answered_at: string | null; option_hash: string | null;
   })[] = [];
   const placements: object[] = [];
+  const assignments: object[] = [];
   const samples: object[] = [];
   const rows = () => tasks.map(task => {
     const outlook = previous.get(task.id);
     return {
-      id: task.id, fm_day_outlooks: outlook ? [{ ...outlook, offered_question: outlook.offered_question ?? null }] : [],
+      id: task.id, fm_day_outlooks: outlook ? [{ plan_date: "2026-12-06", ...outlook, offered_question: outlook.offered_question ?? null }] : [],
       fm_progress_questions: asked.filter(q => q.task_id === task.id).map(q => {
         const step = task.fm_task_nodes.find(n => n.id === q.action_id);
         return { ...q, fm_task_nodes: step ? { title: step.title, done_at: step.done_at, archived_at: null } : null };
@@ -34,7 +35,7 @@ export function planHistory(tasks: TaskWithTree[]) {
   function save(body: unknown) {
     const { p_plan_date, p_question: q, p_outlooks } = record.parse(body);
     for (const { task_id, outlook } of p_outlooks) previous.set(task_id, {
-      outlook, offered_question: q?.topic === "shortage" && q.task_id === task_id ? q.id : previous.get(task_id)?.offered_question,
+      plan_date: p_plan_date, outlook, offered_question: q?.topic === "shortage" && q.task_id === task_id ? q.id : previous.get(task_id)?.offered_question,
     });
     if (!q) return new Response(null, { status: 204 });
     if (q.topic === "shortage") return Response.json(true);
@@ -54,5 +55,5 @@ export function planHistory(tasks: TaskWithTree[]) {
     if (q.answer === "done") node.done_at = q.answered_at;
     return Response.json("applied");
   }
-  return { asked, previous, placements, samples, rows, save, respond };
+  return { asked, previous, placements, assignments, samples, rows, save, respond };
 }

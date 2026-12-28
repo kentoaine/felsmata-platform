@@ -1,27 +1,24 @@
 import { z } from "zod";
 import { type answerRecord, optionHash, recordFor } from "./answer-record";
 import { contextByIds, listContext } from "../memory/context-items";
-import type { Choice, QuestionState } from "./day-questions";
+import type { Choice } from "./day-questions";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
 import { captureNotes } from "../memory/memory-notes";
 import type { LocalTime } from "./time-questions";
-import { loadPlanHistory } from "./progress-history";
 
 const receipt = z.object({ question_id: z.string(), option_hash: z.string() });
 
-export async function loadQuestions(db: Db, now: string, date: string): Promise<QuestionState> {
-  const [{ pending }, answers, grants, history] = await Promise.all([
+export async function loadQuestions(db: Db, now: string) {
+  const [{ pending }, answers, grants] = await Promise.all([
     listContext(db, now, "pending"),
     db.selectAll("fm_day_answers", "select=question_id,option_hash&order=question_id.asc", receipt),
     db.select("fm_mcp_grants", "select=id&scope=eq.schedule%20context&revoked_at=is.null&limit=1", z.object({ id: z.uuid() }))
       .catch(() => []),
-    loadPlanHistory(db, date, Date.parse(now)).catch(() => undefined),
   ]);
   const answered = new Map(answers.map(row => [row.question_id, row.option_hash]));
-  for (const q of history?.progress.asked ?? []) if (q.option_hash) answered.set(q.question_id, q.option_hash);
-  return { pending, preparationGrant: grants.length > 0, answered, ...history };
+  return { pending, preparationGrant: grants.length > 0, answered };
 }
 
 export async function saveAnswer(db: Db, id: string, choice: Choice, env: Env) {

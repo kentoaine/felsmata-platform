@@ -5,5 +5,5 @@ export const usualPacing: Pacing = { eased: false, maxFocusBlocks: 10, breakMinu
 
 export const emptyDecision: DayPlan["decision"] = {
   blocks: [], next: { kind: "clear" }, bands: [], restKnown: false, outlooks: [], milestones: [], alternatives: [], startBy: [],
-  held: [], conflicts: [], limitMinutes: 0, usedMinutes: 0,
+  held: [], conflicts: [], limitMinutes: 0, usedMinutes: 0, movedTentativeBlocks: 0,
 };
