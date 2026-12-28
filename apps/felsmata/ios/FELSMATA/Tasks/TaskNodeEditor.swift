@@ -39,6 +39,10 @@ struct TaskNodeEditor: View {
     @State private var message: String?
     @FocusState private var focused: Bool
 
+    static func splitting(_ node: TaskNode, in task: TaskItem) -> Self {
+        Self(taskID: task.id, draft: TaskNodeDraft(mode: .add(parent: node.parentId)), splitFrom: node.title) { _ in }
+    }
+
     private var canSave: Bool { draft.edit != nil && store.task(taskID)?.isDone == false }
 
     var body: some View {

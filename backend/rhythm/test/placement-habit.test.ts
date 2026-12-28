@@ -11,6 +11,17 @@ it("反応と集中が空なら補正も実績もない", () => {
   expect(habit()).toEqual(DEFAULT_PLACEMENT_HABIT);
 });
 
+it("タイマー満了は開始として、集中分と時間帯・場所の傾向を完了扱いだった時と同じく一度だけ数える", () => {
+  const timed: PlacementSample = { ...sample, kind: "started", activeSeconds: 900, undated: true };
+  const session = habit(sample, timed);
+  expect(session).toEqual(habit(sample, { ...timed, kind: "completed" }));
+  expect(session.startedActions?.has(sample.actionId)).toBe(true);
+  expect(session.times).toHaveLength(1);
+  expect(session.places[0]).toMatchObject({ done: 1, total: 1 });
+  expect(session.undatedToday).toEqual({ minutes: 15, completedWithoutTimer: false });
+  expect(session.doneMinutesToday).toBe(15);
+});
+
 it("最初の反応は1/6、同じ方向の5件で半分、反対の反応で弱まる", () => {
   const five = Array.from({ length: 5 }, (_, i) => ({ ...sample, at: at + i * 60000 }));
   for (const group of [[sample], five]) {

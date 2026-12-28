@@ -1,4 +1,4 @@
-import { localIso, localMinuteOfDay } from "@felsmata/rhythm";
+import { localDate, localIso, localMinuteOfDay } from "@felsmata/rhythm";
 import { z } from "zod";
 import { AI_CONSENT_VERSION, grantedAIVersion } from "../../ai/ai-consent";
 import { canSendToSarashina } from "../../ai/sarashina";
@@ -39,6 +39,15 @@ export function callPrivacyFilter({ profile, plan, places }: CallContextInput, a
 export function safeForCall(input: CallContextInput, allowTitles = false) {
   const withoutNames = callPrivacyFilter(input, allowTitles);
   return (text: string) => withoutNames(text) && canSendToSarashina(text) && canQuoteTask(text);
+}
+
+function confirmedProgress(input: CallContextInput, safe: (text: string) => boolean, focus?: string) {
+  const reply = input.progressAnswer;
+  if (!reply || (focus && reply.taskId !== focus) || !safe(reply.title)) return;
+  const name = Array.from(reply.title).slice(0, 24).join("");
+  const day = localDate(Date.parse(reply.at), input.timeZone).split("-").slice(1).map(Number).join("/");
+  const what = { done: "できたと確認済み", not_yet: "まだと回答済み", breakdown: "分け直すと回答済み" }[reply.answer];
+  return name + "は" + day + "に" + what;
 }
 
 function schedule(input: CallContextInput, consent: boolean): CallEvent[] {
@@ -108,6 +117,9 @@ export function briefMaterial(input: CallContextInput, options: Pick<BriefInput,
     ? typeof options.inactive !== "string" && t.id === options.inactive.taskId : !options.focus || t.id === options.focus);
   const at = (time: string | number) => clockTime(localMinuteOfDay(typeof time === "number" ? time : Date.parse(time), timeZone));
   const background = ["現在 " + localIso(now, timeZone), "寝る準備は" + at(plan.windDownAt) + "、就寝は" + at(plan.bedtimeAt)];
+  const progressNote = consent && !options.short && !options.inactive && kind !== "intake"
+    ? confirmedProgress(input, safe, options.focus) : undefined;
+  if (progressNote) background.push(progressNote);
   if (!options.short && !options.inactive) {
     for (const event of events) background.push(eventName(event, timeZone) + "（" + at(event.start) + "〜" + at(event.end) + "）");
   }
@@ -120,5 +132,5 @@ export function briefMaterial(input: CallContextInput, options: Pick<BriefInput,
     if (place && PLACE_KIND_LABEL[place.kind]) background.push("いまいる場所は" + PLACE_KIND_LABEL[place.kind]);
     for (const memory of input.known?.place ?? []) if (safe(memory.body)) background.push("場所の記憶 " + memory.body);
   }
-  return { kind, now, timeZone, tasks, events, background, supportsTaskDecisions: input.supportsTaskDecisions ?? false, ...options };
+  return { kind, now, timeZone, tasks, events, background, progressNote, supportsTaskDecisions: input.supportsTaskDecisions ?? false, ...options };
 }

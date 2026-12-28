@@ -15,6 +15,7 @@ import type { DayInput } from "./day-input";
 import { buildDayPlan, type DayPlanInput } from "./day-plan";
 import { prepareDay } from "./day-projection";
 import { completedHeavyMinutes, loadPlacementHabit } from "./placements";
+import { latestProgress } from "./progress-history";
 import { withTimeChange, type LocalTime } from "./time-questions";
 
 const planCondition = z.object({
@@ -38,7 +39,7 @@ export async function loadDay(
     loadPlacementHabit(db, Date.parse(input.now), env.TIME_ZONE),
     contextFor(db, { purpose: "plan" }),
     loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
-    loadQuestions(db, input.now).catch(() => undefined),
+    loadQuestions(db, input.now, today).catch(() => undefined),
     db.selectAll("fm_group_task_links", `select=fm_task_id&user_id=eq.${userId}&order=fm_task_id.asc`,
       z.object({ fm_task_id: z.uuid() }), AbortSignal.timeout(2500)).catch(() => []),
   ]);
@@ -62,7 +63,7 @@ export async function assembleDay(input: DayPlanInput, structured?: LocalTime, p
   const { selection, slotContext, deadlineRisks, pausedTasks, ifResting, assignments, callProjection, ...plan } = await buildDayPlan(day, purpose);
   return {
     plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks, pausedTasks, ifResting,
-    ...(callProjection ? { callProjection } : {}),
+    ...(callProjection ? { callProjection, progressAnswer: latestProgress(input.questions?.progress) } : {}),
   };
 }
 

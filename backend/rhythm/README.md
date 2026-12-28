@@ -30,6 +30,8 @@ Worker の `POST /v1/plan/today` と `POST /v1/calls` では、`dayAvailability`
 
 [`compareAnswers(input, questions)`](src/day-engine/answers.ts) の各回答には、回答を反映した `input` を渡す。任意の `applicable(decision)` が偽なら、その回答は採点から外す。例えば、別の作業をずらすとその作業の時間が足りなくなる案を除ける。`ranked` には変化のある質問と回答別の計画が入る。`card` は2点以上、`contact` は3点以上の最上位の1問。候補がなければどちらも `null` になる。
 
+進捗の確認は画面用の2点とする。完了で見通しが改善する場合を `a` とし、3計画日に置いても進みの記録がない場合は `b` として、時刻が変わらなくても分け直しを選べる。行動ごとの試算用の入力は、再計算の上限内で必要になったときに作る。
+
 ## ルール
 
 | 決めるもの | ルール | 根拠 |

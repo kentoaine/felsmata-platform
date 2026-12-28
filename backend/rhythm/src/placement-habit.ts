@@ -32,6 +32,7 @@ export interface PlaceTendency {
 }
 
 export interface PlacementHabit {
+  historyUnavailable?: boolean;
   startedActions?: ReadonlySet<string>;
   times: { load: TaskLoad; startMinute: number; weight: number }[];
   places: PlaceTendency[];

@@ -54,6 +54,7 @@ DB には PostgreSQL 18 と同じバージョン向けの pgvector を用意し�
 | [`20261227150000`](supabase/migrations/20261227150000_fm_review_task_decisions.sql) → [`20261228000100`](supabase/migrations/20261228000100_fm_call_context.sql) | 通話後の候補の採否、承認内容からの要約、締切なしの印、AI 同意の両版への対応 |
 | [`20261228083703`](supabase/migrations/20261228083703_fm_introduction_candidates_review.sql) | 初回の対話で作る候補の別枠、食い違った締切の印 |
 | [`20261228143000`](supabase/migrations/20261228143000_fm_task_start_days.sql) | 計画日ごとの着手期限と状態、MCP の締切への反映 |
+| [`20261228145000`](supabase/migrations/20261228145000_fm_progress_questions.sql) | 集中と完了の区別、進捗を尋ねた記録と回答、提示した締切の相談 |
 
 未適用の一覧に `20261226155702` がある場合は、初回確認の旧形式（v1・v2）を使う端末が残っていないことを先に確認します。この移行は旧形式の未反映の回答、専用の表と関数を削除します。質問表を使う対話、反映済みのタスクと記憶は残ります。
 
@@ -158,11 +159,15 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 ### 計画を変える質問
 
-[質問の候補](api/src/planning/day-questions.ts)は、締切までの時間不足、確認待ちの時間帯、タスクの未回答の選択肢、夕方の空きから作ります。候補ごとの DB 読み出しはありません。通常の計画と同じ入力に選択肢を当てはめ、`compareAnswers` で変化が2点以上の最上位の1問だけを `decision.question` に入れます。3点以上なら `contact` が真です。質問がなければ項目ごと省きます。
+[質問の候補](api/src/planning/day-questions.ts)は、前回の保存より悪くなった締切の見通し、行動の進捗、確認待ちの時間帯、タスクの未回答の選択肢、夕方の空きから作ります。候補ごとの DB 読み出しはありません。通常の計画と同じ入力に選択肢を当てはめ、`compareAnswers` で2点以上の最上位の1問だけを `decision.question` に入れます。3点以上なら `contact` が真です。質問がなければ項目ごと省きます。
+
+- `decision.progress` は行動ごとに算出します。本人の完了時刻があれば `done`、承認した途中経過、開始の反応、正味1分以上の集中があれば `in_progress`、前の行動や分け直しを待つなら `blocked` です。終わった枠に記録がなければ `unknown`、それ以外は `not_started` です。取り下げた枠は除きます。タイマーの満了で残量は減りません。集中した分は今日の消費量に含めます。
+- [進捗の確認](api/src/planning/progress-questions.ts)は、その一歩の完了で見通しが改善するとき、または別々の3計画日に置いても進みの記録がないときに、画面だけで尋ねます。`fm_progress_questions` に提示時の条件・状態と回答を記録します。全タスクで1計画日1件までとし、答えがなくても同じ状態では聞き直しません。通話には同意の範囲内で直近の回答を渡します。
+- 締切の相談は `ok` から `tight` または `short`、`tight` から `short` への変化があったときだけ候補にします。保存後の回答は `fm_day_outlooks.offered_question` と照合します。
 
 | 項目 | 内容 |
 |---|---|
-| `id`、`topic` | 同じ用件を識別する ID と、`shortage`、`context`、`task`、`evening` のいずれか |
+| `id`、`topic` | 同じ用件を識別する ID と、`shortage`、`progress`、`context`、`task`、`evening` のいずれか |
 | `text`、`options` | 試算に基づく問いと、選択肢ごとの `id`、`label`、`outcome` |
 | `taskId`、`contextId`、`expiresAt` | 該当する場合だけ、対象の ID と有効期限のエポックミリ秒 |
 

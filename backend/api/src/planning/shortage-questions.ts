@@ -10,9 +10,15 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
   const { now, timeZone } = day.engine;
   const today = localDate(now, timeZone);
   const legacy = decision.capacity.source === "legacy";
-  return decision.outlooks.flatMap(({ taskId, dueAt, remedies, shortageMinutes }): Candidate[] => {
+  return decision.outlooks.flatMap(({ taskId, dueAt, remedies, shortageMinutes, outlook }): Candidate[] => {
+    if (outlook !== "tight" && outlook !== "short") return [];
+    const previous = state.previous?.get(taskId);
+    const id = "shortage-" + taskId + "-" + String(dueAt) + "-" + day.engine.date + (outlook === "tight" ? "-1" : "-2");
+    const issued = state.answering === id && previous?.offered_question === id && previous.outlook === outlook;
+    const worse = previous?.outlook === "ok" || (previous?.outlook === "tight" && outlook === "short");
+    if (state.answering ? !issued : !worse) return [];
     const task = day.open.find(t => t.id === taskId);
-    if (!task?.updated_at || !remedies.length) return [];
+    if (!task?.updated_at || (outlook === "short" && !remedies.length)) return [];
     const tested = (kind: "prep" | "move" | "deadline") => {
       const offer = decision.alternatives.find(a => a.taskId === taskId && a.kind === kind);
       if (legacy || !offer) return;
@@ -58,20 +64,22 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
         });
       }
     }
-    const proposed = legacy
+    const proposed = legacy || outlook === "tight"
       ? atLocal(addDays(dueAt < now ? today : localDate(dueAt, timeZone), 1), localMinuteOfDay(dueAt, timeZone), timeZone)
       : tested("deadline")?.dueAt;
     if (proposed) choices.push({
       id: "ask-" + String(proposed), label: `締切を相談して${deadlineLabel(proposed, timeZone)}に決まった`,
       effect: { task: { ...target, due_at: new Date(proposed).toISOString() } },
+      applicable: outlook === "tight" ? after => after.outlooks.some(o => o.taskId === taskId && o.outlook === "ok") : undefined,
     });
     if (!choices.length) return [];
     choices.push({ id: "decline", label: "このままにする", effect: {} });
     const name = subject(task.title);
     return [{
-      id: "shortage-" + taskId + "-" + String(dueAt), topic: "shortage", taskId, dueAt, choices,
+      id, topic: "shortage", taskId, dueAt, choices,
       expiresAt: dueAt > now ? dueAt : undefined,
-      text: dueAt <= now ? `${name}の締切が過ぎているけど、どうする？` : `${name}は余裕をみると締切まで${String(shortageMinutes)}分足りないけど、どうする？`,
+      text: outlook === "tight" ? `${name}は締切までの余白が少なくなったけど、どうする？`
+        : `${name}は余裕をみると締切まで${String(shortageMinutes)}分足りないけど、どうする？`,
     }];
   });
 }

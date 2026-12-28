@@ -89,7 +89,8 @@ it.each(["まだ決まってない", "明日午後かな", "明日までかも",
 });
 
 it("不足への相談で選択肢以外の締切が決まった場合も、承認した日時に合わせる", async () => {
-  const { task, node } = server();
+  const { task, node, history } = server();
+  history.previous.set(task.id, { outlook: "tight" });
   task.due_at = instant("09:50");
   Object.assign(node, { minutes: 55, minutes_source: "table", splittable: true });
   const { finish, apply } = await begin({ ...day, future: { through: "2026-12-10", busy: [] } });
@@ -216,9 +217,11 @@ it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカー�
     const before = (await readPlan(input)).decision.outlooks.find(row => row.taskId === task.id);
     expect(before?.shortageMinutes).toBeGreaterThan(0);
     originalShortage = before?.shortageMinutes;
+    state.history.previous.set(task.id, { outlook: "tight" });
     expected = kind === "下準備" ? "計画はそのまま。" : "「原稿」の不足が" + String(originalShortage) + "分から0分に変わる。";
   }
   const q = await question(input);
+  if (originalShortage) state.history.previous.set(task.id, { outlook: "tight" });
   const { variables, finish, apply } = await begin(input);
   const line = kind === "量" ? "「原稿」は20枚の案でええ？" : kind === "工程" ? "「下書き」からでええ？"
     : `「原稿」、余裕をみると締切までに${String(originalShortage)}分足りん見込み。どうしよか？`;

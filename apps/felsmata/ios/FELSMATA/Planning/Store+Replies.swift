@@ -113,7 +113,7 @@ extension Store {
         let before = plan
         let others = (plan?.decision?.blocks ?? []).filter { piece in
             (actionID == nil || piece.actionId == actionID) && piece.taskId != outlook.taskId
-                && !piece.reasons.contains { $0.kind == .mustToday || $0.kind == .dueSoon }
+                && !piece.reasons.contains { $0.kind == .mustToday || $0.kind == .dueSoon || $0.kind == .startToday }
                 && (!piece.agreed || task(piece.taskId)?.dueAt.map { $0 > max(outlook.dueDate, now.addingTimeInterval(86_400)) } != false)
         }
         guard !others.isEmpty, let endOfDay = LifeBlockSchedule.planWindow(now: now)?.upperBound else {

@@ -5,6 +5,26 @@ import XCTest
 
 @MainActor
 struct TaskDayPlanUITests {
+    @Test func offersManualSplitOnlyForTheRequestedAction() throws {
+        let (now, task, plan) = try TaskDayPlanTests.sample()
+        let store = try #require(SampleData.store(server: SampleServer(now: now)))
+        let node = try #require(task.actions.first)
+        store.tasks = [task]
+        store.plan = plan
+        store.plan?.decision = DayDecision(breakdownSuggestions: [
+            .init(taskId: task.id, actionId: node.id), .init(taskId: UUID(), actionId: node.id)
+        ])
+        let details = TaskDetails(task: task, beforeEditingActions: {})
+            .environment(store)
+            .environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(details, height: 1200)
+        defer { window.isHidden = true }
+        let buttons = accessibilityElements(in: host.view).filter { $0.accessibilityLabel == "分け直す" }
+        #expect(buttons.count == 1)
+        #expect(buttons.first?.accessibilityHint == node.title)
+        #expect(store.task(task.id)?.actions.count == task.actions.count)
+    }
+
     @Test(arguments: [false, true])
     func taskCardShowsOneStartDate(largeText: Bool) throws {
         let (now, task, plan) = try TaskDayPlanTests.sample()

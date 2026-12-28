@@ -10,6 +10,7 @@ import { blocksFor } from "./pomodoro";
 import { MINUTE, prepareDay, projectDays, type FutureAssignment } from "./day-projection";
 import { deadlineRisks, type DeadlineRisk } from "./deadline-risk";
 import { chooseQuestion, type Question, type QuestionState, type Selection } from "./day-questions";
+import { actionProgress, type ActionProgress, type latestProgress } from "./progress-history";
 import type { PlanWindow } from "./future-days";
 import type { BusyInterval, ConditionLevel, ProfileRow, SleepNight, PlanningTask } from "../models";
 import { commonTimes, intersect, timeBandsFor, type Bands, type TimePreference } from "./time-preferences";
@@ -45,7 +46,7 @@ export type PlacedEvent = BusyInterval & { place?: PlaceTag };
 export interface PlaceStay extends PlaceTag { start: string; end: string }
 
 export interface DayPlan {
-  decision: Omit<DayDecision, "capacity"> & { question?: Question };
+  decision: Omit<DayDecision, "capacity"> & { question?: Question; progress?: ActionProgress[] };
   capacity?: ReturnType<typeof summarizeCapacity>;
   date: string;
   level: ConditionLevel;
@@ -67,6 +68,7 @@ export interface DayPlan {
 }
 
 export interface CallPlanContext {
+  progressAnswer?: ReturnType<typeof latestProgress>;
   ifResting?: ReadonlyMap<string, RestForecast>;
   slotContext: CallSlotContext;
   deadlineRisks: DeadlineRisk[];
@@ -172,7 +174,9 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
   const { date } = today;
   const { decision, futureDecisions, tomorrow, spread, assignments, tested } = projectDays(input, prepared);
   remediesFor(decision);
-  const selection = input.questions && chooseQuestion(input, { ...prepared, tested }, decision, input.questions);
+  const progress = actionProgress(input, decision);
+  const selection = input.questions && chooseQuestion(input, { ...prepared, tested }, decision, input.questions,
+    purpose === "plan" ? progress : undefined);
   const { next } = decision;
   const selected = "block" in next ? next.block : undefined;
   const nextAction = selected
@@ -211,7 +215,7 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
   const hasConditionToday = !input.capacity && input.level != null && Number.isFinite(input.score);
   const reasonKey = reasonFor(decision, tasks, blocks, today.free.filter(w => w.end > now), timeBands, place);
   return Promise.resolve({
-    date, decision: selection ? { ...publicDecision, question: selection.question } : publicDecision,
+    date, decision: { ...publicDecision, progress, ...(selection ? { question: selection.question } : {}) },
     ...(input.capacity ? { capacity: summarizeCapacity(capacity) } : {}),
     ...(selection ? { selection } : {}),
     blocks, nextAction, actionCount: new Set(decision.blocks.map(b => b.actionId)).size,

@@ -203,7 +203,11 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     } });
     expect((await state.getPlan()).nextAction?.start).toBe(Date.parse(now));
     expect(state.writes).not.toContain("fm_placements");
-    expect(state.queries("fm_placements")).toEqual([]);
+    expect(state.queries("fm_placements")).toHaveLength(3);
+    for (const query of state.queries("fm_placements")) {
+      expect(query.get("outcome")).toBe("in.(pending,missed)");
+      expect(query.get("select")).not.toMatch(/place_kind|place_name|title|load/u);
+    }
   });
 
   it.each([1, 50, 51, 90, 180])("今日終えた%i分は開始の反応と重ねず、正味の長さで案の消費分に足す", async minutes => {

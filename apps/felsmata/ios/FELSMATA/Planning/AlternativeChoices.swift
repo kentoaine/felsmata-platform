@@ -36,8 +36,7 @@ struct AlternativeChoices: View {
             AgentPreparationSheet(taskID: task.id, actionID: node.id)
         }
         .sheet(item: $splitting) { node in
-            TaskNodeEditor(taskID: task.id, draft: TaskNodeDraft(mode: .add(parent: node.parentId)),
-                           splitFrom: node.title) { _ in }
+            TaskNodeEditor.splitting(node, in: task)
         }
         .confirmationDialog("次の行動を削除しますか？", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }

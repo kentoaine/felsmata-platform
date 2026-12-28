@@ -166,6 +166,7 @@ function spokenQuestion(q: Question, { plan, tasks, subjects, timeZone, now }: C
   const name = text.subject(task.title);
   if (q.topic === "shortage") {
     const row = plan.decision.outlooks.find(item => item.taskId === task.id);
+    if (row?.outlook === "tight") return `${name}、締切までの余白が少なくなったよ。どうしよか？`;
     if (row?.outlook === "overdue") return `${name}、締切を過ぎとるよ。どうしよか？`;
     if (row?.outlook !== "short" || row.shortageMinutes <= 0) return;
     const timing = row.shortageMinutes >= row.remainingMinutes && deadlineWindow(row, Date.parse(now));

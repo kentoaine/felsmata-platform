@@ -8,6 +8,7 @@ struct DayDecision: Codable, Equatable {
     var restKnown = true
     var outlooks: [Outlook] = []
     var startBy: [StartBy] = []
+    var breakdownSuggestions: [BreakdownSuggestion] = []
     var alternatives: [Alternative] = []
     var milestones: [Milestone] = []
     var limitMinutes: Int?
@@ -93,6 +94,11 @@ struct DayDecision: Codable, Equatable {
         let state: State
     }
 
+    struct BreakdownSuggestion: Codable, Equatable {
+        let taskId: UUID
+        let actionId: UUID
+    }
+
     struct Milestone: Codable, Equatable {
         let taskId: UUID
         let goalId: UUID
@@ -108,7 +114,7 @@ struct DayDecision: Codable, Equatable {
             var outcome: String
         }
 
-        enum Topic: String, Codable { case shortage, context, task, evening }
+        enum Topic: String, Codable { case shortage, context, task, evening, progress }
 
         var id: String
         var text: String
@@ -134,6 +140,7 @@ extension DayDecision {
         restKnown = try fields.decodeIfPresent(Bool.self, forKey: .restKnown) ?? true
         outlooks = try fields.decodeReadable(forKey: .outlooks)
         startBy = try fields.decodeReadable(forKey: .startBy)
+        breakdownSuggestions = try fields.decodeReadable(forKey: .breakdownSuggestions)
         alternatives = (try? fields.decodeReadable(forKey: .alternatives)) ?? []
         milestones = try fields.decodeReadable(forKey: .milestones)
         limitMinutes = try fields.decodeIfPresent(Double.self, forKey: .limitMinutes).map { Int($0) }
@@ -192,7 +199,7 @@ extension DayDecision.Question {
         topic = try? fields.decode(Topic.self, forKey: .topic)
         taskId = try fields.decodeIfPresent(UUID.self, forKey: .taskId)
         contextId = try fields.decodeIfPresent(UUID.self, forKey: .contextId)
-        contact = try fields.decodeIfPresent(Bool.self, forKey: .contact) ?? false
+        contact = topic == .progress ? false : try fields.decodeIfPresent(Bool.self, forKey: .contact) ?? false
         expiresAt = try fields.decodeIfPresent(Double.self, forKey: .expiresAt)
     }
 }

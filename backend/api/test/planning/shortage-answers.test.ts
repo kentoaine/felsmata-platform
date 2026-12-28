@@ -13,6 +13,7 @@ const input = { ...day, future: { through: "2026-12-10", busy: [] } };
 
 function shortage() {
   const state = server();
+  state.history.previous.set(state.task.id, { outlook: "tight" });
   state.task.due_at = instant("09:50");
   Object.assign(state.node, { minutes: 55, minutes_source: "table", splittable: true, ai_assist: "prep" });
   return state;
@@ -31,6 +32,34 @@ const usual = {
   recovery: { days: 28, hrv: 60, restingHeartRate: 60 }, subjective: { level: "good", at: instant("08:00") },
 } as const;
 
+it("前回の見通しがないときと同じときは不足を聞かず、余白の減少と不足への変化で各1回だけ出す", async () => {
+  const { task } = server();
+  expect((await readPlan(input)).decision.question).toBeUndefined();
+  task.due_at = instant("09:26");
+  const tight = await readPlan(input);
+  expect(tight.decision.outlooks[0]?.outlook).toBe("tight");
+  expect(tight.decision.question?.topic).toBe("shortage");
+  expect(tight.decision.question?.text).toContain("余白");
+  expect(tight.decision.question?.text).not.toContain("0分足りない");
+  expect((await readPlan(input)).decision.question).toBeUndefined();
+  task.due_at = instant("09:15");
+  const short = await question(input);
+  expect(short.topic).toBe("shortage");
+  expect((await readPlan(input)).decision.question).toBeUndefined();
+  expect((await answer(short, "decline", input)).status).toBe(200);
+  expect((await readPlan(input)).decision.question).toBeUndefined();
+});
+
+it("初回から不足しているだけでは期限の変更を尋ねない", async () => {
+  const { task, history } = shortage();
+  history.previous.clear();
+  const { decision } = await readPlan(checked);
+  expect(decision.outlooks[0]?.outlook).toBe("short");
+  expect(decision.question?.topic).not.toBe("shortage");
+  expect(history.previous.get(task.id)?.outlook).toBe("short");
+  expect((await readPlan(checked)).decision.question).toBeUndefined();
+});
+
 it("延長の質問と通話用の休む試算で代替案を再探索しない", async () => {
   const urgent = taskRow({ due_at: instant("09:25") });
   fakeNode(urgent, "提出する", { minutes: 40, minutes_source: "stated" });
@@ -40,7 +69,8 @@ it("延長の質問と通話用の休む試算で代替案を再探索しない"
   const retry = vi.spyOn(rhythm, "tryChange");
   const result = await buildDayPlan({
     ...studentDay("09:00", "usual"), capacity: usual, events: [], tasks: [urgent, later],
-    future: { ...input.future, calendarChecked: true }, questions: { answered: new Map(), pending: [] },
+    future: { ...input.future, calendarChecked: true },
+    questions: { answered: new Map(), pending: [], previous: new Map([[urgent.id, { outlook: "tight" }]]) },
   }, "call");
   expect(result.decision.question?.options.some(o => o.id.startsWith("ask-"))).toBe(true);
   expect(result.ifResting?.has(later.id)).toBe(true);
@@ -61,7 +91,7 @@ it("腕時計の有無で開始指定を外す質問の選択肢を変えない"
     events: [{ start: instant("07:30"), end: instant("09:00"), title: "移動", noTaskOnly: true },
       { start: instant("10:00"), end: instant("14:00"), title: "授業", noTaskOnly: true },
       { start: instant("14:50"), end: "2026-12-08T04:00:00+09:00", title: "外出", noTaskOnly: true }],
-    questions: { answered: new Map<string, string>(), pending: [] },
+    questions: { answered: new Map<string, string>(), pending: [], previous: new Map([[urgent.id, { outlook: "tight" as const }]]) },
   };
   const withWatch = await buildDayPlan({ ...scenario, capacity: usual });
   const noWatch = await buildDayPlan({ ...scenario, capacity: { version: 1 } });
@@ -71,8 +101,9 @@ it("腕時計の有無で開始指定を外す質問の選択肢を変えない"
 });
 
 it("同じ余力なら腕時計がなくても、端末に届く不足・対策・延長の質問は同じ", async () => {
-  shortage();
+  const { history, task } = shortage();
   const withWatch = await readPlan({ ...checked, capacity: usual });
+  history.previous.set(task.id, { outlook: "tight" });
   const noWatch = await readPlan(checked);
   expect(withWatch.capacity?.uncertain).toBe(false);
   expect(noWatch.capacity?.uncertain).toBe(true);
@@ -116,10 +147,11 @@ it("先の予定が未確認なら延長案を出さず、以前の選択肢で�
 });
 
 it("新しい計画の下準備は同意と接続があるときだけ提案し、到着するまで見積もりを変えない", async () => {
-  const { task, node, profile, grants } = shortage();
+  const { task, node, profile, grants, history } = shortage();
   grants.push({ id: crypto.randomUUID() });
   expect((await readPlan(checked)).decision.alternatives.some(a => a.kind === "prep")).toBe(false);
   Object.assign(profile, consented);
+  history.previous.set(task.id, { outlook: "tight" });
   const { decision } = await readPlan(checked);
   expect(decision.alternatives).toContainEqual({ taskId: task.id, kind: "prep", resolves: true, shortageAfter: 0 });
   expect(decision.outlooks[0]?.remedies).toEqual(["prep", "ask"]);
@@ -154,8 +186,12 @@ it("省略案では DB の省略可の一歩だけを外し、旧端末用の種
 });
 
 it("接続と同意がそろえば下準備を依頼でき、届くまでは不足も分数も変えない", async () => {
-  const { task, node, profile, grants, effects } = shortage();
-  const allowed = async () => (await question(input)).options.some(c => c.id.startsWith("prep-"));
+  const { task, node, profile, grants, effects, history } = shortage();
+  const allowed = async () => {
+    const offered = (await question(input)).options.some(c => c.id.startsWith("prep-"));
+    history.previous.set(task.id, { outlook: "tight" });
+    return offered;
+  };
   expect(await allowed()).toBe(false);
   profile.ai_consent_version = "ai-v2";
   profile.ai_consent_at = day.now;
@@ -197,7 +233,7 @@ it("重い作業の時間だけが不足するときは、届いても不足を�
   const heavy = fakeNode(task, "下書き", { minutes: 80, minutes_source: "table", demand_cognitive: 3, ai_assist: "prep" });
   const { decision } = await buildDayPlan({
     ...base, profile: { ...base.profile, ...consented }, tasks: [task], events: [], doneMinutesToday: 90, doneHeavyMinutesToday: 90,
-    questions: { preparationGrant: true, answered: new Map(), pending: [] },
+    questions: { preparationGrant: true, answered: new Map(), pending: [], previous: new Map([[task.id, { outlook: "tight" }]]) },
   });
   expect(new Set(decision.blocks.map(b => b.actionId)).size).toBe(2);
   expect(decision.question?.options.filter(o => o.id.startsWith("prep-")).map(o => o.id)).toEqual(["prep-" + heavy.id]);

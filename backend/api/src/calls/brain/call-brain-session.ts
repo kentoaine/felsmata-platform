@@ -118,6 +118,7 @@ export function prepareCall(input: CallContextInput, args: {
   const brief = buildCallBrief(material);
   const memories = custom && !short && known ? [...known.way, ...known.fact] : [];
   const approved = memories.filter(row => row.confirmed_at && activeMemory(row) && safe(row.body) && row.body.length <= 400).map(row => row.body);
+  if (custom && material.progressNote) approved.unshift(material.progressNote);
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
   const starts = new Map(material.tasks.map(task => [task.id, task.startNote]));
   const prepared: PreparedCall = {

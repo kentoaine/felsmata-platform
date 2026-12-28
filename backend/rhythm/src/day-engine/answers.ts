@@ -9,7 +9,8 @@ const MAX_ANSWER_REPLANS = 128;
 export interface QuestionCandidate {
   id: string;
   dueAt?: number | null;
-  answers: { id: string; input: EngineInput; applicable?: (decision: DayDecision) => boolean }[];
+  progress?: "a" | "b";
+  answers: { id: string; input: EngineInput | (() => EngineInput); applicable?: (decision: DayDecision) => boolean }[];
 }
 
 export interface QuestionImpact {
@@ -51,9 +52,11 @@ export function compareAnswers(input: EngineInput, questions: readonly QuestionC
     if (trials > remaining) return [];
     remaining -= trials;
     const answers = question.answers.flatMap(answer => {
-      const after = answer.input === input ? before : projectWork(answer.input);
+      const proposed = typeof answer.input === "function" ? answer.input() : answer.input;
+      const after = proposed === input ? before : projectWork(proposed);
       if (answer.applicable && !answer.applicable(after.expectedDecision)) return [];
-      const score = after === before ? 0 : change(before.expectedDecision, after.expectedDecision, answer.input);
+      const impact = after === before ? 0 : change(before.expectedDecision, after.expectedDecision, proposed);
+      const score = question.progress && after !== before && (impact || question.progress === "b") ? 2 : impact;
       return [{ id: answer.id, score, decision: after.decision }];
     });
     const score = Math.max(0, ...answers.map(a => a.score));

@@ -7,20 +7,31 @@ import type { Env } from "../env";
 import { HttpError } from "../http";
 import { captureNotes } from "../memory/memory-notes";
 import type { LocalTime } from "./time-questions";
+import { loadPlanHistory } from "./progress-history";
 
 const receipt = z.object({ question_id: z.string(), option_hash: z.string() });
 
-export async function loadQuestions(db: Db, now: string): Promise<QuestionState> {
-  const [{ pending }, answers, grants] = await Promise.all([
+export async function loadQuestions(db: Db, now: string, date: string): Promise<QuestionState> {
+  const [{ pending }, answers, grants, history] = await Promise.all([
     listContext(db, now, "pending"),
     db.selectAll("fm_day_answers", "select=question_id,option_hash&order=question_id.asc", receipt),
     db.select("fm_mcp_grants", "select=id&scope=eq.schedule%20context&revoked_at=is.null&limit=1", z.object({ id: z.uuid() }))
       .catch(() => []),
+    loadPlanHistory(db, date, Date.parse(now)).catch(() => undefined),
   ]);
-  return { pending, preparationGrant: grants.length > 0, answered: new Map(answers.map(row => [row.question_id, row.option_hash])) };
+  const answered = new Map(answers.map(row => [row.question_id, row.option_hash]));
+  for (const q of history?.progress.asked ?? []) if (q.option_hash) answered.set(q.question_id, q.option_hash);
+  return { pending, preparationGrant: grants.length > 0, answered, ...history };
 }
 
 export async function saveAnswer(db: Db, id: string, choice: Choice, env: Env) {
+  if (choice.progress) {
+    const result = await db.rpc("fm_answer_day_question", {
+      p_id: id, p_hash: await optionHash(id, choice.id), p_progress_answer: choice.progress.answer, p_plan_date: choice.progress.date,
+    }, z.enum(["applied", "replayed", "conflict"]));
+    if (result === "conflict") throw new HttpError(409, "question_changed");
+    return result;
+  }
   const result = await saveRecord(db, await recordFor(id, choice));
   if (result === "applied" && choice.id.startsWith("first-") && choice.effect.question) {
     await captureNotes(db, env, { source: "answer", ids: [choice.effect.question.id] });

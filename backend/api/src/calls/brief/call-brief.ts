@@ -52,6 +52,7 @@ export interface BriefInput {
   tasks: BriefTask[];
   events: CallEvent[];
   background: string[];
+  progressNote?: string;
   projection?: CallProjection;
   history?: EarlierPlacement[];
   short?: ShortCallKind;
@@ -153,21 +154,11 @@ function outlookStep(row: Outlook): BriefStep | undefined {
 
 function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: BriefTask[], offers: CallOffer[], unknowns: Set<string>): BriefStep[] {
   const { planned, done } = placementHistory(input.history, input.now);
-  const unrecorded = open.filter(task => !task.progressNote && (!task.actions.length || task.actions.some(a => !a.progress)));
-  const actions = new Map(unrecorded.flatMap(task => task.actions.map(a => [a.id, a] as const)));
-  const progress: string[] = [];
-  for (const id of planned) {
-    const action = id && actions.get(id);
-    if (!action || action.progress || done.has(id)) continue;
-    const question = subject(action.title) + "はどこまで進んだ？";
-    unknowns.add(question);
-    progress.push(question);
-  }
   const today = planned.size
     ? "今日の予定" + String(planned.size) + "件のうち、完了の記録は" + String(done.size) + "件やよ。"
     : "いま残っとる作業は" + String(open.length) + "件やよ。";
   const first = offers[0];
-  const ask = progress[0] ?? (first ? "残りの置き先、いま決めとく？" : unrecorded.length ? "ほかに進んだ分、ある？" : undefined);
+  const ask = first ? "残りの置き先、いま決めとく？" : undefined;
   const steps: BriefStep[] = [{ say: today, ask }];
   if (first) {
     const row = plan?.decision.outlooks.find(o => o.taskId === first.taskId);

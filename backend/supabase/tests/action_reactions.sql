@@ -36,10 +36,13 @@ begin
     raise exception '疲れの登録を許可した';
   exception when check_violation then null;
   end;
-  insert into public.fm_focus_sessions(task_id, step_id, planned_minutes, started_at, ended_at, paused_seconds, completed)
-    values (t, a, 15, now() - interval '35 minutes', now() - interval '20 minutes', 60, true) returning id into session_id;
+  insert into public.fm_focus_sessions(task_id, step_id, planned_minutes, started_at, ended_at, paused_seconds, completed, end_reason)
+    values (t, a, 15, now() - interval '35 minutes', now() - interval '20 minutes', 60, true, 'timer_done') returning id into session_id;
   perform public.fm_set_focus_place(session_id, 'home', null);
-  if not exists (select from public.fm_action_history where kind = 'completed' and action_id = a
+  if exists (select from public.fm_action_history where kind = 'completed' and action_id = a)
+    or exists (select from public.fm_task_nodes where id = a and done_at is not null)
+    then raise exception 'タイマーが終わっただけで完了した'; end if;
+  if not exists (select from public.fm_action_history where kind = 'started' and action_id = a
       and load = 'heavy' and active_seconds = 840 and place_kind = 'home')
     then raise exception '休憩を除いた集中と場所の種類がない'; end if;
   insert into public.fm_focus_sessions(task_id, step_id, planned_minutes, started_at, completed)
