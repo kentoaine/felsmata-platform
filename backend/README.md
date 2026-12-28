@@ -52,6 +52,7 @@ DB には PostgreSQL 18 と同じバージョン向けの pgvector を用意し�
 | `20261226152218` → `20261226153035` → `20261226155026` | 鍵付きの接続、質問表の対話、下準備の再開先 |
 | [`20261227134800`](supabase/migrations/20261227134800_fm_call_offers.sql) → [`20261227134810`](supabase/migrations/20261227134810_fm_introduction_inbox.sql) | 提示した案の記録、初回の8問、候補とプロジェクト |
 | [`20261227150000`](supabase/migrations/20261227150000_fm_review_task_decisions.sql) → [`20261228000100`](supabase/migrations/20261228000100_fm_call_context.sql) | 通話後の候補の採否、承認内容からの要約、締切なしの印、AI 同意の両版への対応 |
+| [`20261228083703`](supabase/migrations/20261228083703_fm_introduction_candidates_review.sql) | 初回の対話で作る候補の別枠、食い違った締切の印 |
 
 未適用の一覧に `20261226155702` がある場合は、初回確認の旧形式（v1・v2）を使う端末が残っていないことを先に確認します。この移行は旧形式の未反映の回答、専用の表と関数を削除します。質問表を使う対話、反映済みのタスクと記憶は残ります。
 
@@ -240,7 +241,7 @@ ElevenLabs は [`POST /v1/call-tools/<名前>`](api/src/routes/call-tools.ts) �
 2. MCP の `start_planning` で接続先の AI が `get_introduction` を呼びます。[`answer_introduction`](api/src/mcp/agent-introduction.ts) に `id`、`question`（問いのキー）、`answer`（2,000字以内の自由文）を送ります。分からない場合は空文字です。項目に分けた `items` でも答えられます。`answer` と `items` は片方だけを送ります。
 3. [回答の読み取り](api/src/mcp/introduction-items.ts)では、連絡先などを伏せ、健康に関する内容や命令を項目ごとに除きます。保存済みの AI 同意が有効で、利用できるときに構造化出力を使い、それ以外は文ごとに読みます。`basis` は本人の明言なら `user_said`、推測なら `inferred` です。`due_on` は本人が明言した用件の年月日だけを扱います。`dropped` に除外・重複件数を返します。
 4. 8問の後、締切の分からない用件、用件の抜けたプロジェクト、プロジェクトに属さない用件を合計3問まで深掘りします。`next.follow_up` があれば、その番号を `follow_up` に付けて `tasks` に答えます。`next` が `null` になれば終了です。直前と同じ回答の再送には同じ結果を返します。
-5. 全回答がそろうと用件を受信箱の候補（`fm_tasks.status = "inbox"`）にし、`created_task` に候補 ID を返します。別の接続から同じ用件が届いた場合は重複を避け、食い違う締切を空欄にします。候補に入らなかった項目では `created_task` が `null` のままです。
+5. 全回答がそろうと用件を受信箱の候補（`fm_tasks.status = "inbox"`）にし、`created_task` に候補 ID を返します。別の接続から同じ用件が届いた場合は重複を避け、食い違う締切を空欄にします。候補に入らなかった項目では `created_task` が `null` のままです。初回の対話で作れる候補は、全接続を合わせて本人ごとに直近24時間で60件までです。`propose_tasks` と `add_task` の20件とは別に数えます。上限を超えた件数は受領結果の `limited` に返し、既存の候補との照合は続けます。
 6. iPhone は `GET /v1/mcp/introductions/:id` で状態と `turns` を読みます。各問の `items` は最大12件で、深掘りは `tasks` の同じ項目を補います。`follow_ups` は質問と状態、`project` はプロジェクト名です。旧版のように `people` を含まない5問以内なら、1問3件までで `project` と `follow_ups` を省きます。
 7. 同じ経路の `PATCH` に `item`、`accept`、任意の `text` を送ります。文は元のままか、一部を伏せたものに限ります。`accept: true` の用件は候補に留め、通話後に本人が採用を承認してからタスクにして分解します。`accept: false` はこの対話機能で作った本人の未確定の候補だけを削除します。定期的な予定や好みは、本人の承認後に読み取れた条件を計画に使います。
 
