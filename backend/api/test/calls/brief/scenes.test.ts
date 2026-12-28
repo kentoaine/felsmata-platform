@@ -63,14 +63,25 @@ it("日や小さい一歩を省いた空き時間の問い合わせと、先送�
   };
   const shapes = (items: { parameter_conditions: { path: string }[] }[] | undefined) =>
     items?.map(item => item.parameter_conditions.map(condition => condition.path).sort().join(","));
-  const [start, evening] = await Promise.all([mocked("start"), mocked("evening")]);
+  const [start, evening, after] = await Promise.all([mocked("start"), mocked("evening"), mocked("after")]);
   expect(shapes(start[ids.find_times])).toEqual([
     "day,smallStep,task", "day,smallStep,task", "smallStep,task", "day,task", "day,task", "task",
   ]);
+  expect(shapes(after[ids.find_times])?.[0]).toBe("after,task");
+  expect(after[ids.find_times]?.[0]?.mock_result).toMatch(/^\{"offers":\[\{[^}]*"spoken":"[^"]*18時から20分"/u);
   const changes = evening[ids.check_change];
   expect(changes?.map(item => item.parameter_conditions.find(condition => condition.path === "change")?.eval.expected_value))
     .toEqual(["stop_today", "postpone"]);
   expect(JSON.parse(changes?.[1]?.mock_result ?? "null")).toMatchObject({ fits: true });
+});
+
+it("夜の案は、締切までの見通しを同意を取る前に伝える", async () => {
+  const scene = scenes.find(item => item.id === "evening");
+  assert(scene);
+  const { brief } = (await generateScene(scene)).example;
+  const proposal = brief.steps.find(step => step.ask === "この時間で始めよか？");
+  expect(proposal?.say).toMatch(/明日7時45分から20分なら空いとるよ。この案なら締切までに収まる見込みやよ。$/u);
+  expect(brief.steps.filter(step => !step.ask).map(step => step.say)).toEqual(["決めたことは電話のあと、確認画面で見られるよ。"]);
 });
 
 it("候補の取りこぼしの確認と締めの問いを区別し、置き直し先は確認できた枠に限る", async () => {

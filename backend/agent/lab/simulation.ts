@@ -40,13 +40,17 @@ function mocksFor(scene: Scene, input: Awaited<ReturnType<typeof compileScene>>[
   if (subject && engine) {
     const task = subject.ref;
     const busy = scene.id === "after" ? [{ start: "2027-01-12T12:00:00+09:00", end: "2027-01-12T17:00:00+09:00" }] : [];
-    const times = (day: string, smallStep: boolean, period: string) => {
-      const request = toolRequest.parse({ name: "find_times", task, busy, day, smallStep, period });
+    const times = (day: string, smallStep: boolean, period: string, after?: string) => {
+      const request = toolRequest.parse({ name: "find_times", task, busy, day, smallStep, period, after });
       if (request.name !== "find_times") return [];
       const free = withCalendar(engine, 0, request.busy);
       return findTimes(material, free, subject, request, request.busy, new AbortController().signal).map(o => voiceOffer(o, task));
     };
     const small = scene.id === "start" || scene.id === "undated";
+    if (scene.id === "after") {
+      const after = "2027-01-12T18:00:00+09:00";
+      find_times.push(mock({ task, after }, { offers: times("today", false, "any", after) }));
+    }
     for (const smallStep of small ? [true, false] : [false]) {
       const match: Record<string, string> = smallStep ? { task, smallStep: "true" } : { task };
       for (const day of ["today", "tomorrow"]) {

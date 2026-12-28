@@ -148,11 +148,10 @@ function suggestion(offer: CallOffer, input: BriefInput, unknowns: Set<string>):
   return { say, ask: "この時間で始めよか？" };
 }
 
-function outlookStep(row?: Outlook): BriefStep {
-  if (!row || row.outlook === "unknown") return { say: "締切まで収まるかは未確認。必要なら check_change で確かめる。" };
+function outlookStep(row: Outlook): BriefStep | undefined {
+  if (row.outlook === "unknown") return { say: "締切まで収まるかは未確認。必要なら check_change で確かめる。" };
   if (row.outlook === "overdue") return { say: "締切を過ぎとるよ。", ask: "期限の相談はできそう？" };
   if (row.outlook === "short") return { say: "余裕をみると" + String(row.shortageMinutes) + "分足りん見込みやよ。", ask: "範囲を絞れそう？" };
-  return { say: "この案なら締切までに収まる見込みやよ。" };
 }
 
 function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: BriefTask[], offers: CallOffer[], unknowns: Set<string>): BriefStep[] {
@@ -174,9 +173,12 @@ function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: 
   const ask = progress[0] ?? (first ? "残りの置き先、いま決めとく？" : unrecorded.length ? "ほかに進んだ分、ある？" : undefined);
   const steps: BriefStep[] = [{ say: today, ask }];
   if (first) {
-    steps.push(suggestion(first, input, unknowns));
+    const offered = suggestion(first, input, unknowns);
     const row = plan?.decision.outlooks.find(o => o.taskId === first.taskId);
-    if (row && !open.find(task => task.id === first.taskId)?.noDeadlineConfirmed) steps.push(outlookStep(row));
+    const dated = row && !open.find(task => task.id === first.taskId)?.noDeadlineConfirmed ? row : undefined;
+    const concern = dated && outlookStep(dated);
+    steps.push(dated && !concern ? { ...offered, say: offered.say + "この案なら締切までに収まる見込みやよ。" } : offered);
+    if (concern) steps.push(concern);
   } else if (open.length) steps.push({ say: "明日以降の置き先はまだ決まっとらんよ。" });
   return [...steps, { say: closing }];
 }
