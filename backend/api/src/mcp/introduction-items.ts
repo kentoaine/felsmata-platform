@@ -5,7 +5,6 @@ import type { Env } from "../env";
 import { contextBasis, contextText } from "../memory/context-items";
 import { memoryKey } from "../memory/memory-matching";
 import { profileRow } from "../models";
-import { unclear } from "../planning/placement-rule";
 import { questionKey, readIntroduction, singleAnswer, type Extracted, type Question } from "./introduction-reading";
 import { externalText } from "./mcp-content";
 
@@ -64,21 +63,26 @@ function safeField(raw: string, displayName: string, limit: number) {
 }
 
 const explicitlySaid = /本人(?:が|は|から|の).{0,80}(?:明言|言っ|話し|伝え|発言|確認済|指定)|本人(?:が|は|の)?明(?:示|言)|本人談|明言済|会話で確認済|user_said/u;
-const tentative = /推測|推定|予想|見込|仮の|仮に|おそらく|不明|未定|未確認|未確定|目安|ごろ|頃|くらい|ではない|だろう|のはず|明言(?:なし|しない)|(?:明言し|言っ)てい?(?:ない|ません)|inferred|probably|maybe/iu;
+const tentative = /推測|推定|予想|見込|仮(?:の|に|定)|おそらく|不明|未定|未確認|未確定|目安|ごろ|頃|くらい|だろう|のはず|明言(?:なし|しない)|(?:明言し|言っ)てい?(?:ない|ません)|inferred|probably|maybe/iu;
+const uncertainDate = /多分|たぶん|かも|できれば|かな(?:[。、ぁあ…!]|と|$)|と思[うっ]|ならば|もし|[?？]|(?:じゃ|では)(?:な|ありません)|とは限ら|そうだ|らしい|なら可能|延期の予定/u;
+const otherTiming = /^(?:進捗|進み具合|着手|開始)(?:日)?[はが:]/u;
+const superseded = /^[」』]?(?:だったが|でしたが|から(?:変更|延期|延長|前倒し|\d)|を(?:変更|延期|撤回)|→)/u;
 const dateWords = /(?<!\d)(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?(?!\d)/gu;
 const beforeDue = /(?:締め?切り?|期限|納期|due(?:on)?|deadline)(?:日)?[はがを:「『]*$/iu;
 const afterDue = /^[」』]?(?:まで|必着|[がはをのに]?(?:締め?切り?|期限|納期))/u;
 const dateReply = /^(?:本人(?:が|は|から))?[「『]?#(?:[」』])?(?:です|だ|と(?:明言し?|言っ|話し|伝え)(?:た|ていた|ている|ていました|ています|ました)?)?$/u;
 
 function explicitDeadline(text: string, followUpTask: boolean, expected?: string | null) {
-  const value = text.normalize("NFKC").replace(/\s+/gu, "").replace(/(?:進捗|進み具合)[は:](?:不明|未定|未確認)/gu, "");
-  if (unclear.test(value) || tentative.test(value)) return;
+  const value = text.normalize("NFKC").replace(/\s+/gu, "").split(/[、,]/u)
+    .filter(part => !otherTiming.test(part) || /締め?切り?|期限|納期|due|deadline/iu.test(part)).join("、");
+  if (uncertainDate.test(value) || tentative.test(value)) return;
   const dates = new Set<string>();
   for (const match of value.matchAll(dateWords)) {
     const [raw, year, month, day] = match;
     if (!year || !month || !day) continue;
     const before = value.slice(0, match.index);
     const after = value.slice(match.index + raw.length);
+    if (superseded.test(after)) continue;
     if (!beforeDue.test(before) && !afterDue.test(after) && !(followUpTask && dateReply.test(before + "#" + after))) continue;
     const date = dueDate.safeParse([year, month.padStart(2, "0"), day.padStart(2, "0")].join("-")).data;
     if (date && (expected === undefined || date === expected)) dates.add(date);
@@ -101,7 +105,7 @@ function localItem(key: Question, line: string, sourceLine: number, basis: Basis
     const task = line.slice(prefix?.[0].length ?? 0).trim();
     evidence = /[、,（(\s](?:進捗|進み具合)[は:：]?([^、,（）()]+)/u.exec(task)?.[1]?.trim();
     text = info.task ?? task
-      .replace(/[、,（(\s]+(?:締め?切り?|期限|納期|進捗|進み具合|\bdue\b|deadline).*$/iu, "")
+      .replace(/[、,（(\s]+(?:締め?切り?|期限|納期|進捗|進み具合|(?:着手|開始)(?:日)?[はが:：]|\bdue\b|deadline).*$/iu, "")
       .replace(/^\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?までに/u, "").trim();
   }
   return {

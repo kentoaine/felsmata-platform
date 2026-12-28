@@ -356,6 +356,8 @@ it.each([
 it.each([
   ["2028-03-04", { basis: "inferred" }], ["推測では2028年3月4日", {}], ["本人は2028年3月4日とは言っていない", {}],
   ["本人は2028年3月4日に着手したと言っていた", user], ["2028-02-30", {}], ["2028-03-04かもしれない", {}],
+  ["期限は2028年3月4日ではありません", user], ["締切は2028-03-04というわけではありません", {}],
+  ["締切は2028-03-04だと仮定", {}],
   ["## 推測\n- 2028-03-04", {}], ["2028-03-04？", {}],
 ] as const)("締切の深掘りでも推測、否定、着手日、不正な日付を採用しない %#", async (text, extra) => {
   const { answer, writes } = conversation({ ...prepared, task: "図面を整える" });
@@ -387,6 +389,26 @@ it("読み取った根拠と原文の締切を照合し、着手日や推測を�
     { ...user, text: "下書きを出す", masked: false },
     { ...user, text: "印刷する", masked: false },
     { basis: "inferred", text: "会場を押さえる", masked: false },
+  ]);
+});
+
+it("題名の序数や着手時期の目安があっても明言された締切を残し、変更前の日付は使わない", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("tasks", [
+    "第1章の見直し、締切は2028-03-04",
+    "原稿を直す、着手は2028-03-01ごろ、期限は2028-03-04",
+    "図面を出す、期限は2028-03-04だったが2028-03-05に変更",
+    "見本を印刷する、締切は2028-03-04から延期",
+    "表紙を描く、たぶん、締切は2028-03-04",
+    "掲示する、締切は2028-03-04じゃない",
+  ].join("\n"), user);
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "第1章の見直し", due_on: "2028-03-04", masked: false },
+    { ...user, text: "原稿を直す", due_on: "2028-03-04", masked: false },
+    { ...user, text: "図面を出す", masked: false },
+    { ...user, text: "見本を印刷する", masked: false },
+    { ...user, text: "表紙を描く、たぶん", masked: false },
+    { ...user, text: "掲示する", masked: false },
   ]);
 });
 
