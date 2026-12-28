@@ -12,6 +12,7 @@ import { placementProposal } from "../../planning/placement-rule";
 import { missedLabel, type MissedCall } from "../scheduling/ring-history";
 import { taskActions } from "../../tasks/task-actions";
 import { taskKindsForExtraction, taskWeightsText } from "../../tasks/task-kind-text";
+import { spokenWork, worksPrompt } from "./spoken-works";
 
 export const MAX_EXTRACTED_ITEMS = 20;
 
@@ -71,6 +72,8 @@ export const withMissedAnswer = extraction.extend({
   missedAnswer: missedAnswer.nullable().describe("通話の目標で聞いた前の電話に出られなかった理由を本人が話したときだけ。ほかはnull"),
 });
 
+export const spokenWorks = spokenWork.array().max(MAX_EXTRACTED_ITEMS).describe("作業ごとに、本人が話した終わりの形、手順、プロジェクト。無ければ []");
+
 export function extractionPrompt(input: {
   evening: boolean;
   missed?: MissedCall;
@@ -83,6 +86,7 @@ export function extractionPrompt(input: {
   weights: CurrentWeight[];
   confirmed: z.infer<typeof confirmedItem>[];
   noted: NotedItem[];
+  works?: { candidates: { id: string; title: string }[]; projects: string[] };
 }): string {
   const tasks = input.open.map(task => {
     const actions = taskActions(task);
@@ -91,14 +95,16 @@ export function extractionPrompt(input: {
   });
   return [
     "通話の記録から、本人があとで確認して反映するものを取り出す。",
-    "本人の依頼と明言した事実だけを取り出す。相槌・沈黙・断り・撤回・言いかけや相手の案を合意にしない。既知の内容や変更のない項目は出さない。",
+    "本人の依頼と明言した事実だけを取り出す。沈黙・断り・撤回・言いかけは取り出さない。既知の内容や変更のない項目は出さない。",
+    "相手だけが背景として話した本人の役割、所属、人、道具、予定の名前は、summary と memory に入れない。本人が自分の言葉で話したことだけを使う。",
+    "相手が出した開始の案に本人が「うん」などと答えた合意は、案の記録と別に照合して残す。ここでは startAt に入れず、summary にも決定として書かない。本人の返事を否定や未定とも書かない。",
     "既存の作業の途中経過（例「原稿は半分書いた」）は別に確認するので、task、plan、memory、要約に重ねて入れない。本人が別に依頼した締切変更や新しい作業は残す。",
     "既存タスクは締切だけの変更でも plan 1件にまとめる。対象が1件に決まれば一覧の id を taskId に、題名を title にそのまま写す。変更後の締切は dueAt。既存の作業を task にも出さない。対象が不明なら推測で選ばず taskId を null にする。",
     "新しいやることは日時がなくても task 1件にまとめる。ゴールは goal、本人が指定した開始日時だけをその task 自身の startAt に入れる。taskId と oneOff は null。別の plan を作らない。",
     "task と plan の dueAt は本人が決めた締切だけ。開始の指定とは別に扱う。「明日やる」「午後にやりたい」は両方 null。「明日まで」は締切だけ。予定やメモから空き枠や締切を推測しない。割り当ての変更や連絡を実行したと書かない。",
     "同じ文で開始と締切を指定したら、同じ作業の startAt と dueAt に分ける。別の作業や予定の終了は使わない。訂正は最後に明言した内容だけ。時刻を断ったらその欄だけ null、作業を撤回したらメモに残っていても項目ごと除く。",
-    "通話中のメモが新規の task とその締切・開始の plan に分かれていても同じ task にまとめ、notedIndex は task の番号にする。例「図版を作る。明日10時からやる」なら task「図版を作る」に明日10時の startAt。提案だけ、辞退、撤回、日付だけなら開始は null。",
-    "その日だけの約束・外出・実験・やりたいことは、本人が日と開始を明言した場合だけplanにして、startAtとoneOffに根拠の行番号と終了日時（言っていなければnull）を入れる。午後だけなら12時開始。題名は本人の発言から日時を除いた短い連続する語を使う。",
+    "通話中のメモが新規の task とその締切・開始の plan に分かれていても同じ task にまとめ、notedIndex は task の番号にする。例「図版を作る。明日10時からやる」なら task「図版を作る」に明日10時の startAt。相手の提案への返事だけ、辞退、撤回、日付だけなら開始は null。",
+    "その日だけの約束・外出・実験・やりたいことは、本人が開始を明言した場合だけplanにして、startAtとoneOffに根拠の行番号と終了日時（言っていなければnull）を入れる。午後だけなら12時開始。日を言わなければ、直前に相手が聞いた日、無ければ今日とする。「13時から17時はバイト」は今日の予定で、作業を始める時刻の話は予定にしない。題名は本人の発言から日時を除いた短い連続する語を使う。",
     "既存タスク、繰り返し、提案、仮定、辞退、撤回、体調の話を単発の予定にしない。単発の予定はtaskId・actionCount・区分・ゴール・締切をnull、lastingをfalseにし、summaryや他の項目、記憶には一切書かない。",
     "休息は本人が開始時刻に合意した場合だけ、題名「休息」の plan に startAt と restMinutes を入れ、taskId は null にする。提案だけ・断ったものは出さない。休息と体調の理由は summary や memory に書かない。",
     "前の電話に出られなかった理由とその曜日だけの電話の希望時刻は、summary、items、callRule、作業を見送った理由に入れない。",
@@ -136,6 +142,7 @@ export function extractionPrompt(input: {
     `いまある区分: ${input.categories.join("、") || "なし"}`,
     `いまあるタスク（1行に1件）:\n${tasks.join("\n") || "なし"}`,
     `すでに覚えていること memories: ${JSON.stringify(input.lasting)}`,
+    ...(input.works ? worksPrompt(input.works.candidates, input.works.projects) : []),
     `類型の一覧（kind=ラベル 工程: key=名前）:\n${taskKindsForExtraction()}`,
     `いまの進め方（kind/工程の key=変更）: ${taskWeightsText(input.weights, true) || "まだない"}`,
     `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${input.confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,

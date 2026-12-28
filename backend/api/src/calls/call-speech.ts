@@ -26,9 +26,11 @@ export function settledReply<T>(lines: string[], read: (speech: string) => T | n
   return answer;
 }
 
+/** nods は、本人の発話が「うん」「お願い」のような短い返事だけだったこと。 */
 export function callSpeech(lines: string[]) {
   if (!lines.some(line => /^(?:本人|キャラクター):/u.test(compact(line)))) return;
   const replies = lines.map(callerReply).filter((reply): reply is string => !!reply);
   const hasContent = replies.some(reply => !refusal.test(reply) && !cancellationOnly.test(reply));
-  return { replies, hasContent, revised: replies.some(reply => withdrawn.test(reply)) };
+  const nods = !replies.length && lines.some(line => /^本人:.*[\p{L}\p{N}]/u.test(compact(line)));
+  return { replies, hasContent, nods, revised: replies.some(reply => withdrawn.test(reply)) };
 }

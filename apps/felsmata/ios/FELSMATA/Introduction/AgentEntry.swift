@@ -117,8 +117,12 @@ struct AgentHandoff {
         {"jsonrpc":"2.0","id":1,"method":"tools/list"}
         次に問いを取得します。
         {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_introduction"}}
-        result.structuredContent の rules に従い、知っていることだけで答えます。下の ID と KEY を返された id と question.key に、TEXT を 120 字までの一文に置き換えます。items は 0〜3 件で、basis は私が言ったことなら user_said、推測なら inferred です。分からなければ items を空の配列にします。
-        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"answer_introduction","arguments":{"id":"ID","question":"KEY","items":[{"text":"TEXT","basis":"user_said"}]}}}
+        \(reread(for: .dot))result.structuredContent の rules に従い、知っていることだけで答えます。
+        問いは 8 問で、答えの抜けに応じて深掘りが最大 3 問続きます。どの問いも飛ばさず、同じ深さで答えます。
+        下の ID と KEY を返された id と question.key に、ANSWER を答えの文章に置き換えます。文章は 1 問 2,000 字までで、箇条書きでも構いません。私が言ったことには「本人の明言」、推測には「推測」と添えて区別します。分からなければ空の文字列にします。
+        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"answer_introduction","arguments":{"id":"ID","question":"KEY","answer":"ANSWER"}}}
+        問いに follow_up があれば深掘りです。次の 1 を同じ番号に置き換えて答えます。
+        {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"answer_introduction","arguments":{"id":"ID","question":"KEY","follow_up":1,"answer":"ANSWER"}}}
         同じ対話の id と next.key で一問ずつ、next が null になるまで続けてください。各 POST の外側の id は増やし、inactive なら終了してください。
         """
     }
@@ -128,11 +132,15 @@ struct AgentHandoff {
         return add + "FELSTUNING と対話して。get_introduction の rules に従い、answer_introduction で next が null まで答えて。"
     }
 
-    /// 記憶の場所まで書かないと、AI は手元の指示書だけを見て、タスクや予定を答えない。
     static func request(for entry: AgentKind, first: Bool) -> String {
+        "\(first ? "FELSTUNING とつながりました。初回の対話" : "FELSTUNING の対話")を始めてください。\(reread(for: entry))"
+    }
+
+    /// 記憶の場所まで書かないと、AI は手元の指示書だけを見て、タスクや予定を答えない。
+    private static func reread(for entry: AgentKind) -> String {
         let memory = entry == .claudeCode ? "あなたの記憶（~/.claude/projects 以下の各フォルダの memory/MEMORY.md）"
             : "あなたの記憶やメモ、最近の作業の記録"
-        return "\(first ? "FELSTUNING とつながりました。初回の対話" : "FELSTUNING の対話")を始めてください。答える前に、\(memory)を読み直して構いません。"
+        return "答える前に、\(memory)を読み直して構いません。"
     }
 
     /// claude.ai のコネクタを足す画面。名前と URL が入った状態で開く。

@@ -4,7 +4,7 @@ extension ProfileDTO {
     private var introductionKey: String { "aiIntroduction.\(AIConsent.currentVersion).\(userId.uuidString)" }
 
     var needsAIIntroduction: Bool {
-        !allowsAdditionalAI && !UserDefaults.standard.bool(forKey: introductionKey)
+        !allowsCallSharing && !UserDefaults.standard.bool(forKey: introductionKey)
     }
 
     func markAIIntroductionSeen() {
@@ -12,15 +12,61 @@ extension ProfileDTO {
     }
 }
 
+/// 通話を始めるときに、何がどこへ渡るか。文は `SettingsCopy.callSharing` に書く。
+private struct CallSharingFigure: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
+        VStack(alignment: .leading, spacing: 14) {
+            layout {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("あなたのこと", systemImage: "person.text.rectangle")
+                    Label("予定の題名", systemImage: "calendar")
+                }
+                Image(systemName: large ? "arrow.down" : "arrow.right").foregroundStyle(Theme.text2)
+                Label("通話のAI", systemImage: "waveform").foregroundStyle(Theme.action)
+            }
+            .font(.headline)
+            Label("サーバーに残さない", systemImage: "externaldrive.badge.xmark")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
+        }
+        .padding(.vertical, 6)
+        .accessibilityHidden(true)
+    }
+}
+
 struct AIConsentSettings: View {
+    enum Presentation {
+        case pushed
+        /// シートでは閉じるボタンを出す。続ける通話があれば、その場で始められる。
+        case sheet(startCall: (() -> Void)?)
+    }
+
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    var firstCall: (() -> Void)?
+    var presentation = Presentation.pushed
     @State private var saving = false
     @State private var failed = false
 
     var body: some View {
         SettingsPage(title: "AI の利用") {
+            Section("同意すると、通話のAIに渡すもの") {
+                if store.profile?.hasOutdatedAIConsent == true {
+                    Label(SettingsCopy.consentChanged, systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("ai-consent-changed")
+                }
+                CallSharingFigure()
+                Text(SettingsCopy.callSharing).font(.subheadline).foregroundStyle(Theme.text2)
+                if store.profile?.hasOutdatedAIConsent == true {
+                    PrimaryButton("同意する", symbol: "checkmark") { save(true) }
+                        .dimmedWhenDisabled(saving)
+                        .accessibilityIdentifier("ai-consent-again")
+                    status
+                }
+            }
+            .listRowBackground(Theme.surface2)
             Section("通話とタスク") {
                 service("ElevenLabs", "waveform", SettingsCopy.elevenLabs)
                 service("OpenAI", "checklist", SettingsCopy.openAI)
@@ -37,8 +83,7 @@ struct AIConsentSettings: View {
                     get: { store.profile?.allowsAdditionalAI == true }, set: save))
                     .tint(Theme.fill)
                     .disabled(saving || store.profile == nil)
-                if saving { ProgressView("保存中") }
-                if failed { Text("変更を確認できません。もう一度お試しください。").foregroundStyle(Theme.text2) }
+                status
             } header: {
                 Text("同意すると追加で送る情報")
             } footer: {
@@ -49,19 +94,26 @@ struct AIConsentSettings: View {
         .onAppear { store.profile?.markAIIntroductionSeen() }
         .interactiveDismissDisabled(saving)
         .toolbar {
-            if let firstCall {
+            if case .sheet(let startCall) = presentation {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("閉じる") { dismiss() }.disabled(saving)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("電話で話す") {
-                        firstCall()
-                        dismiss()
+                if let startCall {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("電話で話す") {
+                            startCall()
+                            dismiss()
+                        }
+                        .disabled(saving)
                     }
-                    .disabled(saving)
                 }
             }
         }
+    }
+
+    @ViewBuilder private var status: some View {
+        if saving { ProgressView("保存中") }
+        if failed { Text("変更を確認できません。もう一度お試しください。").foregroundStyle(Theme.text2) }
     }
 
     private func service(_ name: String, _ icon: String, _ detail: String) -> some View {
@@ -79,14 +131,17 @@ struct AIConsentSettings: View {
         guard !saving else { return }
         saving = true
         failed = false
+        let confirming = store.profile?.hasOutdatedAIConsent == true
         Task {
             defer { saving = false }
             do {
                 try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: enabled)))
-                failed = store.profile?.allowsAdditionalAI != enabled
+                failed = (enabled ? store.profile?.allowsCallSharing : store.profile?.allowsAdditionalAI) != enabled
             } catch {
                 failed = true
             }
+            // 確かめ直すためだけに出したシートは、答えたら閉じる。
+            if confirming, !failed, case .sheet(startCall: nil) = presentation { dismiss() }
         }
     }
 }

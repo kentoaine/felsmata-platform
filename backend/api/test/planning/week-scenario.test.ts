@@ -242,7 +242,7 @@ describe.sequential("金曜17時締切のレポートを相談して進める一
     expect(tomorrow.actionId).toBe(tonight.actionId);
     const { callId, callBrainToken, variables } = await api.startCall(night, { kind: "evening" });
     expect(variables.verified_plan_summary).toMatch(/今日.*本文の引用を確認する.*1件.*完了.*0件.*残り.*3件.*明日以降/u);
-    expect(variables.opening_line).toContain(variables.verified_plan_summary);
+    expect(variables.opening_line).toMatch(/今日の予定1件.*完了の記録は0件.*本文の引用を確認する.*どこまで進んだ？$/u);
     const { say, transcript } = api.conversation(callBrainToken, variables.opening_line);
     const unsafe = await say("ほかに案はある？", () => modelTool("propose", { candidateId: crypto.randomUUID() }),
       () => modelText("今夜23時57分から891分やれば間に合うよ。"));
@@ -329,7 +329,7 @@ describe.sequential("金曜17時締切のレポートを相談して進める一
     const deviceId = crypto.randomUUID();
     await api.send("PUT", "/devices/voip", { token, deviceId }, 204);
     await api.send("PUT", "/devices/push", { token: "cd".repeat(32) }, 204);
-    const wait = 5 * 60_000;
+    const wait = 15 * 60_000;
     const rings = () => api.sent.filter(r => r.push === "voip");
     const scheduled = await api.sync(plan, deviceId);
     expect(scheduled).toEqual([first.at + wait, second.at + wait, last.at + wait]);

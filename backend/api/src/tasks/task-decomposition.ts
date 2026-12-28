@@ -247,7 +247,8 @@ export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, re
     return true;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) throw error;
-    const corrected = request.assumptions && task.brief ? { ...task.brief, assumptions: request.assumptions } : undefined;
+    const corrected = request.assumptions
+      && { ...(task.brief ?? { statement: task.title, deliverable: task.title }), assumptions: request.assumptions };
     await markDecomposition(db, task, true, corrected);
     return false;
   }

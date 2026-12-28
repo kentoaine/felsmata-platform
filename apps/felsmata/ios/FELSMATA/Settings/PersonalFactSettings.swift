@@ -23,7 +23,7 @@ struct PersonalFactSettings: View {
                 }
                 if failed { Text("変更できませんでした。もう一度お試しください。").foregroundStyle(Theme.text2) }
             } footer: {
-                Text("AIとの対話で、あなたが選んだことです。この一覧は、このiPhoneの中だけにあります。左にスワイプで消せます。「やること」はタスクに、「毎週の予定」と「進め方」の時間帯は計画にも入っています。")
+                Text(SettingsCopy.personalFacts)
             }
             .listRowBackground(Theme.surface2)
         }
@@ -67,6 +67,7 @@ extension Introduction.Question {
         switch self {
         case .role: "ふだんのこと"
         case .projects: "進めていること"
+        case .people: "関わる人"
         case .tasks: "やること"
         case .routine: "毎週の予定"
         case .rhythm: "進め方"
@@ -79,6 +80,7 @@ extension Introduction.Question {
         switch self {
         case .role: "person"
         case .projects: "square.stack.3d.up"
+        case .people: "person.2"
         case .tasks: "checklist"
         case .routine: "calendar"
         case .rhythm: "clock"

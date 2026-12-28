@@ -6,8 +6,8 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let request = response.notification.request
         let action = response.actionIdentifier
         if request.trigger is UNPushNotificationTrigger,
-           let kind = CallAlert.kind(userInfo: request.content.userInfo, action: action) {
-            await model.readyStore()?.startCall(kind)
+           let alert = CallAlert(userInfo: request.content.userInfo, action: action) {
+            await model.readyStore()?.startCall(alert.kind, about: alert.subject)
             return
         }
         if let prompt = PlaceSuggestion(request: request) {
@@ -35,7 +35,14 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        notification.request.content.foregroundPresentation
+    }
+}
+
+extension UNNotificationContent {
+    /// 最初の通話へ誘う通知は、アプリを開いている間は出さない。同じ入口が画面にある。
+    var foregroundPresentation: UNNotificationPresentationOptions {
+        userInfo["callKind"] as? String == CallKind.intake.rawValue ? [] : [.banner, .sound]
     }
 }
 

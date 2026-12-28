@@ -161,19 +161,20 @@ struct IntroductionTalkTests {
         #expect(try store.memory.facts().isEmpty)
     }
 
-    @Test func asksOnlyForMissingSlotsAndAtMostFive() async throws {
+    @Test func asksEveryAgentTheSameEightQuestionsEvenAfterAnotherAnswered() async throws {
         let fixture = try TalkFixture()
         let store = fixture.store()
         let talk = IntroductionTalk(store: store)
         await talk.connect(.codex)
-        for question in [Introduction.Question.role, .tasks, .rhythm] { await fixture.server.answer(question, ["\(question.rawValue)の答え"]) }
+        for question in [Introduction.Question.role, .people, .rhythm] { await fixture.server.answer(question, ["\(question.rawValue)の答え"]) }
         await talk.refresh()
         talk.answer(talk.introduction?.pending ?? [], accept: true)
         await talk.waitForChoices()
+        #expect(try store.memory.facts().map(\.question) == [.role, .people, .rhythm])
         await talk.close()
-        await talk.connect(.codex)
+        await talk.connect(.claude)
         let started: [Started] = try decoded(await fixture.server.bodies("POST", "/introductions"))
-        #expect(started.map(\.questions) == [[.role, .projects, .tasks, .routine, .rhythm], [.projects, .routine, .blockers, .tools]])
+        #expect(started.map(\.questions) == Array(repeating: [.role, .projects, .people, .tasks, .routine, .rhythm, .blockers, .tools], count: 2))
         #expect(started.allSatisfy { $0.followUp == nil })
     }
 
@@ -254,7 +255,7 @@ struct IntroductionTalkTests {
         #expect(try fixture.database.introductionProgress() == nil)
     }
 
-    @Test func asksAConnectedAgentForMissingSlotsOnceADay() async throws {
+    @Test func asksAConnectedAgentOnceADayUntilItHasAnsweredEverything() async throws {
         let name = "talk.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -262,17 +263,27 @@ struct IntroductionTalkTests {
         let store = fixture.store()
         let now = Date.now
         let talk = IntroductionTalk(store: store, defaults: defaults)
-        await talk.askMissing(now: now)
+        await talk.askUnheard(now: now)
         #expect(talk.canChoose && talk.unanswered == 0)
         #expect(!IntroductionTalk(store: store, defaults: defaults).reopens())
         await talk.close()
-        await talk.askMissing(now: now.addingTimeInterval(3600))
+        await talk.askUnheard(now: now.addingTimeInterval(3600))
         #expect(talk.stage == .choosing)
-        await talk.askMissing(now: now.addingTimeInterval(IntroductionTalk.followUpInterval))
+        await talk.askUnheard(now: now.addingTimeInterval(IntroductionTalk.followUpInterval))
         let started: [Started] = try decoded(await fixture.server.bodies("POST", "/introductions"))
         #expect(started.map(\.followUp) == [true, true])
+        #expect(started.allSatisfy { $0.questions == Introduction.Question.allCases })
         await fixture.server.answer(.role, ["研究をしている"])
         await talk.refresh()
         #expect(!talk.canChoose && talk.unanswered == 1)
+
+        for question in Introduction.Question.allCases.dropFirst() {
+            await fixture.server.answer(question, [], then: question == .tools ? .review : .talking)
+        }
+        await talk.refresh()
+        await talk.close()
+        await talk.askUnheard(now: now.addingTimeInterval(IntroductionTalk.followUpInterval * 2))
+        #expect(talk.stage == .choosing)
+        #expect(await fixture.server.bodies("POST", "/introductions").count == 2)
     }
 }

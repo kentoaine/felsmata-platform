@@ -24,7 +24,7 @@ struct CallStartInputTests {
         let topics = Store.memoryTopics(tasks: tasks, planDate: "2026-12-07", events: events, now: now)
         #expect(topics == ["今日の計画", "着手の約束", "締切間近", "終了した予定", "境界をまたぐ予定"])
         #expect(Store.memoryTopics(tasks: tasks, planDate: "2026-12-07", events: [], now: boundary) == ["明日の締切", "明日の約束"])
-        let kinds: [CallKind] = [.morning, .evening, .checkin, .nudge, .manual]
+        let kinds: [CallKind] = [.morning, .evening, .checkin, .nudge, .manual, .intake]
         #expect(Set(kinds.map(\.memoryQuery)).count == kinds.count)
     }
 
@@ -44,7 +44,7 @@ struct CallStartInputTests {
         #expect(call.localMemories.suffix(6).allSatisfy { $0.hasPrefix("版画実習の教材") })
         #expect(call.localMemories.allSatisfy { $0.utf16.count <= 300 })
         let encoded = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(call)) as? [String: Any])
-        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories", "rest", "supportsCallBrain", "capacity"])
+        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories", "rest", "supportsCallBrain", "supportsTaskDecisions", "capacity"])
         #expect(encoded["capacity"] as? [String: Int] == ["version": 1])
         #expect(encoded["supportsCallBrain"] as? Bool == true)
         #expect(encoded["localMemories"] as? [String] == call.localMemories)
@@ -60,9 +60,17 @@ struct CallStartInputTests {
 
         #expect(Set(planBody.keys).isSubset(of: Set(callBody.keys)))
         #expect(planBody.keys.contains("meals") && planBody.keys.contains("prepMinutes"))
-        #expect(Set(callBody.keys).subtracting(planBody.keys) == ["kind", "localMemories", "supportsCallBrain"])
+        #expect(Set(callBody.keys).subtracting(planBody.keys) == ["kind", "localMemories", "supportsCallBrain", "supportsTaskDecisions"])
         #expect(callBody["kind"] as? String == "manual")
         #expect(callBody["prepMinutes"] as? Int == 30)
+    }
+
+    @Test(arguments: [CallKind.morning, .evening, .checkin, .nudge, .manual, .intake])
+    func everyKindOfCallSaysTheReviewCanDecideCandidates(kind: CallKind) throws {
+        let input = CallStartInput(kind: kind, day: DayInput(now: .now, events: []), localMemories: [])
+        let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
+        #expect(body["kind"] as? String == kind.rawValue)
+        #expect(body["supportsTaskDecisions"] as? Bool == true)
     }
 
     @MainActor @Test func onlyUpcomingTaskOnlyRulesReachCallMemoryAsTimes() throws {
@@ -134,7 +142,7 @@ struct CallStartInputTests {
         #expect(!store.replies.answerFailed && store.question == nil)
     }
 
-    @MainActor @Test func planAndCallsKeepCalendarTitlesOnDeviceAcrossConsentChanges() async throws {
+    @MainActor @Test func onlyConsentedCallsCarryCalendarTitlesAndThePlanNeverDoes() async throws {
         let now = try #require(Timestamp.parse("2026-12-15T13:00:00+09:00"))
         let tomorrow = try #require(LifeBlockSchedule.planWindow(now: now)).upperBound
         let calendar = [
@@ -142,6 +150,7 @@ struct CallStartInputTests {
             BusyInterval(start: now, end: now.addingTimeInterval(600), title: "端末だけの時間帯", noTaskOnly: true),
             BusyInterval(start: tomorrow, end: tomorrow.addingTimeInterval(3600), title: "翌日の予定"),
         ]
+        let titles = [["start": Timestamp.format(now), "title": calendar[0].title], ["start": Timestamp.format(tomorrow), "title": calendar[2].title]]
         let sample = try #require(SampleData.store(server: SampleServer(now: now)))
         var sources = sample.sources
         var authorized = true
@@ -154,11 +163,11 @@ struct CallStartInputTests {
         try MemoryIndex(database: store.database, embedder: BigramEmbedder()).remember([memory], at: now)
         await store.calendarChanged(now: now)
 
-        func check(_ input: some Encodable) throws {
-            let data = try APIClient.encoder.encode(input)
-            let json = String(decoding: data, as: UTF8.self)
-            for event in calendar { #expect(!json.contains(event.title)) }
-            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        func check(_ input: some Encodable, sends expected: [[String: String]]? = nil) throws {
+            var body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
+            #expect(body.removeValue(forKey: "eventTitles") as? [[String: String]] == expected)
+            let rest = String(decoding: try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes), as: UTF8.self)
+            for event in calendar { #expect(!rest.contains(event.title)) }
             let events = try #require(body["events"] as? [[String: Any]])
             #expect(events.allSatisfy { $0["title"] == nil })
             #expect(events.first?["start"] as? String == Timestamp.format(now))
@@ -171,17 +180,19 @@ struct CallStartInputTests {
         }
         func call() -> CallStartInput { store.callStartInput(kind: .manual, now: now) }
         try check(call())
-        store.profile?.aiConsentVersion = "ai-v1"
-        store.profile?.aiConsentAt = Timestamp.format(now)
-        try check(call())
+        for previous in ["ai-v1", "ai-v2"] {
+            store.profile?.aiConsentVersion = previous
+            store.profile?.aiConsentAt = Timestamp.format(now)
+            try check(call())
+        }
 
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)), now: now)
         #expect(store.profile?.allowsAdditionalAI == true)
         #expect(store.events.first?.title == calendar[0].title)
         #expect(call().localMemories == [memory])
         try check(store.dayInput(now: now))
-        for kind in [CallKind.manual, .morning, .evening, .checkin, .nudge] {
-            try check(store.callStartInput(kind: kind, now: now))
+        for kind in [CallKind.manual, .morning, .evening, .checkin, .nudge, .intake] {
+            try check(store.callStartInput(kind: kind, now: now), sends: titles)
         }
 
         authorized = false
@@ -192,6 +203,7 @@ struct CallStartInputTests {
             #expect(future["calendarChecked"] as? Bool == false)
             #expect((future["busy"] as? [[String: Any]])?.isEmpty == true)
             #expect((body["events"] as? [[String: Any]])?.isEmpty == true)
+            #expect(body["eventTitles"] == nil)
             #expect(!String(decoding: data, as: UTF8.self).contains(Timestamp.format(calendar[2].end)))
         }
         try checkUnlinked(call())
@@ -201,7 +213,7 @@ struct CallStartInputTests {
         authorized = true
         #expect(store.dayInput(now: now).future?.calendarChecked == false)
         store.refreshFutureBusy(now: now)
-        try check(call())
+        try check(call(), sends: titles)
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: false)), now: now)
         try check(call())
     }
@@ -242,7 +254,7 @@ struct CallStartInputTests {
         #expect(encoded["omitCondition"] as? Bool == true)
         let request = store.callStartInput(kind: .manual, now: now)
         let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(request)) as? [String: Any])
-        #expect(Set(body.keys) == allowed.union(["kind", "localMemories", "supportsCallBrain"]))
+        #expect(Set(body.keys) == allowed.union(["kind", "localMemories", "supportsCallBrain", "supportsTaskDecisions"]))
         #expect(body["omitCondition"] as? Bool == true)
         for payload in [encoded, body] {
             let capacity = try #require(payload["capacity"] as? [String: Any])
@@ -258,7 +270,7 @@ struct CallStartInputTests {
         for bytes in try [APIClient.encoder.encode(day), APIClient.encoder.encode(call)] {
             let object = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
             #expect(object["offerRest"] as? Bool == true)
-            #expect(Set(object.keys).isSubset(of: ["now", "kind", "events", "offerRest", "localMemories", "supportsCallBrain"]))
+            #expect(Set(object.keys).isSubset(of: ["now", "kind", "events", "offerRest", "localMemories", "supportsCallBrain", "supportsTaskDecisions"]))
             let events = try #require(object["events"] as? [[String: String]])
             #expect(events.count == 1 && Set(events[0].keys) == ["start", "end"])
         }

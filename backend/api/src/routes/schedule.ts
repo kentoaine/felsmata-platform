@@ -5,10 +5,11 @@ import { syncAgreedStarts } from "../planning/agreed-starts";
 import type { AppEnv } from "../auth";
 import { profileRow } from "../models";
 import { nextStep } from "../calls/scheduling/ring-decision";
-import { callRulesInput } from "../calls/scheduling/schedule-input";
+import { callRulesInput, instant } from "../calls/scheduling/schedule-input";
 import { schedulerFor } from "../calls/scheduling/scheduler";
+import { loadAgreedPlan, syncTaskContact } from "../calls/scheduling/task-contact";
 import { hasAIConsent } from "../ai/ai-consent";
-import { allowsAutomaticCalls } from "../profile-data";
+import { callSettings } from "../profile-data";
 
 const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
 const device = zValidator("json", z.object({ token }));
@@ -17,6 +18,7 @@ const registration = zValidator("json", z.object({
 }));
 const notStarted = z.strictObject({
   actionId: z.uuid().toLowerCase(), reason: z.enum(Object.keys(nextStep) as (keyof typeof nextStep)[]).optional(),
+  until: instant.optional(),
 });
 const ringResponse = z.strictObject({ callId: z.uuid().toLowerCase(), response: z.enum(["answered", "declined", "missed"]) });
 
@@ -46,16 +48,20 @@ export const schedule = new Hono<AppEnv>()
         wake_minutes: true, ai_consent_version: true, ai_consent_at: true }).extend({ updated_at: z.iso.datetime({ offset: true }).optional() }));
     if (input.aiConsent) input.aiConsent = !!profile && hasAIConsent(profile);
     if (!input.aiConsent) delete input.place;
-    const ringForCalls = allowsAutomaticCalls(profile);
-    const ringUpdatedAt = profile?.updated_at ? Date.parse(profile.updated_at) : (ringForCalls ? 0 : checkedAt);
+    const { onboarded, ringForCalls } = callSettings(profile);
+    const ringUpdatedAt = profile?.updated_at ? Date.parse(profile.updated_at) : (onboarded && ringForCalls ? 0 : checkedAt);
     await scheduler.setRules({
       ...input,
-      ringForCalls, ringUpdatedAt,
+      agreedPlan: onboarded && !input.ladder?.plan ? await loadAgreedPlan(c.var.db, input.timeZone, checkedAt) : undefined,
+      onboarded, ringForCalls, ringUpdatedAt,
       morningCallAuto: profile?.morning_call_auto ?? true,
       eveningCallAuto: profile?.evening_call_auto ?? false,
       eveningMinutes: profile && input.eveningMinutes !== null ? profile.evening_call_minutes : input.eveningMinutes,
       wakeMinutes: profile?.wake_minutes,
     }, profile?.ai_consent_at ? Date.parse(profile.ai_consent_at) : undefined);
+    if (onboarded && (input.morningMinutes !== null || input.eveningMinutes !== null || input.ladder?.plan?.blocks.length)) {
+      await syncTaskContact(c.var.db, c.env, c.var.user.userId, { checkedAt });
+    }
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json({ calls: await scheduler.scheduled() });
   })
@@ -72,6 +78,11 @@ export const schedule = new Hono<AppEnv>()
     const next = await schedulerFor(c.env, c.var.user.userId).notStarted(input);
     if (!next) return c.json({ error: "action_not_found" }, 404);
     return c.json({ next });
+  })
+  .delete("/calls/not-started/:actionId", zValidator("param", notStarted.pick({ actionId: true })), async c => {
+    const { actionId } = c.req.valid("param");
+    const found = await schedulerFor(c.env, c.var.user.userId).cancelNotStarted(actionId);
+    return found ? c.body(null, 204) : c.json({ error: "action_not_found" }, 404);
   })
   .post("/calls/ring-response", zValidator("json", ringResponse), async c => {
     const { callId, response } = c.req.valid("json");

@@ -72,8 +72,11 @@ describe("鳴らす直前の判断", () => {
     expect(new Headers(init?.headers).get("apns-topic")).toBe("com.felsmata.app");
     expect(new Headers(init?.headers).get("apns-expiration")).toBe("0");
     if (typeof init?.body !== "string") throw new Error("missing_body");
+    const alert = evening
+      ? { title: "今日の振り返り", body: "電話で、残った作業を明日以降に置き直そう。" }
+      : { title: "今日の段取りを決めよう", body: "電話で、何をいつ始めるか相談しよう。" };
     expect(JSON.parse(init.body)).toEqual({
-      aps: { alert: { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" }, sound: "default" },
+      aps: { alert, sound: "default" },
       callKind: kind,
     });
     expect(jev).toHaveBeenCalledOnce();
@@ -288,7 +291,7 @@ describe("判断に使えない応答と送信中の変更", () => {
       await object.focusStarted(start + 59 * minute);
       return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
     });
-    await alarm(64);
+    await alarm(74);
     expect(apple).toHaveBeenCalledOnce();
     expect((await object.status()).last).toBeNull();
   });
@@ -296,7 +299,7 @@ describe("判断に使えない応答と送信中の変更", () => {
   it("旧端末の合意の電話を送り終えた後、同時刻の無音同期中に同じ予約を復活させない", async () => {
     const { object, alarm, apple, kinds } = await setup();
     await object.setRules(rules({ morningMinutes: 540 }));
-    const starts = [start + 30 * minute];
+    const starts = [start + 20 * minute];
     await object.setAgreed(starts);
     apple.mockImplementation(async (_, init) => {
       if (new Headers(init.headers).get("apns-push-type") === "background") await object.setAgreed(starts);
@@ -327,7 +330,7 @@ describe("判断に使えない応答と送信中の変更", () => {
         }
         return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
       });
-      const offset = kind === "nudge" ? 64 : 69;
+      const offset = kind === "nudge" ? 74 : 69;
       await alarm(offset);
       await alarm(offset + 1);
       if (change === "取り消し" || change === "着信停止") {
@@ -536,7 +539,7 @@ describe("判断に使えない応答と送信中の変更", () => {
     await object.setAgreed([morning]);
     await object.ringTest(60);
     await alarm();
-    await alarm(5);
+    await alarm(15);
     await alarm(80);
     expect(jev).not.toHaveBeenCalled();
     expect(kinds()).toEqual(["voip", "voip", "voip"]);
@@ -561,7 +564,7 @@ describe("判断に使えない応答と送信中の変更", () => {
   });
 });
 
-it.each(["切", "回答済み"])("着信の判断を待つ間に%sになったら通常通知も再試行も送らない", async why => {
+it.each(["切", "回答済み"])("問いだけの着信の判断を待つ間に%sになったら通常通知も再試行も送らない", async why => {
   const { object, alarm, jev, apple, alarmAt, syncAt } = await setup();
   jev.mockImplementationOnce(async () => {
     if (why === "切") await object.setRingForCalls(false, Date.now());
@@ -571,6 +574,21 @@ it.each(["切", "回答済み"])("着信の判断を待つ間に%sになった�
   await alarm();
   expect(apple).not.toHaveBeenCalled();
   expect(alarmAt()).toBe(syncAt());
+});
+
+it.each(["ring", "skip"] as const)("Jev の判断中に切に変えたら %s を破棄し、未完了の朝の通知を一度だけ送る", async choice => {
+  const { object, alarm, jev, apple, kinds } = await setup();
+  await object.setTaskContact(true, start);
+  jev.mockImplementationOnce(async () => {
+    await object.setRingForCalls(false, Date.now());
+    return Response.json(ringAnswer(choice));
+  });
+  await alarm();
+  await alarm(10);
+  expect(jev).toHaveBeenCalledOnce();
+  expect(kinds()).toEqual(["alert"]);
+  expect(apple.mock.calls[0]?.[1].body).toContain('"callKind":"morning"');
+  expect((await object.status()).last).toMatchObject({ decision: "notify", decisionSource: "default" });
 });
 
 it.each(["ring", "notify"] as const)("APNs の応答を待つ間に切ったら %s を別環境で再送しない", async decision => {

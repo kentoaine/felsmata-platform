@@ -67,6 +67,32 @@ it.each([true, false])("初回設定中は AI 同意と同期だけで着信し�
   expect(await object.scheduled()).toEqual([{ at: test, kind: "test" }]);
 });
 
+it.each([true, false])("初回設定中は未完了があり、端末が完了を申告しても自動送信はない（保存値 %s）", async ring_for_calls => {
+  const { send, object } = await profileRoutes({ onboarded_at: null, ring_for_calls });
+  await object.setDevice(token, "production");
+  await object.setDevice(token, "production", "push");
+  await object.setTaskContact(true, start);
+  expect(await send("PUT", "/v1/calls/schedule", { ...schedule, onboarded: true, ringForCalls: true })).toEqual({ calls: [] });
+  await object.setTaskContact(true, start + 1);
+  expect(await object.scheduled()).toEqual([]);
+  const pushes = apns(200);
+  for (const offset of [1, 815, 840]) {
+    vi.setSystemTime(start + offset * minute);
+    await object.alarm();
+  }
+  expect(pushes).not.toHaveBeenCalled();
+});
+
+it("初回設定中に追加した未完了は、電話を切のまま設定を終えてから朝夜を通知する", async () => {
+  const { send, object } = await profileRoutes({ onboarded_at: null, ring_for_calls: false });
+  await send("PUT", "/v1/calls/schedule", { ...schedule, wakeMinutesByWeekday: Array(7).fill(480) });
+  await object.setTaskContact(true, start);
+  expect(await object.scheduled()).toEqual([]);
+  vi.setSystemTime(start + minute);
+  await send("PUT", "/v1/me", { onboarded: true, ringForCalls: false });
+  expect((await object.scheduled()).map(row => row.kind)).toEqual(["morning", "evening"]);
+});
+
 it.each(["GET", "PUT"])("旧既定で入のまま再開しても、%s /me で以前の自動予約だけを取り消す", async method => {
   const { object, send } = await profileRoutes({ onboarded_at: null, ring_for_calls: true });
   await object.setRules(automatic);
@@ -83,6 +109,56 @@ it("許可の保存だけでは完了前に自動着信しない", async () => {
     profile: { onboarded_at: null, ring_for_calls: false },
   });
   expect(await object.scheduled()).toEqual([]);
+});
+
+it("旧形式の着信許可があれば、合意した開始を予約する", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const { object } = await schedulerWithQuestion({ ...await env("OLD"), TIME_ZONE: "Asia/Tokyo" });
+  await object.setRingForCalls(true, start);
+  await object.setAgreed([start]);
+  expect(await object.scheduled()).toEqual([{ at: at(15), kind: "nudge" }]);
+  await object.setDevice(token, "production");
+  apns(200);
+  vi.setSystemTime(start + 15 * minute);
+  await object.alarm();
+  expect((await object.status()).last).toMatchObject({ kind: "nudge", outcome: "sent" });
+});
+
+it("旧形式の着信許可で最初の無音同期を送り、朝夜の予約と夜の同期を残す", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const { object, values, alarmAt, syncAt } = await schedulerWithQuestion(await env("MIGRATE"));
+  await object.setDevice(token, "production", "push");
+  await object.setRules(rules({ morningMinutes: 540, eveningMinutes: 1320 }));
+  values.set("ringSetting", { enabled: true, updatedAt: start });
+  const pushes = apns(200);
+  expect(alarmAt()).toBe(start + 35 * minute);
+  vi.setSystemTime(start + 35 * minute);
+  await object.alarm();
+  expect(await object.scheduled()).toEqual([{ kind: "morning", at: at(60) }, { kind: "evening", at: at(840) }]);
+  expect(pushes.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"))).toEqual(["background"]);
+  expect(alarmAt()).toBe(start + 60 * minute);
+  expect(syncAt()).toBe(start + 815 * minute);
+});
+
+it.each([true, false])("旧形式の入が新しい日時でもプロフィールの初回設定済み %s を取り込み、以後は古い更新を拒む", async onboarded => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const { object, values } = await schedulerWithQuestion(await env("MIGRATEPROFILE"));
+  values.set("ringSetting", { enabled: true, updatedAt: start });
+  await object.setRules({ ...automatic, onboarded, ringForCalls: false, ringUpdatedAt: start - minute });
+  await object.setTaskContact(true, start);
+  await object.setRingForCalls(true, start - 2 * minute, true);
+  expect((await object.scheduled()).map(call => call.kind)).toEqual(onboarded ? ["morning", "evening"] : []);
+});
+
+it("初回設定中にも残る旧形式の切は、設定済みを確認してから通知を予約する", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const { object, values } = await schedulerWithQuestion(await env("MIGRATEOFF"));
+  await object.setRules(automatic);
+  values.set("ringSetting", { enabled: false, updatedAt: start });
+  await object.setTaskContact(true, start);
+  expect(await object.scheduled()).toEqual([]);
+  await object.setRules({ ...automatic, ringForCalls: false, ringUpdatedAt: start - minute });
+  expect((await object.scheduled()).map(call => call.kind)).toEqual(["morning", "evening"]);
 });
 
 it.each([true, false])("完了だけを送ると、再同期後も自動着信しない（保存値 %s）", async ring_for_calls => {

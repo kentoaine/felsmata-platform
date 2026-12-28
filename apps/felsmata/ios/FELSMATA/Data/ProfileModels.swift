@@ -21,13 +21,25 @@ struct ProfileDTO: Codable, Equatable {
 
     var ringsForCalls: Bool { ringForCalls == true }
 
+    /// 前の版で同意した範囲は、いまの版が出たあとも有効。
     var allowsAdditionalAI: Bool {
-        aiConsentVersion == AIConsent.currentVersion && aiConsentAt.flatMap(Timestamp.parse) != nil
+        consentedVersion.map(AIConsent.validVersions.contains) == true
+    }
+
+    /// いまの版で増えた、基礎情報と予定の題名を通話の相手に渡すことへの同意。
+    var allowsCallSharing: Bool { consentedVersion == AIConsent.currentVersion }
+
+    /// 以前の版には同意していて、いまの版で増えた渡すものを、まだ確かめていない。
+    var hasOutdatedAIConsent: Bool { consentedVersion != nil && !allowsCallSharing }
+
+    private var consentedVersion: String? {
+        aiConsentAt.flatMap(Timestamp.parse) == nil ? nil : aiConsentVersion
     }
 }
 
 struct AIConsent: Codable {
-    static let currentVersion = "ai-v2"
+    static let currentVersion = "ai-v3"
+    static let validVersions = ["ai-v2", currentVersion]
     let enabled: Bool
     let version: String?
 

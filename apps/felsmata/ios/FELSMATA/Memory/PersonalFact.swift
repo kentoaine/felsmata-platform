@@ -1,7 +1,8 @@
 import Foundation
 import GRDB
 
-/// いつもの AI との対話で、この人が選んだ基礎情報。このiPhoneの外へは送らず、通話や計画の検索にも混ぜない。
+/// いつもの AI との対話で、この人が反映した基礎情報。このiPhoneに置き、通話を始めるときだけ `CallFact` として通話の相手の AI へ渡す。
+/// サーバーには残さない。承認した記憶の検索と計画には混ぜない。
 struct PersonalFact: Codable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "personalFact"
 
@@ -39,12 +40,6 @@ extension MemoryIndex {
     func facts() throws -> [PersonalFact] {
         let all = try database.queue.read { db in try PersonalFact.order(Column("at"), Column.rowID).fetchAll(db) }
         return Introduction.Question.allCases.flatMap { question in all.filter { $0.question == question } }
-    }
-
-    /// まだ何も残っていない欄。質問表の順。
-    func missingQuestions() throws -> [Introduction.Question] {
-        let filled = Set(try facts().map(\.question))
-        return Introduction.Question.allCases.filter { !filled.contains($0) }
     }
 
     func forgetFact(_ id: UUID) throws {

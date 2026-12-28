@@ -46,6 +46,9 @@ final class IntroductionTalk {
         return store.database.owner == nil || store.database.owner == profile.userId
     }
 
+    /// 反映した基礎情報を、通話の相手にも渡すか。
+    var sharesFacts: Bool { store?.profile?.allowsCallSharing == true }
+
     var connections: [McpConnection] {
         guard allowed, let store else { return [] }
         return store.preparationConnections.filter { $0.canIntroduce == true }
@@ -68,6 +71,10 @@ final class IntroductionTalk {
     }
 
     var unanswered: Int { introduction?.pending.count { choices[$0.id] == nil } ?? 0 }
+    /// 見送っていない用件の候補。
+    var candidates: [Introduction.Item] { introduction?.candidates.filter { choices[$0.id] != false } ?? [] }
+    /// 相手が話し終え、本人が選ぶ答えも残っていない。
+    var settled: Bool { introduction.map { !$0.awaitsAgent && $0.pending.isEmpty } == true && choices.isEmpty }
 
     // MARK: - 始める
 
@@ -90,17 +97,29 @@ final class IntroductionTalk {
         await connect(progress.entry)
     }
 
-    /// つながっている AI に、まだ答えの無い欄だけを聞いておく。利用者は何もしない。
-    func askMissing(now: Date = .now) async {
-        guard stage == .choosing, allowed, let store, let owner = store.database.owner,
-              let missing = try? store.memory.missingQuestions(), !missing.isEmpty else { return }
+    /// つながっている AI のうち、まだ答えていないものに聞いておく。利用者は何もしない。
+    func askUnheard(now: Date = .now) async {
+        guard stage == .choosing, allowed, let store, let owner = store.database.owner else { return }
         let key = "introduction.followUp.\(owner.uuidString)"
         guard now.timeIntervalSince(defaults.object(forKey: key) as? Date ?? .distantPast) >= Self.followUpInterval else { return }
         await store.agentConnections.reload(offerPairingIfEmpty: false)
-        guard let connection = connections.max(by: { $0.createdAt < $1.createdAt }) else { return }
+        let heard = heard
+        guard let connection = connections.filter({ !heard.contains($0.id.uuidString) })
+            .max(by: { $0.createdAt < $1.createdAt }) else { return }
         defaults.set(now, forKey: key)
         await start(AgentKind(connection: connection), followUp: true) { _ in (connection.id, nil) }
         if stage == .choosing { trouble = nil }
+    }
+
+    /// 全部の問いに答えた接続。
+    private var heard: [String] {
+        guard let owner = store?.database.owner else { return [] }
+        return defaults.stringArray(forKey: "introduction.heard.\(owner.uuidString)") ?? []
+    }
+
+    private func markHeard(_ connection: UUID) {
+        guard let owner = store?.database.owner, !heard.contains(connection.uuidString) else { return }
+        defaults.set(heard + [connection.uuidString], forKey: "introduction.heard.\(owner.uuidString)")
     }
 
     private func start(_ entry: AgentKind, followUp: Bool = false,
@@ -111,9 +130,7 @@ final class IntroductionTalk {
         trouble = nil
         do {
             let (id, link) = try await connection(store.api)
-            let missing = try store.memory.missingQuestions().prefix(Introduction.Question.perTalk)
-            let questions = missing.isEmpty ? Introduction.Question.changing : Array(missing)
-            let reply = try await store.api.startIntroduction(.init(connectionId: id, questions: questions, followUp: followUp ? true : nil))
+            let reply = try await store.api.startIntroduction(.init(connectionId: id, followUp: followUp ? true : nil))
             guard stage == .connecting(entry), allowed else { return }
             let progress = IntroductionProgress(introduction: reply.id, connection: id, entry: entry, link: link, followUp: followUp)
             stage = .open(progress, nil)
@@ -163,10 +180,10 @@ final class IntroductionTalk {
         }
     }
 
-    /// 「今日」を開いたとき。届いた答えを読み、無ければ欠けた欄を聞いておく。
+    /// 「今日」を開いたとき。届いた答えを読み、無ければまだ答えていない AI に聞いておく。
     func catchUp() async {
         await refresh()
-        await askMissing()
+        await askUnheard()
     }
 
     /// 終了して開き直した直後に一度だけ、もとの画面を出す。
@@ -189,8 +206,9 @@ final class IntroductionTalk {
             progress.handoff = .connected
             progress.link = nil
         }
+        if !seen.awaitsAgent, Set(seen.turns.map(\.question)) == Set(Introduction.Question.allCases) { markHeard(progress.connection) }
         do {
-            for turn in seen.turns {
+            for turn in seen.turns where turn.question != .tasks {
                 for item in turn.items where item.answer.kept && !progress.kept.contains(item.id) {
                     try store.memory.keep(item, for: turn.question, from: seen.client)
                     progress.kept.append(item.id)
@@ -200,6 +218,8 @@ final class IntroductionTalk {
         } catch {
             trouble = .notKept
         }
+        let known = introduction?.candidates.map(\.id) ?? []
+        if seen.candidates.map(\.id) != known { changed.insert(.tasks) }
         update(progress, seen)
         if queue.isEmpty { await reflect() }
     }
@@ -217,11 +237,12 @@ final class IntroductionTalk {
         }
     }
 
-    /// タスクと計画の条件が増えたら、今日の計画に入れる。
+    /// 用件の候補か計画の条件が変わったら、タスクと今日の計画を読み直す。
+    /// 相手が話し終えると、答えを読みに行っていた画面の処理は取り消される。読み直しは巻き込まれずに終える。
     private func reflect() async {
         guard !changed.isDisjoint(with: [.tasks, .routine, .rhythm]) else { return }
         changed = []
-        await store?.refreshPlan(reloadingTasks: true)
+        await Task { [store] in await store?.refreshPlan(reloadingTasks: true) }.value
     }
 
     func saw(_ count: Int) {
@@ -232,8 +253,10 @@ final class IntroductionTalk {
 
     // MARK: - 選ぶ
 
+    /// 用件は見送りだけを受ける。タスクにするのは、通話か確認の画面で合意してから。
     func answer(_ items: [Introduction.Item], accept: Bool) {
-        let fresh = items.filter { $0.answer == .pending && choices[$0.id] == nil }
+        let tasks = accept ? introduction?.tasks.map(\.id) ?? [] : []
+        let fresh = items.filter { $0.answer == .pending && choices[$0.id] == nil && !tasks.contains($0.id) }
         guard !fresh.isEmpty, allowed else { return }
         revision += 1
         trouble = nil
@@ -249,6 +272,14 @@ final class IntroductionTalk {
     }
 
     func waitForChoices() async { await sending?.value }
+
+    /// 通話へ進む前に、見送っていない残りの答えを反映する。届かないか残せなければ、進まず本人に任せる。
+    func acceptRest() async -> Bool {
+        guard unanswered > 0 else { return true }
+        answer(introduction?.pending ?? [], accept: true)
+        await waitForChoices()
+        return unanswered == 0 && trouble == nil
+    }
 
     /// 1 件ずつ送る。届かなかった答えは送り直さず、押す前に戻して本人に任せる。
     private func sendChoices() async {
@@ -300,7 +331,7 @@ final class IntroductionTalk {
         case APIClient.Failure.signedOut, APIClient.Failure.server(403, _):
             trouble = .refused
         case APIClient.Failure.server(404, _), APIClient.Failure.server(410, _):
-            let done = introduction?.phase == .done
+            let done = settled
             abandon()
             trouble = done ? nil : .expired
         case APIClient.Failure.server(429, _):
@@ -311,9 +342,4 @@ final class IntroductionTalk {
             trouble = .interrupted
         }
     }
-}
-
-extension Introduction.Question {
-    /// 全部の欄が埋まったあとに聞き直す、日ごとに変わる欄。
-    static let changing: [Self] = [.projects, .tasks]
 }

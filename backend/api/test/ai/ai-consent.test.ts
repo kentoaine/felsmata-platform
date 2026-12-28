@@ -15,12 +15,15 @@ const profile = {
   morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
 };
 
-it("今の版と同意時刻が揃ったときだけ許可する", () => {
+it("既存の機能には ai-v2 と ai-v3 で有効な同意時刻が要る", () => {
+  expect(AI_CONSENT_VERSION).toBe("ai-v3");
   expect(hasAIConsent({})).toBe(false);
   expect(hasAIConsent({ ...consent, ai_consent_at: null })).toBe(false);
   expect(hasAIConsent({ ...consent, ai_consent_at: "infinity" })).toBe(false);
   expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v1" })).toBe(false);
   expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v2" })).toBe(true);
+  expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v3" })).toBe(true);
+  expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v4" })).toBe(false);
 });
 
 const place = { kind: "work", name: "架空校舎" };
@@ -35,6 +38,7 @@ const locations = [
 const permissions = [
   { version: "未同意", profile: {}, allowed: false },
   { version: "旧版", profile: { ...consent, ai_consent_version: "ai-v1" }, allowed: false },
+  { version: "ai-v2", profile: { ...consent, ai_consent_version: "ai-v2" }, allowed: true },
   { version: "現行版", profile: consent, allowed: true },
 ];
 
@@ -80,14 +84,14 @@ it("朝夜の電話の自動・指定・停止をプロフィールに別々に�
   expect(await save({ eveningCallAuto: false })).toMatchObject({ profile: { evening_call_auto: false, morning_call_auto: true } });
 });
 
-it.each([undefined, "ai-v1", "old"])("版が違う同意は保存しない (%s)", async (version) => {
+it.each([undefined, "ai-v1", "ai-v4", "old"])("版が違う同意は保存しない (%s)", async (version) => {
   const db = fakeDb();
   const response = await request("PUT", "/v1/me", { aiConsent: { enabled: true, version } });
   expect(response.status).toBe(400);
   expect(db).not.toHaveBeenCalled();
 });
 
-it("本人だけの同意を記録し、別の設定では変えず、版なしでも取り消せる", async () => {
+it.each(["ai-v2", "ai-v3"])("本人の選んだ %s の同意を記録し、別の設定では変えず、版なしでも取り消せる", async version => {
   const db = fakeDb();
   let row = profile;
   db.mockImplementation((url, init) => {
@@ -102,12 +106,12 @@ it("本人だけの同意を記録し、別の設定では変えず、版なし�
   const { object, values } = scheduler(await env("REVOKE"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const save = (aiConsent: object) => request("PUT", "/v1/me", { aiConsent }, { bindings });
-  const granted = await save({ enabled: true, version: AI_CONSENT_VERSION });
+  const granted = await save({ enabled: true, version });
   expect(granted.status).toBe(200);
   expect(hasAIConsent(profileRow.parse(row))).toBe(true);
   await request("PUT", "/v1/me", { wakeMinutes: 480 });
   expect(await (await request("GET", "/v1/me")).json()).toMatchObject({
-    profile: { ai_consent_version: AI_CONSENT_VERSION, wake_minutes: 480 },
+    profile: { ai_consent_version: version, wake_minutes: 480 },
   });
   await object.setRules(rules({ aiConsent: true, place: { label: "work", observedAt: new Date(start).toISOString() } }));
   const revoked = await save({ enabled: false });

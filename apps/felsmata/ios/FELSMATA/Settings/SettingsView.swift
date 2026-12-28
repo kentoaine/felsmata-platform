@@ -36,7 +36,9 @@ struct SettingsView: View {
                 }
                 Section("会話") {
                     link("AI の利用", "hand.raised.fill", Theme.fill,
-                         value: store.profile?.allowsAdditionalAI == true ? "追加あり" : nil) { AIConsentSettings() }
+                         value: store.profile?.hasOutdatedAIConsent == true ? "もう一度確認" : store.profile?.allowsAdditionalAI == true ? "追加あり" : nil) {
+                        AIConsentSettings()
+                    }
                     link("電話", "phone.fill", Theme.fill, value: store.profile.map(CallTimeSetting.summary) ?? "") { CallTimesSettings() }
                     link("会話のメモリ", "brain.head.profile", Theme.lavender) { MemorySettings() }
                     link("あなたのこと", "person.text.rectangle", Theme.fill) { PersonalFactSettings() }

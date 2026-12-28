@@ -69,9 +69,15 @@ begin
   update fm_profiles set ai_consent_version = 'ai-v2';
   set local role service_role;
   for i in 1..4 loop
+    if i = 3 then
+      set local role authenticated;
+      update fm_profiles set ai_consent_version = 'ai-v3';
+      set local role service_role;
+    end if;
     job := fm_claim_embedding(u,null);
     seen := array_append(seen,job->>'body');
-    if job is null or job->>'kind' <> 'memory' or not fm_finish_embedding((job->>'ticket')::uuid,model,vec)
+    if job->>'ai_consent_version' is distinct from (case when i < 3 then 'ai-v2' else 'ai-v3' end)
+      or job->>'kind' <> 'memory' or not fm_finish_embedding((job->>'ticket')::uuid,model,vec)
       then raise exception '保存失敗'; end if;
   end loop;
   if not (seen @> array['追加','変更後','従来形式','好み']) or fm_claim_embedding(u,null) is not null

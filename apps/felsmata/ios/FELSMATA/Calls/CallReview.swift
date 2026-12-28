@@ -54,6 +54,7 @@ struct ReviewItem: Identifiable, Equatable {
     private(set) var isProgress = false
     private(set) var candidateID: UUID?
     private(set) var needsConfirmation = false
+    private(set) var decision: CallTaskDecision?
     var verifiedProposal: Bool { candidateID != nil && !needsConfirmation }
     var pause: CallProgressPause?
     var on = true {
@@ -70,7 +71,7 @@ struct ReviewItem: Identifiable, Equatable {
 
     init?(_ item: CallItemDTO, calendar: Calendar = .current, blocks: [LifeBlock] = [],
           readEvents: ((Date, Date) -> [BusyInterval])? = nil) {
-        guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
+        guard let group = ReviewGroup(wire: item.itemGroup), item.detail.acceptsTaskDecision(in: group) else { return nil }
         if let id = item.detail.candidateId {
             let detail = item.detail
             guard group == .plan, detail.taskId != nil, detail.actionProgress == nil,
@@ -201,6 +202,7 @@ struct ReviewItem: Identifiable, Equatable {
         }
         callRule = nil
         title = item.title
+        decision = group == .memory ? nil : CallTaskDecision(item.detail)
         if group == .task || (group == .plan && (item.detail.taskId != nil || item.detail.taskTitle != nil)) {
             plannedStart = item.detail.startAt.flatMap(Timestamp.parse)
         }
@@ -210,7 +212,7 @@ struct ReviewItem: Identifiable, Equatable {
                 return String(format: "%d/%d %d:%02d", parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
             }
         }
-        let due = stamp(item.detail.dueAt).map { "締切 \($0)" }
+        let due = item.detail.noDeadline == true ? "締切なし" : stamp(item.detail.dueAt).map { "締切 \($0)" }
         let start = stamp(item.detail.startAt).map { "▶ \($0)" }
         if group != .memory, item.detail.invalidDue == true || (item.detail.dueAt != nil && due == nil) {
             canApply = false
@@ -225,7 +227,7 @@ struct ReviewItem: Identifiable, Equatable {
             needsConfirmation = item.detail.needsConfirmation == true
             on = canApply && !needsConfirmation
             let warning = canApply ? nil : "対象が不明で反映できません"
-            note = [count.map(TaskCopy.agreed), start, due, warning].compactMap { $0 }.joined(separator: "・")
+            note = [count.map(TaskCopy.agreed), start, decision?.intake == nil ? due : nil, warning].compactMap { $0 }.joined(separator: "・")
         case .memory: note = ""
         }
     }
@@ -359,7 +361,6 @@ struct MemoryChangeRow: View {
         }
         .font(.subheadline.weight(.semibold))
         .monospacedDigit()
-        .padding(.vertical, 8)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)

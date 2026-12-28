@@ -163,6 +163,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
         case .evening: "夜のふり返り"
         case .checkin: "予定のあとの声かけ"
         case .nudge: "取りかかりの確認"
+        case .intake: "タスク候補の確認"
         case .manual, nil: "FELSMATA"
         }
         let name = shortCall?.heading ?? defaultName

@@ -5,7 +5,7 @@ import {
 import { z } from "zod";
 import { clockOn } from "../../planning/answer-deadline";
 import { spokenTitle } from "./call-brain-speech";
-import { deadlineWindow, placeChange } from "../call-context";
+import { deadlineWindow, placeChange } from "../brief/phrases";
 import type { CallProjection } from "../../planning/day-plan";
 import { MINUTE } from "../../planning/day-projection";
 import { dateWord, spokenDate } from "../../planning/one-off-plan";

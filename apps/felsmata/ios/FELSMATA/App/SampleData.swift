@@ -18,7 +18,7 @@ actor SampleServer {
     let now: Date
     private var offline: Bool
     private var planner: SamplePlanner?
-    private var evening: PendingReview?
+    private var review: PendingReview?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -48,8 +48,8 @@ actor SampleServer {
         profile = ProfileDTO(userId: user, displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
                              onboardedAt: onboarded ? Timestamp.format(now) : nil)
-        if introduction != nil {
-            profile.aiConsentVersion = AIConsent.currentVersion
+        if introduction != nil || SampleData.consentedBefore {
+            profile.aiConsentVersion = SampleData.consentedBefore ? "ai-v2" : AIConsent.currentVersion
             profile.aiConsentAt = Timestamp.format(now)
         }
         let names = ["FELSMATA", "Lab", "Home work", "読書"]
@@ -58,7 +58,9 @@ actor SampleServer {
         tasks = SampleTasks(now: now, categories: groups, scene: scene)
         if demo != nil { profile.ringForCalls = true }
         if demo == .evening || demo == .recovered, let task = tasks.rows.first {
-            evening = SampleCalls.eveningReview(for: task, now: now, recovered: demo == .recovered)
+            review = SampleCalls.eveningReview(for: task, now: now, recovered: demo == .recovered)
+        } else if demo == .decisions {
+            review = SampleCalls.decisionReview(for: tasks.rows, now: now)
         }
         let previous = scene == .firstPlan ? MemoryDTO(id: UUID(), kind: "long", body: "紙にメモする", contextKind: "way") : nil
         if let previous { memories = [previous] }
@@ -116,6 +118,7 @@ actor SampleServer {
                 introduction = nil
                 return try reply([String: String](), status: 204)
             }
+            introduction?.propose(to: &tasks)
             if method == "PATCH" { try introduction?.answer(body, tasks: &tasks) }
             return try reply(introduction?.session())
         case ("GET", "memories", 2):
@@ -257,18 +260,16 @@ actor SampleServer {
             return try reply(["calls": [String]()])
         case ("POST", "calls", 3) where parts.last == "not-started":
             return try reply(["next": SampleCalls.next(for: body)])
+        case ("DELETE", "calls", 4) where parts[2] == "not-started":
+            return try reply([String: String](), status: 204)
         case ("GET", "calls", 3) where parts.last == "pending":
-            return try reply(PendingReviewsResponse(calls: [evening].compactMap { $0 }))
+            return try reply(PendingReviewsResponse(calls: [review].compactMap { $0 }))
         case ("POST", "calls", 4) where parts.last == "apply":
             struct Review: Decodable { let acceptedIds: [UUID] }
             let selection = try JSONDecoder().decode(Review.self, from: body)
-            if let evening, evening.call.id == UUID(uuidString: parts[2]) {
-                for item in evening.items where selection.acceptedIds.contains(item.id) {
-                    guard let task = item.detail.taskId, let index = tasks.rows.firstIndex(where: { $0.id == task }),
-                          let at = item.detail.startAt.flatMap(Timestamp.parse) else { continue }
-                    tasks.update(at: index, patch: .start(at))
-                }
-                self.evening = nil
+            if let review, review.call.id == UUID(uuidString: parts[2]) {
+                for item in review.items where selection.acceptedIds.contains(item.id) { tasks.approve(item.detail) }
+                self.review = nil
             }
             return try reply(["applied": selection.acceptedIds.count])
         case ("GET", "calls", 2):
@@ -284,6 +285,8 @@ actor SampleServer {
 enum SampleData {
     /// 起動引数 `-sampleKeep`。終了して開き直しても、進行中の対話に戻ることを確かめる。
     static let keeps = ProcessInfo.processInfo.arguments.contains("-sampleKeep")
+    /// 起動引数 `-samplePreviousConsent`。前の版に同意した人が、開いたときの確認を見る。
+    static let consentedBefore = ProcessInfo.processInfo.arguments.contains("-samplePreviousConsent")
     private static let kept = FileManager.default.temporaryDirectory.appending(path: "sample.sqlite").path
 
     private static func calendarEvents(now: Date) -> [BusyInterval] {

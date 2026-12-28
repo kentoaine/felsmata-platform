@@ -1,44 +1,52 @@
 import Foundation
 
-/// 対話の画面に順に出す、吹き出し 1 つ。
+/// 対話の画面に順に出す、ひとまとまりの発言。
 struct TalkLine: Equatable, Identifiable {
     enum Content: Equatable {
         case ask(String)
-        case unknown
-        case item(Introduction.Item)
+        case answers([Introduction.Item])
+        /// 答えの抜けから足した問い。何番目かで見分ける。
+        case followUp(Int, Introduction.FollowUp)
+        /// 対話が終わってから見せる、用件の一覧。
+        case tasks([Introduction.Item])
     }
 
     let question: Introduction.Question
     let content: Content
-    /// 相手の答えの 1 つ目。ここにだけ、だれの答えかを書く。
-    var leads = false
 
     var id: String {
         switch content {
         case .ask: question.rawValue
-        case .unknown: "\(question.rawValue)-unknown"
-        case .item(let item): item.id.uuidString
+        case .answers: "\(question.rawValue)-answers"
+        case .followUp(let number, _): "\(question.rawValue)-follow-\(number)"
+        case .tasks: "\(question.rawValue)-list"
         }
     }
 
     var fromAgent: Bool {
-        if case .ask = content { false } else { true }
+        if case .answers = content { true } else { false }
     }
 
+    /// 声は、問いと答えの 1 つ目だけ。件数が多い答えを読み上げて待たせない。
     var speech: Introduction.Speech? {
         switch content {
         case .ask: .question(question)
-        case .unknown: nil
-        case .item(let item): .item(item.id, text: item.text)
+        case .answers(let items) where question != .tasks: items.first.map { .item($0.id, text: $0.text) }
+        case .answers, .followUp, .tasks: nil
         }
     }
 }
 
 extension Introduction {
     var lines: [TalkLine] {
-        turns.flatMap { turn in
-            let answers: [TalkLine.Content] = turn.state == .answered && turn.items.isEmpty ? [.unknown] : turn.items.map { .item($0) }
-            return ([.ask(turn.ask)] + answers).enumerated().map { TalkLine(question: turn.question, content: $1, leads: $0 == 1) }
+        let talk = turns.flatMap { turn -> [TalkLine] in
+            let ask = TalkLine(question: turn.question, content: .ask(turn.ask))
+            guard turn.state == .answered || !turn.items.isEmpty else { return [ask] }
+            return [ask, TalkLine(question: turn.question, content: .answers(turn.items))]
         }
+        let followUps = turns.flatMap { turn in
+            turn.followUps.enumerated().map { TalkLine(question: turn.question, content: .followUp($0 + 1, $1)) }
+        }
+        return talk + followUps + (awaitsAgent || tasks.isEmpty ? [] : [TalkLine(question: .tasks, content: .tasks(tasks))])
     }
 }

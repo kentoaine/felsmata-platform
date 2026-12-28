@@ -1,4 +1,4 @@
-import { addDays, atLocal, DEFAULT_PROFILE, localDate, planDateFor } from "@felsmata/rhythm";
+import { addDays, atLocal, DEFAULT_PROFILE, localDate, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { z } from "zod";
 
 const MINUTE = 60_000;
@@ -14,16 +14,16 @@ const CHECKIN_NEAR_ANCHOR_MS = 45 * MINUTE;
 const CHECKIN_SPACING_MS = 90 * MINUTE;
 const MAX_CHECKINS = 4;
 /** 合意した開始時刻から、取りかかっていなければ電話するまでの長さ。 */
-export const NUDGE_AFTER_MS = 5 * MINUTE;
+export const NUDGE_AFTER_MS = 15 * MINUTE;
 /** 合意した時刻のこれだけ前からの集中は、その合意どおりに始めたとみなす。 */
 export const NUDGE_EARLY_START_MS = 30 * MINUTE;
 /** 経験則による初期値。強さを上げても就寝・予定・着信間隔と1日3回の上限は守る。 */
 export const ringPolicy = {
   unansweredNoticeLimit: 3,
   intensity: {
-    proactive: { limit: 3, today: 5 * MINUTE, tight: 5 * MINUTE },
-    normal: { limit: 3, today: 5 * MINUTE, tight: 10 * MINUTE },
-    gentle: { limit: 1, today: 10 * MINUTE, tight: 10 * MINUTE },
+    proactive: { limit: 3, today: 15 * MINUTE, tight: 15 * MINUTE },
+    normal: { limit: 3, today: 15 * MINUTE, tight: 20 * MINUTE },
+    gentle: { limit: 1, today: 20 * MINUTE, tight: 20 * MINUTE },
   },
   spacing: 45 * MINUTE, eventBuffer: 5 * MINUTE, ringSpan: MINUTE, lowSlackDays: 1,
   eventLead: 30 * MINUTE, maxEventLead: HOUR, windDown: DEFAULT_PROFILE.windDownMinutes * MINUTE,
@@ -85,11 +85,12 @@ export interface CallRules {
   place?: { label: "home" | "work" | "away"; observedAt: number };
   aiConsent?: boolean;
   ladder?: z.output<typeof ladderInput>;
+  agreedPlan?: LadderPlan;
 }
 
 export type Subject =
   | { type: "before_event"; start: number; covered: boolean }
-  | { type: "action"; actionId: string; dueAt: number; mustToday?: boolean }
+  | { type: "action"; actionId: string; taskId?: string; start?: number; dueAt: number; mustToday?: boolean; agreed?: boolean }
   | { type: "at_risk"; date: string; taskId?: string }
   | { type: "on_track"; date: string };
 
@@ -152,7 +153,7 @@ export function lastCallAt(rules: CallRules, date: string, span = CALL_SPAN_MS):
   return atLocal(date, rules.bedtimeMinutes, rules.timeZone) - span;
 }
 
-export function nextLadderTime(rules: CallRules, from: number): number | undefined {
+export function nextLadderTime(rules: CallRules, from: number, kind?: Placed["kind"]): number | undefined {
   const { timeZone, busy, avoidCalls = [] } = rules;
   const { ringSpan, eventBuffer, windDown } = ringPolicy;
   const blocked = [
@@ -161,7 +162,7 @@ export function nextLadderTime(rules: CallRules, from: number): number | undefin
   ].sort((a, b) => a.start - b.start);
   const date = localDate(from, timeZone);
   for (const day of [addDays(date, -1), date]) {
-    const until = lastCallAt(rules, day, ringSpan) - windDown;
+    const until = lastCallAt(rules, day, ringSpan) - (kind === "evening" ? 0 : windDown);
     if (from > until) continue;
     const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
     let at = Math.max(from, atLocal(day, wake, timeZone));
@@ -258,6 +259,7 @@ type NudgeRules = Pick<CallRules, "timeZone" | "busy" | "avoidCalls" | "ladder">
 interface NudgeContext {
   periods?: readonly Span[];
   pending?: readonly Placed[];
+  waits?: readonly { actionId: string; start: number; until: number }[];
   earlyEnd?: number;
 }
 
@@ -340,9 +342,12 @@ export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
   return outlook === "short" || outlook === "overdue";
 }
 
-function deadlineImpact(
+function reminderFor(
   block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string, intensity: keyof typeof ringPolicy.intensity,
 ) {
+  if (block.agreed) {
+    return { delay: ringPolicy.intensity[intensity].today, dueAt: planDayStart(addDays(plan.date, 1), timeZone) };
+  }
   const row = plan.outlooks.find(item => item.taskId === block.taskId);
   if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "unknown") return;
   const { milestone } = block;
@@ -358,7 +363,7 @@ export function reminderDelay(rules: NudgeRules, subject: Extract<Subject, { typ
   const { plan, intensity = "normal" } = rules.ladder ?? {};
   if (subject.type === "action" && plan) {
     const block = plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === subject.actionId);
-    const impact = block && deadlineImpact(block, plan, rules.timeZone, intensity);
+    const impact = block && reminderFor(block, plan, rules.timeZone, intensity);
     if (impact) return impact.delay;
   }
   return ringPolicy.intensity[intensity].tight;
@@ -366,7 +371,7 @@ export function reminderDelay(rules: NudgeRules, subject: Extract<Subject, { typ
 
 export function placeNudges(
   rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
-  { periods = [], pending = [], earlyEnd }: NudgeContext = {},
+  { periods = [], pending = [], waits = [], earlyEnd }: NudgeContext = {},
 ): Placed[] {
   const placed: Placed[] = [];
   if (rules.ladder) {
@@ -375,20 +380,23 @@ export function placeNudges(
     for (const block of plannedStarts(plan, focusStarts, rules.timeZone)) {
       const { actionId, start } = block;
       if (block.startedAt !== undefined) continue;
-      const impact = deadlineImpact(block, plan, rules.timeZone, intensity);
-      if (!impact || (block.agreed && !agreed.includes(start))) continue;
+      if (block.agreed && !agreed.some(at => Math.abs(at - start) <= MINUTE)) continue;
+      const impact = reminderFor(block, plan, rules.timeZone, intensity);
+      if (!impact) continue;
       const earlier = pending.find(call => call.date === plan.date && call.subject?.type === "action" && call.subject.actionId === actionId);
       const { delay, dueAt } = impact;
       const target = start + delay;
       const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
-      const from = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
-      const timing = deferForFocus(from, periods, delay, { now, pending: earlier, mustDueAt: block.mustToday ? dueAt : undefined });
+      const wait = waits.find(row => row.actionId === actionId && row.start === start);
+      const planned = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
+      const from = wait ? Math.max(planned, wait.until) : planned;
+      const timing = deferForFocus(from, periods, delay, { now, pending: earlier, mustDueAt: block.mustToday || block.agreed ? dueAt : undefined });
       if (timing.at >= dueAt) continue;
       const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;
       const releasedEarly = earlyEnd !== undefined && timing.at === earlyEnd + delay;
       if (timing.at <= now && !pendingNudge && !releasedEarly) continue;
       placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly, queuedFrom: deferred?.queuedFrom,
-        subject: { type: "action", actionId, dueAt, mustToday: block.mustToday } });
+        subject: { type: "action", actionId, taskId: block.taskId, start, dueAt, mustToday: block.mustToday, agreed: block.agreed } });
     }
     return placed;
   }

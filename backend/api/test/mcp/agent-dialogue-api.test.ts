@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { app } from "../../src/index";
-import * as context from "../../src/tasks/decomposition-context";
 import * as ai from "../../src/ai/openai";
-import { taskRow } from "../tasks/task-tree-api";
+import { env as ringEnv, rules, scheduler, start } from "../calls/scheduling/ring-support";
+import { fakeScheduler } from "../calls/scheduling/fake-scheduler";
 import { env, fakeDb, request, userId } from "../groups/group-request";
 
 const id = crypto.randomUUID();
@@ -23,7 +23,7 @@ const asked = { question: "rhythm", ask: "集中しやすい時間帯は？", st
 const turn = { question: "tasks", ask: "やることは？", state: "answered", items: [pending] };
 const talking = { ...waiting, phase: "talking", turns: [turn, asked] };
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function sent(db: ReturnType<typeof fakeDb>, rpc: string) {
   return db.mock.calls.filter(([u]) => u.pathname.endsWith("/" + rpc))
@@ -87,7 +87,7 @@ it("旧形式の開始、判断、読み上げはデータベースを呼ぶ前�
 
 it("質問の重複、件数、未知のキー、端末から足した文や時刻は保存しない", async () => {
   const db = fakeDb();
-  for (const questions of [[], ["unknown"], ["role", "role"], ["role", "projects", "tasks", "routine", "rhythm", "tools"]]) {
+  for (const questions of [[], ["unknown"], ["role", "role"], ["role", "projects", "people", "tasks", "routine", "rhythm", "blockers", "tools", "extra"]]) {
     expect((await request("POST", path, { connectionId, questions })).status).toBe(400);
   }
   for (const extra of [{ due_on: "2027-01-01" }, { text: "" }, { text: "あ".repeat(121) }, { question: "tasks" },
@@ -151,39 +151,102 @@ it.each([
   expect(db).toHaveBeenCalledTimes(2);
 });
 
-it.each(["active", "withdrawn", "unreadable", "changed"] as const)("反映したタスクだけを端末で伏せた文で分解し、送信前と返答前に再確認する %s", async state => {
-  const task = taskRow({ title: state === "changed" ? "別の題" : masked, source: "mcp", decompose_failed: true });
-  const saved = { ...pending, text: masked, masked: true, answer: "accepted", created_task: task.id };
-  const after = { ...talking, turns: [{ ...turn, items: [saved] }, asked] };
-  const rows = new Map<string, unknown>([
-    ["rpc/fm_read_introduction", talking], ["rpc/fm_decide_introduction", after],
-    ["fm_tasks", [task]], ["fm_profiles", consent], ["fm_task_questions", []], ["fm_task_kind_weights", []],
-  ]);
-  const db = fakeDb(rows);
-  const original = globalThis.fetch;
-  vi.stubGlobal("fetch", (u: string, init: RequestInit) => {
-    if (new URL(u).pathname.endsWith("/fm_decide_introduction")) rows.set("rpc/fm_read_introduction", after);
-    return original(u, init);
-  });
+it("どの接続でも同じ8問を開始し、プロジェクトと深掘りを含む12項目を返す", async () => {
+  const questions = ["role", "projects", "people", "tasks", "routine", "rhythm", "blockers", "tools"];
+  const items = Array.from({ length: 12 }, (_, index) => ({
+    ...pending, id: crypto.randomUUID(), created_task: crypto.randomUUID(), text: "図版" + String(index),
+    project: index === 0 ? null : "星図",
+  }));
+  const follow_ups = [
+    { ask: "図版の締切は分かる？", state: "answered" }, { ask: "ほかに用件は？", state: "asked" },
+  ];
+  const turns = questions.map(question => ({
+    question, ask: "分かることは？", state: "answered",
+    items: question === "tasks" ? items : [], follow_ups: question === "tasks" ? follow_ups : [],
+  }));
+  const session = { ...talking, turns };
+  const db = fakeDb(new Map<string, unknown>([
+    ["rpc/fm_begin_introduction", waiting], ["rpc/fm_read_introduction", session],
+  ]));
+  const grants = [connectionId, crypto.randomUUID()];
+  for (const grant of grants) {
+    expect((await request("POST", path, { connectionId: grant, questions })).status).toBe(200);
+  }
+  expect(sent(db, "fm_begin_introduction")).toEqual(grants.map(p_grant => ({ p_grant, p_questions: questions, p_follow_up: false })));
+  expect(await (await request("GET", url)).json()).toEqual({ ...session, speech_enabled: false });
+});
+
+it.each([true, false])("用件の判断でタスクを作成・分解せず、候補の状態を返す accept=%s", async accept => {
+  const candidate = { ...pending, created_task: crypto.randomUUID() };
+  const before = { ...talking, turns: [{ ...turn, items: [candidate] }] };
+  const saved = { ...candidate, text: masked, masked: true, answer: accept ? "accepted" : "declined",
+    created_task: accept ? candidate.created_task : null };
+  const after = { ...before, phase: "done", turns: [{ ...turn, items: [saved] }] };
+  const db = fakeDb(new Map<string, unknown>([
+    ["rpc/fm_read_introduction", before], ["rpc/fm_decide_introduction", after], ["fm_profiles", consent],
+  ]));
   const generation = vi.spyOn(ai, "askStructured").mockRejectedValue(new Error("fixture"));
-  vi.spyOn(context, "loadDecompositionContext").mockImplementation(() => {
-    if (state === "withdrawn") rows.set("rpc/fm_read_introduction", { error: "inactive" });
-    if (state === "unreadable") rows.set("fm_profiles", { malformed: true });
-    return Promise.resolve(undefined);
-  });
-  const response = await request("PATCH", url, { item, accept: true, text: masked });
-  expect(sent(db, "fm_decide_introduction")).toEqual([{ p_id: id, p_accept: true, p_item: item, p_text: masked, p_condition: null }]);
-  expect(generation).toHaveBeenCalledTimes(state === "active" ? 1 : 0);
-  if (state === "active") {
-    expect(JSON.stringify(generation.mock.calls)).toContain(masked);
-    expect(JSON.stringify(generation.mock.calls)).not.toMatch(/架空氏|共同作業のメモ/u);
-  }
-  if (state === "withdrawn") {
-    expect(response.status).toBe(404);
-    expect(await response.text()).not.toContain("図");
-  } else {
-    expect(await response.json()).toEqual({ ...after, speech_enabled: false });
-  }
+  const response = await request("PATCH", url, { item, accept, text: masked });
+  expect(await response.json()).toEqual({ ...after, speech_enabled: false });
+  expect(sent(db, "fm_decide_introduction")).toEqual([{ p_id: id, p_accept: accept, p_item: item, p_text: masked, p_condition: null }]);
+  expect(db.mock.calls.map(([address]) => address.pathname)).toEqual([
+    "/rest/v1/rpc/fm_read_introduction", "/rest/v1/rpc/fm_decide_introduction",
+  ]);
+  expect(generation).not.toHaveBeenCalled();
+});
+
+it.each([null, "open", "inbox"] as const)("見送り後の残件に朝夜の予約を合わせる %s", async remaining => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const { object } = scheduler({ ...await ringEnv("INTRODUCTION"), TIME_ZONE: env.TIME_ZONE });
+  const bindings = { CALL_SCHEDULER: { idFromName: (name: string) => name, get: (name: string) => {
+    expect(name).toBe(userId);
+    return object;
+  } } };
+  const scheduled = async () => (await object.scheduled()).map(call => call.kind);
+  await object.setRules(rules({ morningMinutes: 481, eveningMinutes: 1320 }));
+  await object.setTaskContact(true, start);
+  expect(await scheduled()).toEqual(["morning", "evening"]);
+  const candidate = { ...pending, created_task: crypto.randomUUID() };
+  const before = { ...waiting, phase: "review", turns: [{ ...turn, items: [candidate] }] };
+  const after = { ...waiting, phase: "done", turns: [{ ...turn, items: [{ ...pending, answer: "declined" }] }] };
+  const db = fakeDb(new Map<string, unknown>([
+    ["rpc/fm_read_introduction", before], ["rpc/fm_decide_introduction", after],
+    ["fm_tasks", remaining ? [{ status: remaining }] : []],
+  ]));
+  vi.setSystemTime(start + 1);
+  expect((await request("PATCH", url, { item, accept: false }, { bindings })).status).toBe(200);
+  expect(await scheduled()).toEqual(remaining ? ["morning", "evening"] : []);
+  expect(db.mock.calls.map(([address]) => address.pathname)).toEqual([
+    "/rest/v1/rpc/fm_read_introduction", "/rest/v1/rpc/fm_decide_introduction", "/rest/v1/fm_tasks",
+  ]);
+  expect(db.mock.calls.at(-1)?.[0].searchParams.get("status")).toBe("in.(open,inbox)");
+});
+
+it.each(["people", "accepted", "open", "limit", "conflict"])("候補が消えなかった判断で朝夜の予約を動かさない %s", async state => {
+  const question = state === "people" ? "people" : "tasks";
+  const accept = state === "accepted";
+  const candidate = { ...pending, created_task: state === "limit" || question === "people" ? null : crypto.randomUUID() };
+  const before = { ...waiting, phase: "review", turns: [{ ...turn, question, items: [candidate] }] };
+  const saved = { ...candidate, answer: accept ? "accepted" : "declined" };
+  const after = { ...waiting, phase: "done", turns: [{ ...turn, question, items: [saved] }] };
+  const db = fakeDb(new Map<string, unknown>([
+    ["rpc/fm_read_introduction", before], ["rpc/fm_decide_introduction", state === "conflict" ? { error: "conflict" } : after],
+  ]));
+  const { bindings } = fakeScheduler();
+  const response = await request("PATCH", url, { item, accept }, { bindings });
+  expect(response.status).toBe(state === "conflict" ? 409 : 200);
+  expect(sent(db, "fm_tasks")).toHaveLength(0);
+});
+
+it("見送り済みの用件の再送時は、削除済みIDを必要とせずに残件を読み直す", async () => {
+  const done = { ...waiting, phase: "done", turns: [{ ...turn, items: [{ ...pending, answer: "declined" }] }] };
+  fakeDb(new Map<string, unknown>([
+    ["rpc/fm_read_introduction", done], ["rpc/fm_decide_introduction", done], ["fm_tasks", []],
+  ]));
+  const { CALL_SCHEDULER, bindings } = fakeScheduler();
+  const sync = vi.spyOn(CALL_SCHEDULER.get(), "setTaskContact");
+  expect((await request("PATCH", url, { item, accept: false }, { bindings })).status).toBe(200);
+  expect(sync).toHaveBeenCalledWith(false, expect.any(Number), undefined);
 });
 
 const speechPath = url + "/speech";

@@ -106,10 +106,10 @@ struct SampleTasks {
         }
     }
 
-    mutating func create(_ input: NewTaskInput) -> TaskDTO {
+    mutating func create(_ input: NewTaskInput, project: String? = nil) -> TaskDTO {
         var row = TaskDTO(id: UUID(), categoryId: input.categoryId, title: input.title, goal: input.goal ?? "", dueAt: input.dueAt,
                           plannedAt: input.plannedAt, load: "normal", status: input.status, source: input.source,
-                          createdAt: now, fmTaskNodes: [], kind: input.kind, quantity: input.quantity)
+                          createdAt: now, fmTaskNodes: [], kind: input.kind, quantity: input.quantity, project: project)
         if row.status == "open" { Self.decompose(&row) }
         rows.append(row)
         return row
@@ -144,6 +144,19 @@ struct SampleTasks {
             task.completedAt = status == "done" ? now : nil
         }
         rows[index] = task
+    }
+
+    /// 通話の確認で選んだ項目を反映する。
+    mutating func approve(_ detail: CallItemDetail) {
+        guard let task = detail.taskId, let index = rows.firstIndex(where: { $0.id == task }) else { return }
+        if detail.intake == .drop { return remove(at: index) }
+        if detail.intake == .adopt {
+            update(at: index, patch: TaskPatch(status: "open"))
+            rows[index].project = detail.project ?? rows[index].project
+        }
+        if detail.noDeadline == true { update(at: index, patch: .deadline(nil)) }
+        if let start = detail.startAt.flatMap(Timestamp.parse) { update(at: index, patch: .start(start)) }
+        if let outline = detail.outline { decompose(at: index, assumptions: outline.steps) }
     }
 
     mutating func remove(at index: Int) {

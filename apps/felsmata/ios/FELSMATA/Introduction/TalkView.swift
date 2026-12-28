@@ -1,7 +1,7 @@
 import AVFAudio
 import SwiftUI
 
-/// フクロウ猫と相手の AI の会話。利用者は、答えごとに ✓ か ✗ を押すだけ。
+/// フクロウ猫と相手の AI の会話。利用者は、基礎情報に ✓ か ✗ を付け、違う用件を見送る。
 struct TalkView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("introduction.muted") private var muted = false
@@ -10,9 +10,9 @@ struct TalkView: View {
     let talk: IntroductionTalk
     let introduction: Introduction
     let active: Bool
-    let finish: () -> Void
+    let finish: (_ calling: Bool) -> Void
 
-    init(talk: IntroductionTalk, introduction: Introduction, shown: Int, active: Bool, api: APIClient, finish: @escaping () -> Void) {
+    init(talk: IntroductionTalk, introduction: Introduction, shown: Int, active: Bool, api: APIClient, finish: @escaping (Bool) -> Void) {
         self.talk = talk
         self.introduction = introduction
         self.active = active
@@ -37,7 +37,7 @@ struct TalkView: View {
             VStack(spacing: 16) {
                 ForEach(lines.prefix(playback.shown)) { line in
                     TalkBubble(line: line, kind: introduction.client, source: introduction.sourceLabel,
-                               speaking: speaks && !playback.unavailable && playback.speaking == line.id, choice: choice(for: line),
+                               speaking: speaks && !playback.unavailable && playback.speaking == line.id, choices: talk.choices,
                                canAnswer: talk.allowed) { item, accept in talk.answer([item], accept: accept) }
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -89,31 +89,38 @@ struct TalkView: View {
         let active: Bool
     }
 
-    private func choice(for line: TalkLine) -> Bool? {
-        guard case .item(let item) = line.content else { return nil }
-        return talk.choices[item.id]
-    }
-
     @ViewBuilder private var actions: some View {
-        if finished {
-            bar {
-                PrimaryButton("完了", symbol: "checkmark", action: finish)
-                    .dimmedWhenDisabled(!talk.choices.isEmpty)
-                    .accessibilityIdentifier("introduction-finish")
-            }
-        } else if caughtUp, !introduction.awaitsAgent {
-            bar {
-                PrimaryButton("残りをぜんぶ反映　\(talk.unanswered)", symbol: "checkmark.circle") {
-                    talk.answer(introduction.pending, accept: true)
+        if caughtUp, !introduction.awaitsAgent {
+            let candidates = talk.candidates.count
+            VStack(spacing: 8) {
+                if talk.unanswered > 0 {
+                    Button { talk.answer(introduction.pending, accept: true) } label: {
+                        ReplyLabel("残りをぜんぶ反映　\(talk.unanswered)", symbol: "checkmark.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .dimmedWhenDisabled(!talk.allowed)
+                    .accessibilityIdentifier("introduction-accept-rest")
                 }
-                .dimmedWhenDisabled(!talk.allowed)
-                .accessibilityIdentifier("introduction-accept-rest")
+                if candidates > 0 {
+                    IntakeCallButton(talk: talk, count: candidates) { if $0 { finish(true) } }
+                        .dimmedWhenDisabled(!talk.allowed)
+                        .accessibilityIdentifier("introduction-call")
+                    if finished {
+                        Button("あとで") { finish(false) }
+                            .frame(minHeight: 44)
+                            .dimmedWhenDisabled(!talk.choices.isEmpty)
+                            .accessibilityIdentifier("introduction-finish")
+                    }
+                } else if finished {
+                    PrimaryButton("完了", symbol: "checkmark") { finish(false) }
+                        .dimmedWhenDisabled(!talk.choices.isEmpty)
+                        .accessibilityIdentifier("introduction-finish")
+                }
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Theme.bg)
         }
-    }
-
-    private func bar(@ViewBuilder content: () -> some View) -> some View {
-        content().padding(.horizontal, 20).padding(.vertical, 12).background(Theme.bg)
     }
 }
 
@@ -121,18 +128,18 @@ private struct TalkResult: View {
     let introduction: Introduction
     let talk: IntroductionTalk
 
-    private func count(tasks: Bool) -> Int {
-        introduction.turns.filter { ($0.question == .tasks) == tasks }.flatMap(\.items)
-            .count { talk.choices[$0.id] ?? $0.answer.kept }
-    }
-
     var body: some View {
-        let tasks = count(tasks: true)
+        let facts = introduction.turns.filter { $0.question != .tasks }.flatMap(\.items).count { talk.choices[$0.id] ?? $0.answer.kept }
+        let candidates = talk.candidates.count
         VStack(spacing: 12) {
             Image("face_happy").resizable().scaledToFit().frame(height: 104).accessibilityHidden(true)
             HStack(spacing: 24) {
-                total(tasks + count(tasks: false), "このiPhoneに", symbol: "iphone")
-                if tasks > 0 { total(tasks, "タスクに", symbol: "checklist") }
+                total(facts, "このiPhoneに", symbol: "iphone")
+                if candidates > 0 { total(candidates, "候補", symbol: "tray") }
+            }
+            if facts > 0, talk.sharesFacts {
+                Label("通話のとき、AIにも渡します", systemImage: "phone.arrow.up.right")
+                    .font(.footnote).foregroundStyle(Theme.text2)
             }
         }
         .frame(maxWidth: .infinity)

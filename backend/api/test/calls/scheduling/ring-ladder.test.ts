@@ -98,7 +98,7 @@ describe("端末からの同期", () => {
       const res = await sync({ date, blocks: [], outlooks: [{ ...outlook, outlook: level }] });
       expect(res.status).toBe(200);
       const apple = apns(200);
-      vi.setSystemTime(Date.now() + (level === "short" ? 10 * minute : 1000));
+      vi.setSystemTime(Date.now() + (level === "short" ? 20 * minute : 1000));
       await object.alarm();
       results.push(...apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")));
       if (level === "short") await object.answered("checkin");
@@ -120,8 +120,12 @@ it("APNs は予定の前も合図だけ。通常通知には個人の予定・�
     return JSON.parse(init.body) as unknown;
   });
   expect(sent[0]).toEqual({ aps: {}, ...push, callerName: "FELSMATA" });
-  expect(sent.slice(1)).toEqual(["次の予定の準備を確認しよう。", "タイマーを始めますか？", "締切までの進め方を見直そう。", "今の計画なら間に合いそうです。"]
-    .map(body => ({ aps: { alert: { title: "FELSMATA", body }, sound: "default" } })));
+  expect(sent.slice(1)).toEqual([
+    { title: "FELSMATA", body: "次の予定の準備を確認しよう。" },
+    { title: "始める時刻です", body: "今から始められそう？" },
+    { title: "FELSMATA", body: "締切までの進め方を見直そう。" },
+    { title: "FELSMATA", body: "今の計画なら間に合いそうです。" },
+  ].map(alert => ({ aps: { alert, sound: "default" } })));
 });
 
 describe("短い電話の着信データ", () => {
@@ -146,8 +150,8 @@ describe("短い電話の着信データ", () => {
 
   it("促しの合図に行動 ID を添える", async () => {
     const { apple, wake } = await setup();
-    await wake(40);
-    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "nudge", expiresAt: iso(41), shortCallKind: "action", actionId });
+    await wake(50);
+    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "nudge", expiresAt: iso(51), shortCallKind: "action", actionId });
   });
 
   it.each([1, 2])("締切の悪化が %i 件。対象が一つのときだけタスク ID を添える", async count => {
@@ -155,9 +159,9 @@ describe("短い電話の着信データ", () => {
     const { object, apple, wake } = await setup({ ladder: { ...active.ladder, plan: { ...plan, outlooks: rows } } });
     const outlooks = rows.map(row => row.taskId === taskId || count === 2 ? { ...row, outlook: "short" as const } : row);
     await object.setRules(rules({ ...active, ladder: { ...active.ladder, plan: { ...plan, outlooks } } }));
-    await wake(10);
+    await wake(20);
     expect(JSON.parse(voip(apple))).toEqual({
-      ...base, kind: "checkin", expiresAt: iso(11), shortCallKind: "at_risk", ...(count === 1 ? { taskId } : {}),
+      ...base, kind: "checkin", expiresAt: iso(21), shortCallKind: "at_risk", ...(count === 1 ? { taskId } : {}),
     });
   });
 
@@ -168,15 +172,15 @@ describe("短い電話の着信データ", () => {
       object.setRules(rules({ ...active, ladder: { ...active.ladder, plan: { ...plan, outlooks } } }));
     await sync([{ ...outlook, outlook: "short" }, overdue]);
     await sync([overdue]);
-    await wake(10);
-    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "checkin", expiresAt: iso(11), shortCallKind: "at_risk" });
+    await wake(20);
+    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "checkin", expiresAt: iso(21), shortCallKind: "at_risk" });
   });
 
   it.each(["未申告", "別の端末", "端末 ID なし"])("%s の場合は従来の促しの JSON をそのまま送る", async why => {
     const { object, apple, wake } = await setup(why === "未申告" ? { ladder: { plan } } : {}, why === "別の端末" ? other : deviceId);
     if (why === "端末 ID なし") await object.setDevice(token, "production");
-    await wake(40);
-    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"nudge","callerName":"FELSMATA","expiresAt":"2026-12-07T23:41:00.000Z"}');
+    await wake(50);
+    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"nudge","callerName":"FELSMATA","expiresAt":"2026-12-07T23:51:00.000Z"}');
   });
 
   it("はしごを使わない旧端末の合意時刻の促しも JSON を変えない", async () => {
@@ -184,8 +188,8 @@ describe("短い電話の着信データ", () => {
     await object.setDevice(token, "production");
     await object.setQuestion(start + DAY, start);
     await object.setAgreed([block.start]);
-    await wake(35);
-    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"nudge","callerName":"FELSMATA","expiresAt":"2026-12-07T23:36:00.000Z"}');
+    await wake(45);
+    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"nudge","callerName":"FELSMATA","expiresAt":"2026-12-07T23:46:00.000Z"}');
   });
 
   it("申告も端末 ID もないときは締切の合図を従来の JSON のまま送る", async () => {
@@ -193,8 +197,8 @@ describe("短い電話の着信データ", () => {
     await object.setDevice(token, "production");
     const outlooks = [{ ...outlook, outlook: "short" as const }];
     await object.setRules(rules({ morningMinutes: null, ladder: { plan: { ...plan, outlooks } } }));
-    await wake(10);
-    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"checkin","callerName":"FELSMATA","expiresAt":"2026-12-07T23:11:00.000Z"}');
+    await wake(20);
+    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"checkin","callerName":"FELSMATA","expiresAt":"2026-12-07T23:21:00.000Z"}');
   });
 });
 
@@ -213,8 +217,8 @@ describe("アラームの重複と配信結果", () => {
     const { object, types, wake } = await setup({ ladder: undefined });
     await object.setQuestion(start + DAY, start);
     await object.setAgreed([block.start]);
-    expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }]);
-    await wake(38);
+    expect(await object.scheduled()).toEqual([{ at: iso(45), kind: "nudge" }]);
+    await wake(48);
     expect(types()).toEqual([]);
   });
 
@@ -254,7 +258,7 @@ describe("アラームの重複と配信結果", () => {
 describe("利用者ごとの予約と配信", () => {
   it.each([true, false])("前日に促した行動を翌日の必須に置き直すと、同じ日には一度だけ届く。前日は通知 %s", async quiet => {
     const { object, values, types, wake } = await setup({ ladder: { plan, quietDate: quiet ? date : undefined } });
-    await wake(40);
+    await wake(50);
     expect(types()).toEqual([quiet ? "alert" : "voip"]);
     vi.setSystemTime(start + DAY);
     const tomorrow = "2026-12-09";
@@ -263,13 +267,13 @@ describe("利用者ごとの予約と配信", () => {
       outlooks: [{ ...outlook, dueAt: at(300) + DAY }],
     } } }));
     await move(30);
-    await wake(1440 + 35);
+    await wake(1440 + 45);
     await move(90);
-    await wake(1440 + 95);
+    await wake(1440 + 105);
     expect(types()).toEqual([quiet ? "alert" : "voip", "voip"]);
     expect(values.get("contacts")).toMatchObject([
-      { key: `action:${date}:${actionId}`, at: at(40) },
-      { key: `action:${tomorrow}:${actionId}`, at: at(35) + DAY },
+      { key: `action:${date}:${actionId}`, at: at(50) },
+      { key: `action:${tomorrow}:${actionId}`, at: at(45) + DAY },
     ]);
   });
 
@@ -278,7 +282,7 @@ describe("利用者ごとの予約と配信", () => {
     const previous = { ...answered(at(sameDay ? -60 : -450)), key: `action:${actionId}`, kind: "nudge" };
     values.set("contacts", [previous]);
     await object.setRules(rules(active));
-    await wake(40);
+    await wake(50);
     expect(types()).toEqual(sameDay ? [] : ["voip"]);
     expect(values.get("contacts")).toContainEqual(previous);
   });
@@ -303,7 +307,7 @@ describe("利用者ごとの予約と配信", () => {
     expect(types()).toEqual(["voip", "voip", "voip", "alert", "voip"]);
   });
 
-  it("未応答の後は朝でも Jev に尋ねず、電話に誘わない通知を出す", async () => {
+  it("未応答の後は朝でも Jev に尋ねず、朝の通話を開ける通知を出す", async () => {
     const { object, apple, types, wake } = await setup({
       morningMinutes: 600, aiConsent: true, busy: [{ start: iso(40), end: iso(45) }], ladder: { beforeEventDeviceId: deviceId },
     });
@@ -312,7 +316,11 @@ describe("利用者ごとの予約と配信", () => {
     await wake(95);
     await wake(120);
     expect(types()).toEqual(["voip", "background", "alert"]);
-    expect(apple.mock.calls.at(-1)?.[1].body).toContain("このあとの計画を確認しよう。");
+    const body = apple.mock.calls.at(-1)?.[1].body;
+    if (typeof body !== "string") throw new Error("missing_body");
+    expect(JSON.parse(body)).toEqual({
+      aps: { alert: { title: "今日の段取りを決めよう", body: "電話で、何をいつ始めるか相談しよう。" }, sound: "default" }, callKind: "morning",
+    });
   });
 
   it("応答が続いても短い通話は1日3回まで。44分後は通知にし、45分後は電話に戻す", async () => {
@@ -346,13 +354,13 @@ describe("利用者ごとの予約と配信", () => {
 
   it("タイマーの開始報告で取り消し、古い規則が再同期されても鳴らさない", async () => {
     const { object, startFocus, wake, alarmAt } = await setup();
-    expect(await object.scheduled()).toEqual([{ at: iso(40), kind: "nudge" }]);
+    expect(await object.scheduled()).toEqual([{ at: iso(50), kind: "nudge" }]);
     await startFocus(33, { nodeId: actionId });
     const apple = apns(200);
     await object.setRules(rules(active));
     expect(await object.scheduled()).toEqual([]);
     expect(alarmAt()).toBeNull();
-    await wake(40);
+    await wake(50);
     expect(apple).not.toHaveBeenCalled();
   });
 
@@ -364,10 +372,10 @@ describe("利用者ごとの予約と配信", () => {
     const { object, startFocus, wake } = await setup({ ladder });
     await startFocus(30, { [field]: selected.actionId.toUpperCase(), completed: false });
     await object.setRules(rules({ ...active, ladder }));
-    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(40) }]);
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(50) }]);
     const apple = apns(200);
-    await wake(40);
-    await wake(offset + 10);
+    await wake(50);
+    await wake(offset + 20);
     expect(apple).toHaveBeenCalledOnce();
     expect(apple.mock.calls[0]?.[1].body).toContain(`"actionId":"${actionId}"`);
   });
@@ -376,13 +384,13 @@ describe("利用者ごとの予約と配信", () => {
     const later = { ...block, actionId: crypto.randomUUID(), start: at(35) };
     const { object, startFocus } = await setup({ ladder: { plan: { ...plan, blocks: [block, later] } } });
     await startFocus(31, { nodeId: variant === "省略" ? undefined : crypto.randomUUID(), completed: false });
-    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(45) }]);
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(55) }]);
   });
 
   it("前の計画日に始めた同じ行動を今日の開始に数えない", async () => {
     const { object, startFocus } = await setup();
     await startFocus(0, { nodeId: actionId, startedAt: iso(-300) });
-    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(40) }]);
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(50) }]);
   });
 
   it("計画の同期前に届いた時刻だけの開始と ID 付きの開始を両方読む", async () => {
@@ -394,16 +402,18 @@ describe("利用者ごとの予約と配信", () => {
     expect(await object.scheduled()).toEqual([]);
   });
 
-  it.each([true, false])("ほかの予約がない日も10分で開始の有無を数える。5分後の電話あり %s", async urgent => {
+  it.each([true, false])("ほかの予約がない日も10分で開始の有無を数える。15分後の電話あり %s", async urgent => {
     const blocks = [{ ...block, mustToday: true }];
     const outlooks = urgent ? [outlook] : [];
     const { object, values, types, wake, alarmAt } = await setup({ ladder: { plan: { date, blocks, outlooks } } });
-    if (urgent) await wake(35);
-    expect(await object.scheduled()).toEqual([]);
     expect(alarmAt()).toBe(at(40));
     await wake(40);
-    expect(alarmAt()).toBeNull();
     expect(values.get("starts")).toMatchObject([{ actionId, started: false }]);
+    expect(types()).toEqual([]);
+    expect(alarmAt()).toBe(urgent ? at(45) : null);
+    if (urgent) await wake(45);
+    expect(await object.scheduled()).toEqual([]);
+    expect(alarmAt()).toBeNull();
     expect(types()).toEqual(urgent ? ["voip"] : []);
   });
 
@@ -414,26 +424,26 @@ describe("利用者ごとの予約と配信", () => {
     await object.focusStarted(at(30));
     await object.focusStarted(at(30));
     expect(values.get("starts")).toMatchObject([{ actionId, started: true }]);
-    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(65) }]);
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(75) }]);
   });
 
   it("開始の促しは2分を超えて遅れたら捨て、同じ行動を移動しても2回は鳴らさない", async () => {
     const { object, types, wake } = await setup();
-    await wake(43);
+    await wake(53);
     expect(types()).toEqual([]);
     expect((await object.status()).last).toBeNull();
     for (const offset of [100, 180]) {
       await object.setRules(rules({ morningMinutes: null, ladder: { plan: { ...plan, blocks: [{ ...block, start: at(offset) }] } } }));
-      await wake(offset + 10);
+      await wake(offset + 20);
     }
     expect(types()).toEqual(["voip"]);
   });
 
   it("遅れが2分以内でも、締切を過ぎた行動では鳴らさない", async () => {
-    const outlooks = [{ ...outlook, dueAt: at(36) }];
+    const outlooks = [{ ...outlook, dueAt: at(46) }];
     const { object, types, wake } = await setup({ ladder: { plan: { ...plan, outlooks } } });
-    expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }]);
-    await wake(36);
+    expect(await object.scheduled()).toEqual([{ at: iso(45), kind: "nudge" }]);
+    await wake(46);
     expect(types()).toEqual([]);
     expect((await object.status()).last).toBeNull();
   });
@@ -442,7 +452,7 @@ describe("利用者ごとの予約と配信", () => {
     const { object, types, wake } = await setup({ busy: [event] });
     await object.setRingForCalls(false, start);
     expect(await object.scheduled()).toEqual([]);
-    await wake(40);
+    await wake(50);
     await wake(60);
     expect(types()).toEqual([]);
   });
@@ -533,7 +543,7 @@ describe("本人の操作", () => {
     await object.setRules(rules(active));
     expect(await object.scheduled()).toEqual([]);
     const apple = apns(200);
-    await wake(40);
+    await wake(50);
     expect(apple).not.toHaveBeenCalled();
   });
 
@@ -549,7 +559,7 @@ describe("本人の操作", () => {
 
   it.each(["answered", "declined", "missed", undefined])("未着手の電話に対する %s と開始を別に数え、次の着信を選ぶ", async response => {
     const { apple, object, values, wake, post } = await setup({ busy: [{ start: iso(140), end: iso(150) }] });
-    await wake(40);
+    await wake(50);
     const body = apple.mock.calls[0]?.[1].body;
     if (typeof body !== "string") throw new Error("missing_voip");
     const { callId } = JSON.parse(body) as { callId: string };
@@ -561,8 +571,8 @@ describe("本人の操作", () => {
     expect(db).not.toHaveBeenCalled();
     expect(values.get("starts")).toMatchObject([{ actionId, started: false }]);
     if (response === "answered") {
-      vi.setSystemTime(at(41));
-      await object.focusStarted(at(41));
+      vi.setSystemTime(at(51));
+      await object.focusStarted(at(51));
       expect(values.get("starts")).toMatchObject([{ actionId, started: true }]);
     }
     const push = apns(200);
@@ -591,7 +601,7 @@ describe("送信直前の照合と応答の確定", () => {
       await object.notStarted({ actionId });
       return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
     });
-    await wake(40);
+    await wake(50);
     expect(types()).toEqual(["voip"]);
     expect((await object.status()).last).toBeNull();
   });
@@ -600,13 +610,13 @@ describe("送信直前の照合と応答の確定", () => {
     const { object, types, values, wake } = await setup({ busy: [{ start: iso(140), end: iso(150) }] });
     const callId = crypto.randomUUID();
     vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(callId);
-    await wake(40);
+    await wake(50);
     expect(await object.ringResponse(callId, "answered")).toBe(true);
-    vi.setSystemTime(at(41));
+    vi.setSystemTime(at(51));
     expect(await object.ringResponse(callId, "declined")).toBe(true);
     await wake(110);
     expect(types()).toEqual(["voip", "voip"]);
-    expect(values.get("contacts")).toMatchObject([{ response: "answered", answeredAt: at(40) }, { mode: "ring" }]);
+    expect(values.get("contacts")).toMatchObject([{ response: "answered", answeredAt: at(50) }, { mode: "ring" }]);
   });
 
   it.each([
@@ -615,7 +625,7 @@ describe("送信直前の照合と応答の確定", () => {
     const { object, values, wake } = await setup();
     const callId = crypto.randomUUID();
     vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(callId);
-    await wake(40);
+    await wake(50);
     expect(await object.ringResponse(callId, first)).toBe(true);
     expect(await object.ringResponse(callId, second)).toBe(true);
     expect(values.get("contacts")).toMatchObject([{ response }]);
@@ -623,9 +633,9 @@ describe("送信直前の照合と応答の確定", () => {
 
   it("端末の応答報告が届かなくても nudge の通話開始で着信への応答を記録する", async () => {
     const { object, types, values, wake } = await setup({ busy: [{ start: iso(140), end: iso(150) }] });
-    await wake(40);
+    await wake(50);
     await object.answered("nudge");
-    expect(values.get("contacts")).toMatchObject([{ kind: "nudge", response: "answered", answeredAt: at(40) }]);
+    expect(values.get("contacts")).toMatchObject([{ kind: "nudge", response: "answered", answeredAt: at(50) }]);
     await wake(110);
     expect(types()).toEqual(["voip", "voip"]);
   });
@@ -713,14 +723,14 @@ describe("上流の障害と本人の割り込み", () => {
     expect(types()).toEqual(["voip"]);
   });
 
-  it("旧端末でも通話で頼んだ日は9:35の合意と12:10の声かけを通知にし、翌日は電話に戻す", async () => {
+  it("旧端末でも通話で頼んだ日は9:45の合意と12:10の声かけを通知にし、翌日は電話に戻す", async () => {
     const settings = { morningMinutes: null, ladder: undefined, checkinAfter: [iso(240), iso(1440 + 240)] };
     const { object, types, wake } = await setup(settings);
     await object.setQuestion(start + 2 * DAY, start);
     await object.setAgreed([at(90), at(1440 + 90)]);
     await object.quietFromCall(crypto.randomUUID(), start);
     await object.setRules(rules(settings));
-    for (const time of [95, 250, 1440 + 95, 1440 + 250]) await wake(time);
+    for (const time of [105, 250, 1440 + 105, 1440 + 250]) await wake(time);
     expect(types()).toEqual(["alert", "alert", "voip", "voip"]);
   });
 
@@ -732,8 +742,8 @@ describe("上流の障害と本人の割り込み", () => {
       await object.quietFromCall(crypto.randomUUID(), Date.now());
       return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
     });
-    await wake(95);
-    await wake(96);
+    await wake(105);
+    await wake(106);
     expect(types()).toEqual(["voip", "alert"]);
   });
 
@@ -800,7 +810,7 @@ describe("上流の障害と本人の割り込み", () => {
   });
 
   it.each([403, 429, 503])("禁止時間の後に出した締切前の通知が%sでも、集中待ちに戻して毎秒起こさない", async status => {
-    const urgent = { ...block, start: at(45), mustToday: true };
+    const urgent = { ...block, start: at(35), mustToday: true };
     const current = { date, blocks: [urgent], outlooks: [{ ...outlook, dueAt: at(63) }] };
     const { object, wake, apple, types, alarmAt } = await setup({
       avoidCalls: [{ start: iso(48), end: iso(55) }], ladder: { plan: current },
@@ -819,7 +829,7 @@ describe("上流の障害と本人の割り込み", () => {
   it.each([503, "通信失敗"])("8:00の無音同期が%sでも、同期は一度で8:25の電話と8:55の必須行動は届く", async failure => {
     const settings = {
       morningMinutes: 505,
-      ladder: { plan: { date, blocks: [{ ...block, start: at(50), mustToday: true }], outlooks: [{ ...outlook, dueAt: at(720) }] } },
+      ladder: { plan: { date, blocks: [{ ...block, start: at(40), mustToday: true }], outlooks: [{ ...outlook, dueAt: at(720) }] } },
     };
     const { object, apple, types, wake } = await setup(settings);
     await object.setQuestion(start + DAY, start);
@@ -874,7 +884,7 @@ describe("上流の障害と本人の割り込み", () => {
   });
 
   it.each([["503", 503], ["通信失敗", 0]] as const)("朝の電話が%sで保留した1時間に重なる締切相談と締切当日の行動は、保留が明けてから45分おきに通知する", async (_, status) => {
-    const later = { taskId: crypto.randomUUID(), actionId: crypto.randomUUID(), start: at(70), mustToday: true };
+    const later = { taskId: crypto.randomUUID(), actionId: crypto.randomUUID(), start: at(60), mustToday: true };
     const planWith = (first: "tight" | "short") => ({
       date, blocks: [{ ...block, start: at(50), mustToday: true }, later],
       outlooks: [{ ...outlook, dueAt: at(720), outlook: first }, { ...outlook, taskId: later.taskId, dueAt: at(720) }],
@@ -888,7 +898,7 @@ describe("上流の障害と本人の割り込み", () => {
     await wake(35);
     vi.setSystemTime(at(40));
     await object.setRules(rules({ ...active, morningMinutes: 505, ladder: { plan: planWith("short") } }));
-    for (const minute of [50, 55, 75]) await wake(minute);
+    for (const minute of [60, 65, 75]) await wake(minute);
     expect(types()).toEqual(["voip", "alert"]);
     for (const minute of [85, 130, 175]) await wake(minute);
     const sent = (values.get("contacts") as ContactRecord[]).filter(item => item.mode === "notify" && item.kind !== "morning");
@@ -902,7 +912,7 @@ describe("上流の障害と本人の割り込み", () => {
   it.each([["503", false, 503], ["通信失敗", false, 0], ["通信失敗", true, 0]] as const)(
     "締切当日の行動の電話が%sなら保留が明けてから一度だけ通知する。応答が届いていれば通知しない。応答 %s", async (_, answered, status) => {
     const { object, values, apple, types, wake } = await setup({
-      ladder: { plan: { date, blocks: [{ ...block, start: at(50), mustToday: true }], outlooks: [{ ...outlook, dueAt: at(720) }] } },
+      ladder: { plan: { date, blocks: [{ ...block, start: at(40), mustToday: true }], outlooks: [{ ...outlook, dueAt: at(720) }] } },
     });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     if (status) apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status }));
@@ -940,10 +950,10 @@ describe("上流の障害と本人の割り込み", () => {
     const { object, values, apple, wake } = await setup();
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apple.mockImplementationOnce(async () => {
-      await object.focusStarted(at(40));
+      await object.focusStarted(at(50));
       return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
     });
-    await wake(40);
+    await wake(50);
     expect(apple).toHaveBeenCalledOnce();
     expect(values.get("contacts")).toEqual([]);
     expect((await object.status()).last).toBeNull();
@@ -957,7 +967,7 @@ describe("同じ時刻に重なった連絡", () => {
     .map(item => [item.key, (item.at - start) / minute, item.mode, item.state]);
 
   it("朝の電話が503で通知へ回る8:35に締切当日の行動が重なっても、朝の通知を出し、行動は保留が明けてから通知する", async () => {
-    const must = urgent(30);
+    const must = urgent(20);
     const { object, values, apple, wake } = await setup({
       morningMinutes: 505, ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } },
     });
@@ -972,7 +982,7 @@ describe("同じ時刻に重なった連絡", () => {
   });
 
   it("静かな日に締切当日の行動を45分後へ回しても、同じ8:25の朝は通知で出す", async () => {
-    const [first, second] = [urgent(0), urgent(20)];
+    const [first, second] = [urgent(-10), urgent(10)];
     const { object, values, wake } = await setup({
       morningMinutes: 505, ladder: { quietDate: date, plan: { date, blocks: [first, second], outlooks: [due(first), due(second)] } },
     });
@@ -985,7 +995,7 @@ describe("同じ時刻に重なった連絡", () => {
   });
 
   it("後へ回した締切の相談が遅れた起動で不要になっても、同じ時刻へ回した締切当日の行動は通知する", async () => {
-    const [first, second] = [urgent(0), urgent(20)];
+    const [first, second] = [urgent(-10), urgent(10)];
     const other = crypto.randomUUID();
     const view = (level: "tight" | "short") => ({ quietDate: date, plan: { date, blocks: [first, second], outlooks: [
       due(first), due(second), { ...outlook, taskId: other, dueAt: at(51), outlook: level },
@@ -993,14 +1003,14 @@ describe("同じ時刻に重なった連絡", () => {
     const { object, values, wake } = await setup({ ladder: view("tight") });
     vi.setSystemTime(at(1));
     await object.setRules(rules({ ...active, ladder: view("short") }));
-    for (const offset of [5, 11, 25, 51.5]) await wake(offset);
+    for (const offset of [5, 21, 25, 51.5]) await wake(offset);
     expect(sent(values)).toEqual([
       [`action:${date}:${first.actionId}`, 5, "notify", "accepted"], [`action:${date}:${second.actionId}`, 51.5, "notify", "accepted"],
     ]);
   });
 
   it.each([[60, 125], [80, 70]])("朝と締切当日の行動が8:25に重なり、8:00から%i分後に予定が始まる日も、45分後へ回した朝の通知を%i分後に出す", async (eventStart, notified) => {
-    const must = urgent(20);
+    const must = urgent(10);
     const { object, values, wake } = await setup({
       morningMinutes: 505, busy: [{ start: iso(eventStart), end: iso(120) }],
       ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } },
@@ -1018,8 +1028,8 @@ describe("同じ時刻に重なった連絡", () => {
       await object.quietFromCall(crypto.randomUUID(), Date.now());
       return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
     });
-    await wake(40);
-    await wake(40 + 1 / 60);
+    await wake(50);
+    await wake(50 + 1 / 60);
     expect(types()).toEqual(["voip", "alert"]);
   });
 
@@ -1034,7 +1044,7 @@ describe("同じ時刻に重なった連絡", () => {
   }
 
   it.each(["9:20まで", "終日"])("朝の電話を決めている間に、準備が8:45からの%sの予定が消えて朝の時刻も変わったら、空いた8:50に締切当日の行動を通知する", async span => {
-    const [first, second] = [urgent(0), urgent(20)];
+    const [first, second] = [urgent(-10), urgent(10)];
     const busy = [{ start: iso(75), end: iso(span === "終日" ? 960 : 80), prepareAt: iso(45) }];
     const view = (quietDate?: string, morningMinutes = 505) => ({ morningMinutes, aiConsent: true, ladder: { quietDate, plan: {
       date, blocks: [first, second], outlooks: [due(first), { ...due(second), dueAt: at(58) }],
@@ -1058,7 +1068,7 @@ describe("同じ時刻に重なった連絡", () => {
   });
 
   it("朝の電話が503で通知へ回った8:35の起動が1分遅れ、8:36の予定前の連絡と重なっても、朝の通知を出す", async () => {
-    const must = urgent(30);
+    const must = urgent(20);
     const { object, values, apple, wake } = await setup({
       morningMinutes: 505, busy: [{ start: iso(66), end: iso(79) }], ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } },
     });
@@ -1073,7 +1083,7 @@ describe("同じ時刻に重なった連絡", () => {
   });
 
   it("静かな日に8:25の朝の起動が1分遅れて締切当日の行動と重なり、APNsが9:20まで503でも、行動は保留が明ける9:26に通知する", async () => {
-    const must = urgent(21);
+    const must = urgent(11);
     const state = await setup({ morningMinutes: 505, ladder: { quietDate: date, plan: {
       date, blocks: [must], outlooks: [{ ...due(must), dueAt: at(110) }],
     } } });
@@ -1093,7 +1103,7 @@ describe("同じ時刻に重なった連絡", () => {
     ["10:00までの予定が入ったままなら10:05へ移して", 120, false, 125], ["10:00までの予定が消えたら元の9:10に", 120, true, 70],
     ["今日の残りを埋める予定が消えたら元の9:10に", 960, true, 70],
   ] as const)("9:10へ回した朝の通知の前に、準備が9:05からの予定が入っても、%s出す", async (_, end, removed, notified) => {
-    const must = urgent(20);
+    const must = urgent(10);
     const view = { morningMinutes: 505, ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } } };
     const state = await setup(view);
     const { object, values, wake } = state;
@@ -1108,7 +1118,7 @@ describe("同じ時刻に重なった連絡", () => {
   });
 
   it("9:10に別の締切当日の行動の電話を送っている間に9:12からの予定が届いても、朝の通知は9:55の1件だけにする", async () => {
-    const [first, second] = [urgent(20), urgent(65)];
+    const [first, second] = [urgent(10), urgent(55)];
     const view = { morningMinutes: 505, ladder: { plan: { date, blocks: [first, second], outlooks: [first, second].map(due) } } };
     const state = await setup(view);
     const { object, values, apple, wake } = state;
@@ -1141,9 +1151,9 @@ describe("同じ時刻に重なった連絡", () => {
       const view = rules({ ...active, ...worsened([risk], "short") });
       await object.setRules(view);
       failOver(apple, () => resent === "同じ規則" ? object.setRules(view) : object.setAgreed([]));
-      await wake(10);
+      await wake(20);
       expect(apple).toHaveBeenCalledTimes(2);
-      expect(sent(values)).toEqual([[`at_risk:${date}`, 10, "ring", "accepted"]]);
+      expect(sent(values)).toEqual([[`at_risk:${date}`, 20, "ring", "accepted"]]);
     });
 
     it("悪化したタスクが別のタスクに替わったら、古いタスクを指したまま送り直さず、いまの計画で電話を届ける", async () => {
@@ -1155,12 +1165,12 @@ describe("同じ時刻に重なった連絡", () => {
       const { object, values, apple, wake } = await setup(short());
       await object.setRules(rules({ ...active, ...short(first.taskId) }));
       failOver(apple, () => object.setRules(rules({ ...active, ...short(second.taskId) })));
-      await wake(10);
-      await wake(10);
+      await wake(20);
+      await wake(20);
       const targets = apple.mock.calls.map(([, init]) =>
         typeof init.body === "string" ? (JSON.parse(init.body) as { taskId?: string }).taskId : null);
       expect(targets).toEqual([first.taskId, undefined]);
-      expect(sent(values)).toEqual([[`at_risk:${date}`, 10, "ring", "accepted"]]);
+      expect(sent(values)).toEqual([[`at_risk:${date}`, 20, "ring", "accepted"]]);
     });
 
     it("別の行動を見送られたら、送信中の締切の相談は電話をやめ、1秒後に通知で届ける", async () => {
@@ -1168,13 +1178,13 @@ describe("同じ時刻に重なった連絡", () => {
       const { object, apple, types, wake } = await setup(worsened([other, risk], "tight"));
       await object.setRules(rules({ ...active, ...worsened([other, risk], "short") }));
       failOver(apple, () => object.notStarted({ actionId: other.actionId }));
-      await wake(10);
-      await wake(10 + 1 / 60);
+      await wake(20);
+      await wake(20 + 1 / 60);
       expect(types()).toEqual(["voip", "alert"]);
     });
 
     it("別の行動を見送られても、8:25と8:26に重なった締切当日の行動は2件とも通知する", async () => {
-      const [first, second, other] = [urgent(20), urgent(21), urgent(150)];
+      const [first, second, other] = [urgent(10), urgent(11), urgent(150)];
       const state = await setup({ ladder: { plan: { date, blocks: [first, second, other], outlooks: [first, second, other].map(due) } } });
       const { object, values, apple, wake } = state;
       failOver(apple, () => object.notStarted({ actionId: other.actionId }));
@@ -1188,7 +1198,7 @@ describe("同じ時刻に重なった連絡", () => {
   });
 });
 
-const nudge: Placed = { at: at(40), kind: "nudge", subject: { type: "action", actionId, dueAt: outlook.dueAt } };
+const nudge: Placed = { at: at(50), kind: "nudge", subject: { type: "action", actionId, dueAt: outlook.dueAt } };
 const answered = (time: number): ContactRecord => ({
   key: String(time), at: time, kind: "checkin", mode: "ring", state: "accepted", response: "answered", callId: crypto.randomUUID(),
 });
@@ -1242,7 +1252,8 @@ describe("電話を控える条件", () => {
 
 describe("計画と声かけの時刻", () => {
   it.each([
-    ["normal", true, 5], ["normal", false, 10], ["proactive", false, 5], ["gentle", true, 10],
+    ["normal", true, 15], ["normal", false, 20], ["proactive", true, 15], ["proactive", false, 15],
+    ["gentle", true, 20], ["gentle", false, 20],
   ] as const)("%s で今日必須が %s の場合は %i 分後。同じ行動の2枠目は鳴らさない", (intensity, mustToday, wait) => {
     const blocks = [{ ...block, mustToday }, { ...block, start: at(90) }];
     const rules = { ...schedule, ladder: { intensity, plan: { ...plan, blocks } } };
@@ -1257,21 +1268,21 @@ describe("計画と声かけの時刻", () => {
     }
   });
 
-  it("工程が分かればその中間期限を優先する。今日が限度なら5分、余裕1日なら10分、2日なら電話しない", () => {
+  it("工程が分かればその中間期限を優先する。今日が限度なら15分、余裕1日なら20分、2日なら電話しない", () => {
     const reminders = (latestDay: string, slackDays: number, level: "ok" | "tight") => {
       const blocks = [{ ...block, milestone: { latestDay, slackDays } }];
       const outlooks = [{ ...outlook, dueAt: start + 7 * DAY, outlook: level }];
       return placeNudges({ ...schedule, ladder: { plan: { ...plan, blocks, outlooks } } }, [], [], start).map(item => item.at);
     };
-    expect(reminders(date, 0, "ok")).toEqual([at(35)]);
-    expect(reminders("2026-12-09", 1, "ok")).toEqual([at(40)]);
+    expect(reminders(date, 0, "ok")).toEqual([at(45)]);
+    expect(reminders("2026-12-09", 1, "ok")).toEqual([at(50)]);
     expect(reminders("2026-12-10", 2, "tight")).toEqual([]);
   });
 
-  it("同じ計画日の締切は5分後。違う日の計画や取り消した合意では鳴らさない", () => {
+  it("同じ計画日の締切は15分後。違う日の計画や取り消した合意では鳴らさない", () => {
     const today = { ...plan, outlooks: [{ ...outlook, dueAt: at(210), outlook: "ok" as const }] };
     const calls = (plan: LadderPlan) => placeNudges({ ...schedule, ladder: { plan } }, [], [], start);
-    expect(calls(today).map(call => call.at)).toEqual([at(35)]);
+    expect(calls(today).map(call => call.at)).toEqual([at(45)]);
     expect(calls({ ...today, date: "2026-12-07" })).toEqual([]);
     expect(calls({ ...today, blocks: [{ ...block, agreed: true }] })).toEqual([]);
   });

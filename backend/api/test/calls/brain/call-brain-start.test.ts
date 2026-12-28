@@ -35,7 +35,7 @@ it.each([false, true])("行動の電話に出たことを着信の管理に一�
   const scheduler = fakeScheduler();
   const answered = vi.spyOn(scheduler.CALL_SCHEDULER.get(), "answered");
   await start({ ...action, supportsCallBrain, actionId: node.id }, scheduler.bindings);
-  expect(answered).toHaveBeenCalledExactlyOnceWith("nudge");
+  expect(answered).toHaveBeenCalledExactlyOnceWith("nudge", { actionId: node.id });
 });
 
 for (const custom of [false, true]) {
@@ -56,11 +56,12 @@ for (const custom of [false, true]) {
     const { variables, callBrainToken } = result;
     expect(!!callBrainToken).toBe(custom);
     expect(variables.opening_line).not.toContain("確認せんでええ");
-    expect(variables.opening_line).toEqual(variables.verified_plan_summary);
+    expect(variables.opening_line).toMatch(/^[^？?]+？$/u);
     if (row.risk) {
       expect(variables.opening_line).toContain(`締切まであと${String(row.available)}分で、作業は${String(row.minutes)}分かかる見込みやよ。`);
       expect(variables.opening_line).not.toContain("分足りない");
-      expect(variables.opening_line).toContain("できれば");
+      expect(variables.verified_plan_summary).toContain("できれば");
+      expect(variables.opening_line).toContain("範囲を絞るか、期限を相談するか、どっちがええ？");
       expect(result.shortCallKind).toBe("at_risk");
       if (callBrainToken) {
         const state = await objects.get(callBrainToken)?.brain.begin([]);
@@ -68,11 +69,11 @@ for (const custom of [false, true]) {
         expect(state?.call.plan?.candidates.map(c => c.taskId)).toEqual([task.id]);
       } else {
         expect(variables.call_goal).toContain("締切");
-        expect(variables.deadline_risk).toBe(variables.opening_line);
+        expect(variables.deadline_risk).toBe(variables.verified_plan_summary);
       }
     } else {
-      expect(variables.opening_line).toBe(`「下書き」は明日${row.slot ?? ""}に置き直したよ。`);
-      expect(variables.opening_line).not.toContain("？");
+      expect(variables.opening_line).toContain(`「下書き」、明日${row.slot ?? ""}から${String(row.minutes)}分`);
+      expect(variables.opening_line).not.toContain("置き直した");
       if (callBrainToken) expect((await objects.get(callBrainToken)?.brain.begin([]))?.call.plan).toBeUndefined();
       else expect(variables.call_goal).toContain("新しく促さない");
     }
@@ -84,7 +85,7 @@ it("締切を過ぎた行動を解消済みにしない", async () => {
   task.due_at = instant("08:55");
   const { variables } = await start({ ...action, actionId: node.id, future });
   expect(variables.opening_line).toContain("締切を過ぎとるよ");
-  expect(variables.deadline_risk).toEqual(variables.opening_line);
+  expect(variables.deadline_risk).toEqual(variables.verified_plan_summary);
 });
 
 function pair() {
@@ -179,7 +180,9 @@ it.each(["evening", "checkin", "nudge"])("配信済み端末の %s は既定の�
   expect(response.variables).not.toHaveProperty("verified_plan_summary");
   expect(response.variables).not.toHaveProperty("short_call_kind");
   expect(Object.keys(response).sort()).toEqual(["callId", "conversationToken", "decision", "slotContext", "variables"]);
-  expect(objects.size).toBe(0);
+  expect(objects.size).toBe(1);
+  expect(response.variables.secret__call_id).toBe(response.callId);
+  expect(response).not.toHaveProperty("callBrainToken");
   expect(db.mock.calls.find(([url]) => url.hostname === "api.elevenlabs.io")?.[0].searchParams.get("agent_id")).toBe("legacy");
 });
 
@@ -190,13 +193,14 @@ it("設定を足さない新端末でも、予定前・着手・締切の主題�
   expect(first.shortCallKind).toBe("before_event");
   expect(first.variables.short_call_kind).toBe("before_event");
   expect(first.variables.opening_line).toMatch(/10時.*予定.*下書き/u);
-  expect(first.variables.opening_line).toContain(first.variables.verified_plan_summary);
+  expect(first.variables.opening_line).toMatch(/今から20分.*？$/u);
+  expect(first.variables.verified_plan_summary).toMatch(/10時.*下書き/u);
   expect(JSON.stringify(first.variables)).not.toContain(event.title);
   expect(first).not.toHaveProperty("callBrainToken");
   expect(first).not.toHaveProperty("callProjection");
   const action = await start({ kind: "nudge", supportsCallBrain: true });
   expect(action.shortCallKind).toBe("action");
-  expect(action.variables.opening_line).toMatch(/下書き.*始め/u);
+  expect(action.variables.opening_line).toBe("「下書き」、手つけられそう？");
   task.due_at = instant("09:05");
   const risk = await start({ kind: "checkin", supportsCallBrain: true, shortCallKind: "at_risk" });
   expect(risk.shortCallKind).toBe("at_risk");
@@ -220,7 +224,8 @@ it("夜は計画を記録し直す前に履歴を読み、済んだ分と残り�
   expect(call.shortCallKind).toBeNull();
   expect(call.variables.short_call_kind).toBe("");
   expect(call.variables.verified_plan_summary).toMatch(/今日.*構成.*1件.*完了.*1件.*残り.*1件.*明日以降.*下書き/u);
-  expect(call.variables.opening_line).toContain(call.variables.verified_plan_summary);
+  expect(call.variables.opening_line).toMatch(/今日の予定1件.*完了の記録は1件.*？$/u);
+  expect(call.variables.opening_line).not.toContain("明日以降");
   expect(call).not.toHaveProperty("callBrainToken");
   const order = db.mock.calls.map(([url]) => url.pathname);
   const read = order.findIndex(path => path.endsWith("/fm_placements"));
@@ -229,14 +234,14 @@ it("夜は計画を記録し直す前に履歴を読み、済んだ分と残り�
   if (write >= 0) expect(read).toBeLessThan(write);
 });
 
-it("要約版・通常版・短い版のエージェントを選び、印と計算の入力は動的変数に含めない", async () => {
+it.each(["ai-v2", "ai-v3"])("%s の版を保って要約版・通常版・短い版を選び、印と計算の入力は動的変数に含めない", async version => {
   const { profile, db, calls } = server();
   const { bindings, objects } = await brainEnv();
   bindings.ELEVENLABS_SUMMARY_AGENT_ID = "summary";
   const summary = await start(before, bindings);
   expect(summary).not.toHaveProperty("callBrainToken");
   expect(summary.variables.short_call_kind).toBe("before_event");
-  profile.ai_consent_version = AI_CONSENT_VERSION;
+  profile.ai_consent_version = version;
   profile.ai_consent_at = day.now;
   const regular = await start({ kind: "manual", supportsCallBrain: true }, bindings);
   const short = await start(before, bindings);
@@ -253,13 +258,14 @@ it("要約版・通常版・短い版のエージェントを選び、印と計�
     assert(stored);
     expect(stored.callId).toBe(result.callId);
     expect(stored.userId).toBe(profile.user_id);
-    expect(stored.context.consentVersion).toBe(AI_CONSENT_VERSION);
-    expect(preparedContext(stored.context)).not.toContain(AI_CONSENT_VERSION);
-    expect(JSON.stringify(result.variables)).not.toContain(AI_CONSENT_VERSION);
+    expect(stored.context.consentVersion).toBe(version);
+    expect(preparedContext(stored.context)).not.toContain(version);
+    expect(JSON.stringify(result.variables)).not.toContain(version);
     expect(stored.context.plan?.verified).toBe(true);
     expect(JSON.stringify(stored)).not.toMatch(/"engine"|"capacity"|"cognitive"|"uncertainty"|"basis"/u);
     expect(JSON.stringify(stored)).not.toContain(event.title);
     expect(result).not.toHaveProperty("callProjection");
   }
-  expect(objects.size).toBe(2);
+  expect(objects.size).toBe(3);
+  expect(summary.variables.secret__call_id).toBe(summary.callId);
 });

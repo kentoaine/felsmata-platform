@@ -79,7 +79,7 @@ describe("朝・夜の置き場所", () => {
     const blocked = rules({ avoidCalls: [span(at(12), at(13))], checkinAfter: [at(12, 10)] });
     expect(placeCheckins(blocked, at(7))).toEqual([]);
     expect(retryAfter(blocked, at(11, 50))).toBeNull();
-    expect(placeNudges(blocked, [at(11, 53), at(12, 55)], [], at(7))).toEqual([{ at: at(13), kind: "nudge" }]);
+    expect(placeNudges(blocked, [at(11, 43), at(12, 45)], [], at(7))).toEqual([{ at: at(13), kind: "nudge" }]);
   });
 
   it("予定がなければ設定時刻どおり", () => {
@@ -185,24 +185,24 @@ describe("鳴らし直しとバッファ", () => {
 });
 
 describe("合意した時刻の取りかかりの電話", () => {
-  const fullDay = [at(9, 5), at(11, 5), at(14, 5)];
+  const fullDay = [at(9, 15), at(11, 15), at(14, 15)];
 
-  it("合意した開始時刻の5分後に置き、過ぎたものと同じ時刻の重なりは置かない", () => {
-    expect(placeNudges(rules(), [at(19), at(14), at(19)], [], at(14, 6))).toEqual([{ at: at(19, 5), kind: "nudge" }]);
+  it("合意した開始時刻の15分後に置き、過ぎたものと同じ時刻の重なりは置かない", () => {
+    expect(placeNudges(rules(), [at(19), at(14), at(19)], [], at(14, 16))).toEqual([{ at: at(19, 15), kind: "nudge" }]);
   });
 
   it("合意の30分前から電話の時刻までに集中を始めていれば置かない", () => {
     expect(placeNudges(rules(), [at(19)], [at(18, 30)], at(12))).toEqual([]);
-    expect(placeNudges(rules(), [at(19)], [at(19, 4)], at(12))).toEqual([]);
-    expect(placeNudges(rules(), [at(19)], [at(19, 5)], at(12))).toEqual([]);
-    expect(placeNudges(rules(), [at(19)], [at(18, 29), at(19, 6)], at(12))).toEqual([{ at: at(19, 5), kind: "nudge" }]);
+    expect(placeNudges(rules(), [at(19)], [at(19, 14)], at(12))).toEqual([]);
+    expect(placeNudges(rules(), [at(19)], [at(19, 15)], at(12))).toEqual([]);
+    expect(placeNudges(rules(), [at(19)], [at(18, 29), at(19, 16)], at(12))).toEqual([{ at: at(19, 15), kind: "nudge" }]);
   });
 
   it("予定と前後の余白にかかる電話はずらさず、集中を始めていない空きにだけ置く", () => {
     const schedule = rules({ busy: [span(at(13), at(13, 20))] });
-    const agreed = [at(19), at(13), at(12, 43), at(13, 24), at(13, 25), at(11)];
+    const agreed = [at(19), at(13), at(12, 33), at(13, 14), at(13, 15), at(11)];
     expect(placeNudges(schedule, agreed, [at(11)], at(9))).toEqual([
-      { at: at(13, 30), kind: "nudge" }, { at: at(19, 5), kind: "nudge" },
+      { at: at(13, 30), kind: "nudge" }, { at: at(19, 15), kind: "nudge" },
     ]);
     expect(placeNudges(schedule, [at(13)], [], at(9))).toEqual([]);
   });
@@ -211,14 +211,14 @@ describe("合意した時刻の取りかかりの電話", () => {
     const agreed = [at(19), at(9), at(14), at(11)];
     const planned = (sent: number[]) => placeNudges(rules(), agreed, [], at(8), sent).map((call) => call.at);
     expect(planned([])).toEqual(fullDay);
-    expect(planned([at(6), at(7)])).toEqual([at(9, 5)]);
+    expect(planned([at(6), at(7)])).toEqual([at(9, 15)]);
   });
 
   it("上限に達した日の残りを除き、電話の現地日付が変わればまた置く", () => {
     const agreed = [at(19), at(23, 56), at(10, 0, 9)];
-    const nextMorning = { at: at(10, 5, 9), kind: "nudge" };
+    const nextMorning = { at: at(10, 15, 9), kind: "nudge" };
     expect(placeNudges(rules(), agreed, [], at(15), fullDay)).toEqual([
-      { at: at(0, 1, 9), kind: "nudge" }, nextMorning,
+      { at: at(0, 11, 9), kind: "nudge" }, nextMorning,
     ]);
     expect(placeNudges(rules({ timeZone: "UTC" }), agreed, [], at(15), fullDay)).toEqual([nextMorning]);
   });

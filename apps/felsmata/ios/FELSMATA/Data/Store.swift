@@ -23,6 +23,8 @@ final class Store {
     var showsSettings = false
     var showsCapacity = false
     var showsAIIntroduction = false
+    /// 同意を確かめたあとに続ける通話。確かめるだけのときは持たない。
+    var callAfterAIIntroduction: CallKind?
     var cheerCount = 0
     var tasks: [TaskItem] = []
     private(set) var completedPageIsFull = false

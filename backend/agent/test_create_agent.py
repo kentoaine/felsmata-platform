@@ -1,4 +1,3 @@
-import hashlib
 import io
 import json
 import re
@@ -23,6 +22,7 @@ class ToolAPI:
         self.saved = None
         self.omit = None
         self.model = "gpt-6.1-terra"
+        self.voice_id = None
         self.backup = EXPECTED_BACKUP
         self.calls = []
         self.read_back = False
@@ -63,9 +63,11 @@ class ToolAPI:
             prompt = {"llm": self.model, "tool_ids": ids}
             if self.backup is not None:
                 prompt["backup_llm_config"] = self.backup
+            saved = self.saved["conversation_config"]["agent"] if self.saved else {}
+            fields = {key: value for key, value in saved.get("prompt", {}).items() if key not in {"llm", "tool_ids", "backup_llm_config"}}
             return {
                 "platform_settings": create_agent.PLATFORM_SETTINGS,
-                "conversation_config": {"agent": {"prompt": prompt}},
+                "conversation_config": {"agent": {**saved, "prompt": {**fields, **prompt}}, "tts": {"voice_id": self.voice_id}},
             }
         if (method, path) in [("POST", "agents/create"), ("PATCH", "agents/sample")]:
             self.saved = body
@@ -95,8 +97,9 @@ class AgentSettingsTests(unittest.TestCase):
         prompt = self.invoke([], FELSMATA_CALL_BRAIN_URL="https://example.invalid/v1",
                              FELSMATA_CALL_BRAIN_SECRET_ID="reference")
         self.assertNotIn("custom_llm", prompt)
-        self.assertEqual(hashlib.sha256(prompt["prompt"].encode()).hexdigest(),
-                         "9ccc4522273d51c742f5803e60f295ba7a8caa834f277c8e10d87551bf5bde35")
+        self.assertIn("{{call_brief}}", prompt["prompt"])
+        self.assertEqual(create_agent.PLACEHOLDERS["call_brief"], "")
+        self.assertEqual(prompt["built_in_tools"]["end_call"], create_agent.END_CALL)
         self.assertNotIn("verified_plan_summary", prompt["prompt"])
         self.assertNotIn("short_call_kind", prompt["prompt"])
         self.assertNotIn("overrides", self.api.saved["platform_settings"])
@@ -110,7 +113,7 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(prompt["llm"], "gpt-6.1-terra")
             self.assertNotIn("custom_llm", prompt)
             for phrase in ("{{short_call_kind}}", "{{verified_plan_summary}}", "before_event", "action",
-                           "at_risk", "30〜45秒", "夜", "数字を変えず", "聞き直さない", "アプリの『今日』で確かめられるよ"):
+                           "at_risk", "最長90秒", "夜", "数字を変えず", "聞き直さない", "確認画面"):
                 self.assertIn(phrase, prompt["prompt"])
             self.assertNotIn("案を送るね", prompt["prompt"])
             self.check_variables()
@@ -304,40 +307,118 @@ class AgentSettingsTests(unittest.TestCase):
         self.invoke([])
         self.assertFalse(any(urlsplit(path).path == "agents" for _, path, _ in self.api.calls))
 
-    def test_create_pins_model_and_connects_three_client_tools(self):
+    def test_create_pins_model_and_connects_the_phone_note_and_three_webhooks(self):
         prompt = self.invoke([])
         self.assertEqual(prompt["llm"], "gpt-6.1-terra")
         self.assertEqual(prompt["backup_llm_config"], EXPECTED_BACKUP)
-        self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "new-find_slots"])
+        self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-find_times", "new-check_change", "new-task_detail"])
         self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
         self.assertEqual(self.api.tools["new-note_item"], create_agent.NOTE_TOOL)
         self.assertFalse(self.api.tools["new-note_item"]["expects_response"])
-        for name, argument, required in [("check_slot", "start", ["start", "minutes"]), ("find_slots", "after", ["minutes"])]:
+        for name, required, optional in (
+            ("find_times", ["task"], {"day", "period", "after", "busy", "smallStep"}),
+            ("check_change", ["task", "change"], {"until", "busy"}),
+            ("task_detail", ["task"], set()),
+        ):
             tool = self.api.tools["new-" + name]
-            self.assertEqual(tool["type"], "client")
-            self.assertTrue(tool["expects_response"])
-            self.assertIn(tool["response_timeout_secs"], range(5, 9))
-            self.assertEqual(tool["parameters"]["required"], required)
-            properties = tool["parameters"]["properties"]
-            self.assertEqual(properties[argument]["type"], "string")
-            self.assertEqual(properties["minutes"]["type"], "integer")
-            self.assertEqual(set(properties), {argument, "minutes"})
-            self.assertIn("行動の分数", properties["minutes"]["description"])
-            self.assertNotIn("25", properties["minutes"]["description"])
-            self.assertIn("指定した分数", tool["description"])
+            self.assertEqual(tool["type"], "webhook")
+            self.assertEqual(tool["response_timeout_secs"], 5)
+            self.assertEqual(tool["tool_error_handling_mode"], "hide")
+            api = tool["api_schema"]
+            self.assertEqual(api["url"], "https://felsmata-api.felsmata.workers.dev/v1/call-tools/" + name)
+            self.assertEqual(api["method"], "POST")
+            self.assertEqual(api["request_headers"], {"Authorization": {"variable_name": "secret__call_token"},
+                                                      "X-Call-Id": {"variable_name": "secret__call_id"}})
+            self.assertEqual(tool["dynamic_variables"]["dynamic_variable_placeholders"],
+                             {"secret__call_id": "", "secret__call_token": ""})
+            body = api["request_body_schema"]
+            self.assertEqual(body["required"], required)
+            self.assertEqual(set(body["properties"]), set(required) | optional)
+            self.assertNotIn("secret__", json.dumps(body))
+            if "busy" in optional:
+                self.assertEqual(set(body["properties"]["busy"]["items"]["properties"]), {"start", "end"})
+                self.assertRegex(body["properties"]["busy"]["description"], r"予定、食事、移動.*必ず入れる.*題名と場所は入れない")
 
-    def test_uses_only_the_answer_outcome_and_supplied_action_minutes(self):
+    def test_update_preserves_the_current_voice_unless_overridden(self):
+        for override, expected in [({}, "current"), ({"FELSMATA_VOICE_ID": "selected"}, "selected")]:
+            self.api = ToolAPI()
+            self.api.voice_id = "current"
+            self.invoke(WITH_PROMPT, **override)
+            self.assertEqual(self.api.saved["conversation_config"]["tts"]["voice_id"], expected)
+
+    def test_one_offer_one_reply_and_no_fictional_work(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
         self.assertLessEqual(len(prompt), 6396 // 2)
         self.assertLessEqual(len(prompt.encode()), 17206 // 2)
-        for phrase in ("{{question_text}}", "{{question_options}}", "outcome", "聞き直さない",
-                       "{{next_action}}", "行動の分数", "check_slot", "find_slots"):
+        for phrase in ("{{question_text}}", "{{question_options}}", "outcome", "聞き直さない", "unknowns",
+                       "{{call_brief}}", "steps", "doneWhen", "background", "offers", "spoken",
+                       "事実は一つ", "問いも一つ", "一案への「うん」は合意", "時刻を二つ並べない",
+                       "プロジェクト", "何を、いつ、何分", "約2分", "最長90秒", "今夜に作業を足さない",
+                       "find_times", "task_detail", "check_change", "確認画面"):
             self.assertIn(phrase, prompt)
-        self.assertNotRegex(prompt, "今日は何個|25分|25 分|何分空ける|電話に出られなかった")
+        self.assertNotRegex(prompt, "今日は何個|聞いとるよ|どしたん|だけは同意にしない|check_slot|find_slots|secret__")
         examples = create_agent.PLACEHOLDERS
         self.assertEqual(json.loads(examples["question_options"]), [])
-        self.assertIn("20分", examples["proposed_plan"])
-        self.assertNotIn("聞くこと", examples["task_kinds"])
+        for name in ("call_brief", "opening_line", "open_tasks", "proposed_plan", "next_action",
+                     "task_kinds", "categories", "schedule", "now_local", "today_local", "bedtime"):
+            self.assertIn(examples[name], ("", "なし"))
+
+    def test_only_ringing_calls_have_the_device_limit_in_the_hosted_prompt(self):
+        for args in ([], ["--summary"], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
+            self.api = ToolAPI()
+            prompt = self.invoke(args)["prompt"]
+            self.assertNotIn("約30秒", prompt)
+            self.assertRegex(prompt, r"声かけは最長90秒。一件に絞る。責めない。始めていない理由を聞かない")
+            self.assertRegex(prompt, r"本人が始めた相談.*時間で切らない")
+            config = self.api.saved["conversation_config"]
+            if "--update" in args:
+                self.assertNotIn("max_duration_seconds", config.get("conversation", {}))
+            else:
+                self.assertEqual(config["conversation"]["max_duration_seconds"], 600)
+
+    def test_turn_down_and_stop_are_different(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            for phrase in ("「無理」「あとで」には理由を聞かず", "短くして今やるか、別の時間に回すか、どっちがええ？",
+                           "一度だけ", "小さい一歩", "別の枠", "残りはあとで置き直すけん", "終わりの形", "叩き台の一歩", "15〜25分",
+                           "二度目の断り", "押し返さず終える", "合意にはしない", "今は話せん"):
+                self.assertIn(phrase, prompt)
+            self.assertNotRegex(prompt, "どれが近い|引っかかり")
+
+    def test_finish_by_restating_the_decision_without_a_closing_question(self):
+        for args in ([], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
+            self.api = ToolAPI()
+            settings = self.invoke(args)
+            prompt = settings["prompt"]
+            self.assertRegex(prompt, r"doneWhen に達した番は end_call だけ.*締めの一言だけ.*決めたことの復唱.*返事を待たない")
+            self.assertIn("締めの問いを足さない", prompt)
+            self.assertEqual(settings["built_in_tools"]["end_call"], create_agent.END_CALL)
+            self.assertRegex(create_agent.END_CALL["description"], r"締めの一言だけ.*ほかの発話を足さない.*ほかの用件を確かめる問いを挟まない")
+
+    def test_the_call_ends_only_on_the_persons_reply_and_never_asks_for_more(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        self.assertRegex(prompt, r"終えるのは、本人の返事で doneWhen に達したときだけ")
+        self.assertRegex(prompt, r"案を出した直後.*質問に答えた直後.*返事を待つ")
+        self.assertRegex(prompt, r"予定の変更.*終えずに.*find_times.*一案")
+        self.assertRegex(prompt, r"steps に残る問いのない段.*終える前に伝える")
+        self.assertRegex(prompt, r"本人が言った予定は終わりまでの時間帯をすべて busy に渡し.*空く時間帯を本人に聞かない")
+        self.assertRegex(prompt, r"決めたことの復唱.*新しい用件や締切を残したときだけ.*確認画面.*"
+                                 r"何も決まっていなければ「またね」.*途中で切り上げたら「ええよ、またね」")
+        self.assertRegex(prompt, r"「今は話せん」「切って」には締めの一言だけですぐ end_call")
+
+    def test_rest_is_not_an_obstacle_and_rescheduling_requires_a_tool_result(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        self.assertRegex(prompt, r"今日は無理.*今日はここまで.*休む.*理由を聞かない")
+        self.assertRegex(prompt, r"二度目の断り.*find_times.*枠だけ.*未確認.*明日.*言わない")
+        self.assertRegex(prompt, r"終わりの形.*今の返事.*一歩.*ときだけ")
+        self.assertRegex(prompt, r"smallStep.*15分未満.*そのまま")
+
+    def test_deployed_voice_override_is_preserved(self):
+        for args in ([], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
+            self.api = ToolAPI()
+            self.api.read_back = True
+            self.invoke(args, FELSMATA_VOICE_ID="fixture-voice")
+            self.assertEqual(self.api.saved["conversation_config"]["tts"]["voice_id"], "fixture-voice")
 
     def test_call_variables_match_prompt_on_create_and_update(self):
         for args in ([], WITH_PROMPT):
@@ -345,12 +426,27 @@ class AgentSettingsTests(unittest.TestCase):
             agent = self.api.saved["conversation_config"]["agent"]
             placeholders = agent["dynamic_variables"]["dynamic_variable_placeholders"]
             names = set(re.findall(r"{{(\w+)}}", prompt))
-            self.assertEqual(set(placeholders), names | {"opening_line"})
+            self.assertEqual(set(placeholders), names | {"opening_line", "secret__call_token", "secret__call_id"})
+            self.assertNotIn("secret__", prompt)
             self.assertEqual(placeholders["user_name"], "")
             self.assertNotIn("{{user_name}} さん", prompt)
             self.assertIn("呼びかけ・復唱・記憶に使わない", prompt)
             self.assertEqual(placeholders["deadline_risk"], "締切までの見通しは未確認")
             self.assertNotIn("ゴール未設定", placeholders["open_tasks"])
+
+    def test_offers_stay_short_and_candidates_stay_few(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        for phrase in ("何を、いつ、何分だけを言う。場所は言わない", "「今から20分」は時刻に直さない",
+                       "添えるのは始めやすくなる事実を一つまで", "プロジェクトや一歩の目的は、聞かれたら",
+                       "案への問いに答えたら、同じ番で案を時刻ごと言い直す", "本人の問いにはまず一言で答える",
+                       "焦りや不満は一言で受け、今できる一歩を一つ出す", "済んだら steps の案に戻る",
+                       "予定の変更や先にやる用件を聞いたら", "選ばない返事なら聞き直さず短い方を一案出す",
+                       "先にやる用件は分数を一度聞き、終わりを after に渡す",
+                       "本人が決めた新しい用件（「先方に期限を相談する」）は必ず渡す",
+                       "本人が言った量や事情は次の一言に使う", "「できたら」「〜しかないかな」は保留。決定にも note_item にもしない"):
+            self.assertIn(phrase, prompt)
+        self.assertRegex(prompt, r"候補は steps の分だけ（2件まで）.*範囲を絞ったら.*その範囲を挙げ、自分の用件かをまとめて一度聞く")
+        self.assertNotIn("場所の種類", prompt)
 
     def test_listening_does_not_pressure_or_diagnose(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
@@ -364,7 +460,7 @@ class AgentSettingsTests(unittest.TestCase):
         for args in ([], WITH_PROMPT):
             prompt = self.invoke(args)["prompt"]
             self.assertNotRegex(prompt, "関西弁|ワイ|ほなまたな|足りへん")
-            for phrase in ("やけん", "聞いとる", "もう無理", "不足", "今日はここまで", "作業を勧めない", "未着", "本名"):
+            for phrase in ("やけん", "一度に一案", "無理", "不足", "今日はここまで", "今は見送り", "未着", "本名"):
                 self.assertIn(phrase, prompt)
             config = self.api.saved["conversation_config"]
             self.assertEqual(config["tts"]["model_id"], "eleven_v4_turbo")
@@ -380,13 +476,11 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertIn("{{deadline_risk}}", prompt)
             self.assertRegex(prompt, r"休むときは.*不足や期限超過.*聞かれるのを待たず.*一件だけ")
             self.assertIn("すでに伝えた事実は繰り返さない", prompt)
-            self.assertIn("「なし」や未確認なら一文目で終え", prompt)
             self.assertIn("進捗を報告した直後は古い見積もりを使わず", prompt)
             self.assertIn("作業名が出たらその作業だけ", prompt)
-            self.assertIn("残り時間・空き時間・不足", prompt)
-            self.assertIn("不足をゼロ分と読まない", prompt)
+            self.assertIn("不足を引き算で求めない", prompt)
             self.assertIn("不明なら未確認と伝える", prompt)
-            self.assertRegex(prompt, r"今は話せん.*締切の話は一切しない")
+            self.assertRegex(prompt, r"今は話せん.*締切の話も一切しない")
             self.assertNotIn("明日で間に合う？」と聞かれた場合だけ", prompt)
 
     def test_rest_uses_only_the_projection_for_that_decision(self):
@@ -394,12 +488,12 @@ class AgentSettingsTests(unittest.TestCase):
             prompt = self.invoke(args)["prompt"]
             rule = "全部休むなら、その作業の休む場合の試算を見通しより優先"
             self.assertIn(rule, prompt)
-            self.assertIn("試算がなければ今の案の見通しを使う", prompt)
+            self.assertIn("見通しは check_change で確かめる", prompt)
             self.assertIn("余裕をみると", prompt)
             self.assertIn("一部だけ休む場合や朝だけに、全体の試算を使わない", prompt)
             self.assertIn("新しい予定", prompt)
             self.assertIn("「今日はここまで」「今は見送り」の作業を促さない", prompt)
-            self.assertIn("下準備は許可がある場合だけ提案", prompt)
+            self.assertIn("下準備を新たに依頼しない", prompt)
             self.assertNotIn("必ず「見通し」欄を確認する", prompt)
 
     def test_spoken_style_change_never_replaces_attached_tools(self):
@@ -422,26 +516,31 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertEqual(self.api.saved["platform_settings"], create_agent.PLATFORM_SETTINGS)
         self.assertEqual([path for _, path, _ in self.api.calls], ["agents/sample", "agents/sample"])
 
-    def test_update_with_prompt_preserves_attached_ids_and_creates_only_missing_tools(self):
+    def test_update_detaches_old_slot_clients_and_preserves_unrelated_tools(self):
         other = {"type": "client", "name": "other"}
-        self.api.ids = ["other", "note"]
-        self.api.tools = {"note": {"type": "client", "name": "note_item"}, "other": other}
+        self.api.ids = ["other", "note", "old-check", "old-find"]
+        self.api.tools = {"note": {"type": "client", "name": "note_item"}, "other": other,
+                          "old-check": {"type": "client", "name": "check_slot"},
+                          "old-find": {"type": "client", "name": "find_slots"}}
         prompt = self.invoke(WITH_PROMPT)
         self.assertEqual(prompt["llm"], "gpt-6.1-terra")
         self.assertEqual(prompt["backup_llm_config"], EXPECTED_BACKUP)
         self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
-        self.assertEqual(prompt["tool_ids"], ["other", "note", "new-check_slot", "new-find_slots"])
+        self.assertEqual(prompt["tool_ids"], ["other", "note", "new-find_times", "new-check_change", "new-task_detail"])
         self.assertEqual(self.api.tools["note"], create_agent.NOTE_TOOL)
         self.assertEqual(self.api.tools["other"], other)
+        self.assertFalse(any(method == "DELETE" or (method == "PATCH" and path.startswith("tools/old-"))
+                             for method, path, _ in self.api.calls))
         self.api.calls.clear()
-        self.api.tools["new-check_slot"] = {"name": "check_slot", "type": "client", "expects_response": False}
+        webhook = self.api.tools["new-find_times"]
+        self.api.tools["new-find_times"] = {**webhook, "api_schema": {**webhook["api_schema"], "request_headers": {}}}
         self.assertEqual(self.invoke(WITH_PROMPT)["tool_ids"], prompt["tool_ids"])
-        self.assertTrue(self.api.tools["new-check_slot"]["expects_response"])
+        self.assertEqual(self.api.tools["new-find_times"], create_agent.TOOLS["find_times"])
         self.assertFalse(any(method == "POST" or (method == "PATCH" and path == "tools/other")
                              for method, path, _ in self.api.calls))
 
     def test_only_prompt_update_rewrites_shared_tools(self):
-        self.api.tools = {name: {"type": "client", "name": name} for name in create_agent.TOOLS}
+        self.api.tools = {name: {**config, "description": "old"} for name, config in create_agent.TOOLS.items()}
         original = self.api.tools.copy()
         prompt = self.invoke([])
         self.assertEqual(prompt["tool_ids"], list(original))
@@ -455,49 +554,86 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertEqual([path for method, path, _ in self.api.calls if method == "PATCH" and path.startswith("tools/")],
                          [f"tools/{name}" for name in original])
 
-    def test_create_and_update_reuse_exact_name_in_workspace(self):
+    def test_create_and_update_reuse_exact_name_and_kind_in_workspace(self):
         for args in [[], WITH_PROMPT]:
             with self.subTest(args=args):
                 self.api = ToolAPI()
-                self.api.tools = {"prefix": {"type": "client", "name": "find_slots_extra"},
-                                  "existing": {"type": "client", "name": "find_slots"}}
+                self.api.tools = {"prefix": {"type": "webhook", "name": "find_times_extra"},
+                                  "client": {"type": "client", "name": "find_times"},
+                                  "existing": create_agent.TOOLS["find_times"]}
                 prompt = self.invoke(args)
-                self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "existing"])
-                if args == WITH_PROMPT:
-                    self.assertTrue(self.api.tools["existing"]["expects_response"])
-                else:
-                    self.assertEqual(self.api.tools["existing"], {"type": "client", "name": "find_slots"})
+                self.assertEqual(prompt["tool_ids"], ["new-note_item", "existing", "new-check_change", "new-task_detail"])
+                self.assertEqual(self.api.tools["client"]["type"], "client")
 
     def test_duplicate_name_stops_before_writing_any_tools(self):
         self.api.ids = ["note"]
-        self.api.tools = {"note": create_agent.NOTE_TOOL, "a": {"type": "client", "name": "find_slots"},
-                          "b": {"type": "client", "name": "find_slots"}}
-        with self.assertRaisesRegex(SystemExit, "find_slots"):
+        self.api.tools = {"note": create_agent.NOTE_TOOL, "a": create_agent.TOOLS["find_times"],
+                          "b": create_agent.TOOLS["find_times"]}
+        with self.assertRaisesRegex(SystemExit, "find_times"):
             self.invoke(WITH_PROMPT)
         self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
 
+    def test_rejects_a_different_webhook_target_before_writing(self):
+        hook = create_agent.TOOLS["find_times"]
+        for override in ({"url": "https://example.invalid/find_times"}, {"method": "GET"}, {"auth_connection": {"id": "other"}}):
+            self.api = ToolAPI()
+            self.api.tools = {"existing": {**hook, "api_schema": {**hook["api_schema"], **override}}}
+            with self.assertRaisesRegex(SystemExit, "find_times"):
+                self.invoke(WITH_PROMPT)
+            self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+
+    def test_summary_rejects_shared_webhook_without_call_headers(self):
+        hook = create_agent.TOOLS["check_change"]
+        self.api.tools = {"existing": {**hook, "api_schema": {**hook["api_schema"], "request_headers": {}}}}
+        with self.assertRaisesRegex(SystemExit, "check_change"):
+            self.invoke(["--summary"])
+        self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+
+    def test_rejects_overwriting_a_checked_note_tool(self):
+        self.api.ids = ["checked"]
+        self.api.tools = {"checked": create_agent.checked_note()}
+        with self.assertRaisesRegex(SystemExit, "note_item"):
+            self.invoke(WITH_PROMPT)
+        self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+
+    def test_readback_checks_the_brief_and_rejects_a_shared_header_value(self):
+        self.invoke(WITH_PROMPT)
+        agent = self.api.saved["conversation_config"]["agent"]
+        placeholders = agent["dynamic_variables"]["dynamic_variable_placeholders"].copy()
+        with patch.object(create_agent, "send", side_effect=self.api.send):
+            for key in ("call_brief", "secret__call_token", "secret__call_id"):
+                agent["dynamic_variables"] = {"dynamic_variable_placeholders": {**placeholders, key: "unexpected"}}
+                with self.assertRaisesRegex(SystemExit, "初期値"):
+                    create_agent.check_settings(self.api.saved, tools_key="fixture")
+            agent["dynamic_variables"] = {"dynamic_variable_placeholders": placeholders}
+            agent["prompt"]["prompt"] = "前の台本"
+            with self.assertRaisesRegex(SystemExit, "台本"):
+                create_agent.check_settings(self.api.saved, tools_key="fixture")
+
     def test_workspace_search_uses_next_page_and_ignores_prefix_match(self):
         replies = [
-            {"tools": [{"id": "prefix", "tool_config": {"type": "client", "name": "check_slot_other"}}],
+            {"tools": [{"id": "prefix", "tool_config": {"type": "webhook", "name": "task_detail_other"}}],
              "has_more": True, "next_cursor": "next+"},
-            {"tools": [{"id": "match", "tool_config": {"type": "client", "name": "check_slot"}}]},
+            {"tools": [{"id": "match", "tool_config": create_agent.TOOLS["task_detail"]}]},
         ]
         with patch.object(create_agent, "send", side_effect=replies) as send:
-            self.assertEqual(create_agent.workspace_tool_id("check_slot", "fixture"), "match")
-            self.assertEqual(parse_qs(urlsplit(send.call_args.args[1]).query)["cursor"], ["next+"])
+            self.assertEqual(create_agent.workspace_tool_id("task_detail", "fixture"), "match")
+            params = parse_qs(urlsplit(send.call_args.args[1]).query)
+            self.assertEqual(params["cursor"], ["next+"])
+            self.assertEqual(params["types"], ["webhook"])
 
     def test_readback_checks_the_tool_names_even_when_all_ids_are_present(self):
-        self.api.ids = ["note", "check", "find"]
-        self.api.tools = {"note": create_agent.NOTE_TOOL, "check": create_agent.TOOLS["check_slot"],
-                          "find": {"type": "client", "name": "other"}}
+        self.api.ids = ["note", "check", "find", "detail"]
+        self.api.tools = {"note": create_agent.NOTE_TOOL, "check": create_agent.TOOLS["check_change"],
+                          "find": {"type": "client", "name": "other"}, "detail": create_agent.TOOLS["task_detail"]}
         with patch.object(create_agent, "send", side_effect=self.api.send):
             agent = self.api.send("GET", "agents/sample", None, "fixture")
-            with self.assertRaisesRegex(SystemExit, "find_slots"):
+            with self.assertRaisesRegex(SystemExit, "find_times"):
                 create_agent.check_settings(agent, tools_key="fixture")
 
     def test_missing_tool_on_readback_fails(self):
         for args in [[], WITH_PROMPT]:
-            for name in ["note_item", "check_slot", "find_slots"]:
+            for name in create_agent.TOOLS:
                 with self.subTest(args=args, name=name):
                     self.api = ToolAPI()
                     self.api.omit = "new-" + name

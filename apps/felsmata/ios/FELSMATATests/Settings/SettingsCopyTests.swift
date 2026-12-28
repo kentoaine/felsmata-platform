@@ -51,7 +51,7 @@ struct SettingsCopyTests {
 
     @Test func agentExplainsWhatItCanReadAndDeliver() {
         for phrase in ["AI エージェント", "作業予定とタスク", "Inbox に候補", "対話の答え", "暮らしと進め方の候補", "タスクの下準備",
-                       "開き直すリンク", "✓ を押すまで計画に使いません", "健康の数値や通話の内容は渡しません"] {
+                       "開き直すリンク", "✓ を押すか、見送らずに通話へ進むまで計画に使いません", "健康の数値や通話の内容は渡しません"] {
             #expect(AgentPrompts.sharing.contains(phrase))
         }
         for phrase in ["以前につないだ AI", "つなぎ直して", "PCでログアウト", "許可が残る", "接続を管理", "取り消す"] {
@@ -68,7 +68,14 @@ struct SettingsCopyTests {
     }
 
     @Test func copyStatesWhatIsSentAndNotStored() {
-        #expect(SettingsCopy.dataFooter.contains("このiPhoneの中にだけ"))
+        #expect(SettingsCopy.dataFooter.contains("Appleヘルスケアの実測値は、このiPhoneの中にだけ"))
+        for text in [SettingsCopy.dataFooter, SettingsCopy.introduction, SettingsCopy.personalFacts] {
+            #expect(text.contains(SettingsCopy.factSharing))
+        }
+        for phrase in ["このiPhoneに置きます", "「AI の利用」に同意しているあいだだけ、通話を始めるとき", "関わる人", "通話の相手のAIに渡します", "サーバーには保存しません"] {
+            #expect(SettingsCopy.factSharing.contains(phrase))
+        }
+        #expect(SettingsCopy.elevenLabs.contains("「AI の利用」に同意しているあいだだけ、「あなたのこと」と、今日と明日の予定の題名も渡します"))
         #expect(SettingsCopy.dataFooter.contains("サーバーに保存しません"))
         #expect(SettingsCopy.dataFooter.contains("貼り付けと共有の文章は、取り込むときだけ送ります。サーバーには全文を残さず"))
         #expect(!SettingsCopy.dataFooter.contains("通話の文字起こしは、このiPhoneの中にだけ"))
@@ -103,17 +110,25 @@ struct SettingsCopyTests {
         #expect(plist == SettingsCopy.healthUsage)
     }
 
+    @Test func theConsentNamesWhatIsPassedToWhomWhenAndThatNothingStays() {
+        for phrase in ["同意しているあいだだけ、通話を始めるときに", "通話の相手のAI（ElevenLabs）に渡します", "「あなたのこと」", "関わる人", "今日と明日のカレンダーの予定の題名と開始時刻",
+                       "通話のあいだだけ使い、残しません"] {
+            #expect(SettingsCopy.callSharing.contains(phrase))
+        }
+        let screens = [SettingsCopy.dataFooter, SettingsCopy.introduction, SettingsCopy.personalFacts, SettingsCopy.aiPrivacy, SettingsCopy.openAI]
+        for text in screens { #expect(!text.contains("外部のAIには送りません")) }
+    }
+
     @Test func aiExplainsDestinationsAndScope() {
         #expect(SettingsCopy.elevenLabs.contains("通話の音声"))
         #expect(SettingsCopy.elevenLabs.contains("予定の時間帯"))
         #expect(!SettingsCopy.elevenLabs.contains("呼び名"))
-        #expect(!SettingsCopy.elevenLabs.contains("予定の名前"))
         #expect(SettingsCopy.openAI.contains("タスクの題名"))
         #expect(SettingsCopy.openAI.contains("残す見出しと行動の題名・完了状況"))
         #expect(SettingsCopy.openAI.contains("貼り付けと共有の文章は、「取り込む」を押したときに送り"))
         for phrase in ["接続したAIから届いたタスクを行動に分けるときは、出どころの文章の一部も送ります", "連絡先・体調・日程に触れる文は除きます",
                        "通話中にも、文字起こし、タスクの題名、予定の時間帯と計画の要約、承認済みの記憶を送って",
-                       "健康の実測値やカレンダーの予定名は計画の資料として送りません"] {
+                       "健康の実測値は送りません", "通話中の返答だけに使い、計画の資料として送りません"] {
             #expect(SettingsCopy.openAI.contains(phrase))
         }
         for phrase in ["文字起こしと通話ごとの一時的な識別情報を FELSMATA のサーバーに送ります", "応答できないときは、事前に確認した計画の要約",
@@ -145,7 +160,8 @@ struct SettingsCopyTests {
         }
         #expect(SettingsCopy.aiPrivacy.contains(SettingsCopy.calendarSharing))
         #expect(SettingsCopy.calendarSharing.contains(SettingsCopy.calendarWindows))
-        for phrase in ["カレンダーから読み取った予定の名前", "このiPhoneの中だけ", "同意しても", "サーバーや外部のAIには送りません"] {
+        for phrase in ["同意しているあいだは、通話を始めるとき", "今日と明日の予定の題名", "通話の相手のAIに渡します", "サーバーには残しません",
+                       "同意していないときは、予定の題名をこのiPhoneの中だけ"] {
             #expect(SettingsCopy.calendarSharing.contains(phrase))
         }
         let calendar = Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String
@@ -160,31 +176,32 @@ struct SettingsCopyTests {
     }
 
     @Test func introductionExplainsWhatStaysOnThePhoneAndWhatIsSent() {
-        for phrase in ["ふだんのこと", "進めていること", "毎週の予定", "後回しになりがちなこと", "使う道具", "根拠の一文", "連絡先を伏せて",
-                       "期限が過ぎたときに消します", "見つけられないこともあります", "このiPhoneの中にだけ残ります", "タスクとしてサーバーに保存",
+        for phrase in ["ふだんのこと", "進めていること", "毎週の予定", "後回しになりがちなこと", "使う道具", "根拠の一文", "連絡先を伏せて", "OpenAI",
+                       "関わる人", "期限が過ぎたときに消します", "見つけられないこともあります", "タスクの候補としてサーバーに保存し、見送ると消します",
                        "計画の条件としてサーバーに保存", "ElevenLabs", "声を消すと送りません"] {
             #expect(SettingsCopy.introduction.contains(phrase), "説明文から抜けた内容「\(phrase)」")
         }
     }
 
-    @MainActor @Test func previousConsentAndIntroductionDoNotCoverTheNewScope() async throws {
+    @MainActor @Test(arguments: ["ai-v1", "ai-v2"])
+    func previousConsentAndIntroductionDoNotCoverTheNewScope(version: String) async throws {
         let store = try #require(SampleData.store())
         let me: MeResponse = try await store.api.get("/v1/me")
         var profile = me.profile
-        profile.aiConsentVersion = "ai-v1"
+        profile.aiConsentVersion = version
         profile.aiConsentAt = Timestamp.format(.now)
-        let previous = "aiIntroduction.ai-v1.\(profile.userId.uuidString)"
+        let previous = "aiIntroduction.\(version).\(profile.userId.uuidString)"
         UserDefaults.standard.set(true, forKey: previous)
         defer { UserDefaults.standard.removeObject(forKey: previous) }
         store.profile = profile
-        #expect(!profile.allowsAdditionalAI)
+        #expect(!profile.allowsCallSharing)
         #expect(profile.needsAIIntroduction)
         store.startCall()
         #expect(store.showsAIIntroduction)
         #expect(store.activeCall == nil)
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
-        #expect(store.profile?.aiConsentVersion == "ai-v2")
-        #expect(store.profile?.allowsAdditionalAI == true)
+        #expect(store.profile?.aiConsentVersion == "ai-v3")
+        #expect(store.profile?.allowsAdditionalAI == true && store.profile?.allowsCallSharing == true)
         #expect(store.profile?.needsAIIntroduction == false)
     }
 

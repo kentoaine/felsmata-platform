@@ -22,7 +22,7 @@ extension Store {
         let card = nowCard
         decline(target, at: now)
         send(Reaction(.notNow, for: target, minutes: minutes, at: now))
-        if sharesCallPlan { await reportDecline(target.nodeID) }
+        await reportDecline(target, at: now)
         await replan(holding: card, now: now)
         guard replies.awaitingReason?.actionId == target.nodeID else { return }
         askAboutStart(target, afterDecline: true)
@@ -66,7 +66,9 @@ extension Store {
             if database.owner != nil { FocusReminders.withdraw(taskID, actions: task.actions.map(\.id)) }
         }
         replies.note = nil
+        async let unsent = paused ? withdrawAgreedStart(of: taskID, at: now) : restoreAgreedStart(of: taskID, at: now)
         let accepted = await replan(holding: card, now: now)
+        let failure = await unsent
         guard Timestamp.planDay(sources.now()) == Timestamp.planDay(now) else { return nil }
         if accepted, let plan = currentPlan(at: now) {
             if let risk = shortage(for: taskID) {
@@ -80,6 +82,7 @@ extension Store {
         } else {
             replies.note = "新しい配分はまだ届いていません"
         }
+        addNote(failure)
         if paused && replies.isPaused(task, at: now) { replies.lastPause = taskID }
         return replies.note
     }
@@ -91,9 +94,17 @@ extension Store {
         releaseReaction()
         replies.feel(feeling, now: now)
         replies.note = nil
+        let rest = replies.restUntil(at: now)
+        async let unsent = withdrawAgreedStarts(restingUntil: rest, at: now)
         let replanned = await replan(holding: card, now: now)
-        if !replanned, let until = replies.restUntil(at: now) { plan?.decision?.next = .rest(until: until) }
+        if !replanned, let rest { plan?.decision?.next = .rest(until: rest) }
         if replanned, let before, let after = plan { replies.note = PlanChange.line(from: before, to: after, now: now) }
+        addNote(await unsent)
+    }
+
+    private func addNote(_ line: String?) {
+        guard let line else { return }
+        replies.note = [replies.note, line].compactMap { $0 }.joined(separator: "\n")
     }
 
     /// 足りない締切のために、後に回せる行動を今日の間だけ計画から外す。開始を決めてあった物も含む。

@@ -49,6 +49,8 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     /// どの行動にも付いていない下準備。
     var preparation: Preparation?
     var brief: TaskBrief?
+    /// 属するプロジェクトの呼び名。
+    var project: String?
 }
 
 struct TasksResponse: Codable {

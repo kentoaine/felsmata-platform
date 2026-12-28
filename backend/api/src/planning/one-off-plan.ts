@@ -2,7 +2,7 @@ import { addDays, atLocal, localDate } from "@felsmata/rhythm";
 import { z } from "zod";
 import { suitableMemory } from "../memory/life-context";
 import type { CallItemRow } from "../models";
-import { compact, spokenWindow, unclear } from "./placement-rule";
+import { compact, spokenDays, spokenWindow, unclear } from "./placement-rule";
 
 export const oneOffProposal = z.strictObject({
   sourceLine: z.number().int().describe("本人が予定名と開始日時を言った行番号。先頭は0"),
@@ -12,6 +12,7 @@ type Candidate = z.infer<typeof oneOffProposal> & { title: string; startAt: stri
 export const dateWord = /今日|きょう|本日|今夜|明後日|あさって|明日|あした|あす|(?:\d{4}年)?\d{1,2}月\d{1,2}日|(?:今週|来週)?[日月火水木金土]曜/gu;
 const recurring = /毎週|毎日|毎月|隔週|いつも/u;
 const cancel = /取り消|撤回|なしに|今の(?:は)?なし|やめ|中止|キャンセル|行かない|行けない|なくな|やらない|しない|見送|延期|変更|断った/u;
+const preference = /得意|苦手|向(?:く|かない)|集中|はかど|捗|進(?:む|まない|みやすい)|しやすい|しにくい/u;
 const instant = z.iso.datetime({ offset: true });
 
 export function mentionsDatedTime(text: string) {
@@ -23,7 +24,38 @@ export function mentionsOneOffTime(text: string) {
   if (!mentionsDatedTime(text)) return false;
   const line = compact(text);
   const weekdayOnly = line.match(dateWord)?.every(word => /^[日月火水木金土]曜$/u.test(word));
-  return !weekdayOnly || !/得意|苦手|向(?:く|かない)|集中|はかど|捗|進(?:む|まない|みやすい)|しやすい|しにくい/u.test(line);
+  return !weekdayOnly || !preference.test(line);
+}
+
+/**
+ * 日を言わずに時刻だけ言った予定（「13時から17時はバイト」）の、直前の問いを返す。
+ * 終わりまで言ったか、予定を聞かれて答えたときだけ。作業を始める時刻や、くり返しの予定は含めない。
+ */
+function questionBeforePlan(lines: readonly string[], index: number): string | undefined {
+  const line = compact(lines[index] ?? "");
+  if (!line.startsWith("本人:") || recurring.test(line) || preference.test(line) || line.match(dateWord) || spokenDays(line).length
+    || !/時(?!間)|\d:\d/u.test(line)) return;
+  let asked = "";
+  for (const text of lines.slice(0, index).map(compact).reverse()) {
+    if (text.startsWith("キャラクター:")) asked = text + asked;
+    else if (asked) break;
+  }
+  const [start, end] = spokenWindow(line);
+  return start !== undefined && start >= 0 && (end !== undefined || asked.includes("予定")) ? asked : undefined;
+}
+
+export function mentionsPlan(lines: readonly string[], index: number) {
+  return mentionsDatedTime(lines[index] ?? "") || questionBeforePlan(lines, index) !== undefined;
+}
+
+/** 予定を言った日。日を言わなければ聞かれた日、それも無ければ今日。今日のその時刻を過ぎていれば明日。 */
+function planDay(lines: readonly string[], index: number, started: number, zone: string) {
+  const today = localDate(started, zone);
+  const asked = questionBeforePlan(lines, index);
+  if (asked === undefined) return spokenDate(compact(lines[index] ?? ""), today);
+  if (asked.match(dateWord)) return spokenDate(asked, today);
+  const [start = 0] = spokenWindow(compact(lines[index] ?? ""));
+  return atLocal(today, start, zone) < started ? addDays(today, 1) : today;
 }
 
 export function spokenDate(line: string, today: string): string | undefined {
@@ -50,12 +82,12 @@ function confirmed(candidate: Candidate, lines: string[], started: number, zone:
   const { sourceLine, title, startAt, endAt } = candidate;
   const line = compact(lines[sourceLine] ?? "");
   const name = compact(title);
-  if (!line.startsWith("本人:") || !mentionsDatedTime(line) || !suitableMemory(line) || unclear.test(line) || cancel.test(line)
+  if (!line.startsWith("本人:") || !mentionsPlan(lines, sourceLine) || !suitableMemory(line) || unclear.test(line) || cancel.test(line)
     || !name || name.length > 80 || !line.slice(3).includes(name) || name.match(dateWord) || /\d時|\d:\d|[\p{Cc}\p{Cs}]/u.test(title)
     || /未定|なら|[。！？].+|締切|締め切り|までに|以降|以前|時前|時過ぎ|未確定|できない/u.test(line)) return false;
   const later = lines.slice(sourceLine + 1).map(compact).filter((s) => s.startsWith("本人:"));
   if (later.some((s, i) => cancel.test(s) && (i === 0 || s.includes(name) || /今の|その予定/u.test(s)))) return false;
-  const day = spokenDate(line, localDate(started, zone));
+  const day = planDay(lines, sourceLine, started, zone);
   if (!day || !z.iso.date().safeParse(day).success || !instant.safeParse(startAt).success) return false;
   const times = spokenWindow(line);
   const [start, end] = times;

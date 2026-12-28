@@ -84,20 +84,6 @@ struct RingDecisionTests {
         #expect(store.profile?.eveningCallMinutes == 1320 && store.profile?.eveningCallAuto == false)
     }
 
-    @Test func alertTapSelectsOnlyTheSuggestedMorningOrEveningCall() {
-        let tap = UNNotificationDefaultActionIdentifier
-        for kind in [CallKind.morning, .evening] {
-            let payload = ["callKind": kind.rawValue]
-            #expect(CallAlert.kind(userInfo: payload, action: tap) == kind)
-            #expect(CallAlert.kind(userInfo: payload, action: UNNotificationDismissActionIdentifier) == nil)
-        }
-        for value in ["manual", "checkin", "nudge", "unknown", ""] {
-            #expect(CallAlert.kind(userInfo: ["callKind": value], action: tap) == nil)
-        }
-        #expect(CallAlert.kind(userInfo: ["kind": "morning"], action: tap) == nil)
-        #expect(CallAlert.kind(userInfo: [:], action: tap) == nil)
-    }
-
     @Test func missedCallIsOffByDefaultAndNeverBecomesALocalMemoryOrAFixedTime() async throws {
         let store = try #require(SampleData.store())
         try await store.update(patch(CallTimeSetting(.morning)))

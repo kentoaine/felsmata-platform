@@ -123,8 +123,18 @@ begin
     select u, q.text_hash, model, q.embedding from jsonb_to_record(item) q(text_hash text, embedding real[]);
   set local role anon;
   r := public.fm_mcp_proposal_context(token, model, array[b,c]);
-  if not (r->'titles' ? a) or r::text ~ '他人専用|名前を変更|excerpt|goal|embedding|user_id|体 調|contact' or jsonb_array_length(r->'cached') <> 1
+  if r->>'ai_consent_version' is distinct from 'ai-v2' or not (r->'titles' ? a)
+    or r::text ~ '他人専用|名前を変更|excerpt|goal|embedding|user_id|体 調|contact' or jsonb_array_length(r->'cached') <> 1
     then raise exception '本人の未完了・Inbox の題名とキャッシュ以外が含まれた'; end if;
+  reset role;
+  update public.fm_profiles set ai_consent_version = 'ai-v3' where user_id = u;
+  set local role service_role;
+  if public.fm_reserve_mcp_embeddings(token,1)->>'count' is distinct from '1'
+    then raise exception 'ai-v3 の検索を予約できない'; end if;
+  set local role anon;
+  r := public.fm_mcp_proposal_context(token, model, array[b,c]);
+  if r->>'ai_consent_version' is distinct from 'ai-v3' or not (r->'titles' ? a)
+    then raise exception '候補の照合で本人の同意版を保てない'; end if;
   r := public.fm_mcp_propose_tasks(token, jsonb_build_array(pg_temp.proposal(b),pg_temp.proposal(c)), queries);
   if r#>>'{0,status}' is distinct from 'duplicate' or r#>>'{0,id}' is distinct from existing::text
     or r#>>'{1,status}' is distinct from 'created' then raise exception '単位ベクトルの類似度 0.91 と 0.89 を区別できない %', r; end if;

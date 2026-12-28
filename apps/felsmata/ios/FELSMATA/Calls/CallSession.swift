@@ -33,7 +33,7 @@ final class CallSession: Identifiable {
     private(set) var micOn = true
     private(set) var speakerOn = false
     var items: [ReviewItem] = []
-    var requiresPhoneReview: Bool { items.contains { !$0.canApply || $0.pause != nil || $0.needsConfirmation } }
+    var requiresPhoneReview: Bool { items.contains { !$0.canApply || $0.pause != nil || $0.needsConfirmation || $0.section == .drop } }
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
     private(set) var degradedNote: String?
@@ -88,12 +88,13 @@ final class CallSession: Identifiable {
 
     func start(requestMicrophone: () async -> Bool) async {
         let started = ContinuousClock.now
+        let outgoing = callKitID == nil
         scheduleShortEnd(started: started)
         var stage = CallStartStage.microphone
         do {
             guard await requestMicrophone() else { throw CallFailure.micDenied }
             guard phase == .connecting else { return }
-            if callKitID == nil {
+            if outgoing {
                 stage = .callKit
                 let id = try await CallKitService.shared.startOutgoing()
                 guard phase == .connecting else {
@@ -103,9 +104,8 @@ final class CallSession: Identifiable {
                 callKitID = id
             }
             stage = .api
-            await store.ensureLookahead(now: .now)
+            let input = await store.preparedCallStart(kind: kind, invitation: invitation)
             guard phase == .connecting else { return }
-            let input = store.callStartInput(kind: kind, invitation: invitation)
             let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", input)
             guard phase == .connecting else { return }
             prepareCall(response)
@@ -126,7 +126,7 @@ final class CallSession: Identifiable {
             }
             self.conversation = conversation
             subscriptions = observe(conversation) { [weak self] in self?.aiTalking = $0 }
-            if invitation == nil, let callKitID { CallKitService.shared.reportConnected(callKitID) }
+            if outgoing, let callKitID { CallKitService.shared.reportConnected(callKitID) }
             phase = .talking
             scheduleShortEnd(started: started, connected: .now)
         } catch {

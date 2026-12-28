@@ -2,12 +2,22 @@ import BackgroundTasks
 import UIKit
 import UserNotifications
 
-enum CallAlert {
-    static func kind(userInfo: [AnyHashable: Any], action: String) -> CallKind? {
+/// 開くと通話が始まる通知。取りかかりの確認だけは、どの行動の話かを一緒に受け取る。
+struct CallAlert: Equatable {
+    let kind: CallKind
+    let subject: CallInvitation?
+
+    init?(userInfo: [AnyHashable: Any], action: String) {
         guard action == UNNotificationDefaultActionIdentifier,
-              let value = userInfo["callKind"] as? String, let kind = CallKind(rawValue: value),
-              kind == .morning || kind == .evening else { return nil }
-        return kind
+              let value = userInfo["callKind"] as? String, let kind = CallKind(rawValue: value) else { return nil }
+        switch kind {
+        case .morning, .evening, .intake: subject = nil
+        case .nudge:
+            func id(_ key: String) -> UUID? { (userInfo[key] as? String).flatMap(UUID.init(uuidString:)) }
+            subject = CallInvitation(startingAction: id("actionId"), of: id("taskId"))
+        case .manual, .checkin: return nil
+        }
+        self.kind = kind
     }
 }
 

@@ -1,6 +1,5 @@
 import { ApnsClient, ApnsError, Host, Notification, Priority, PushType, SilentNotification } from "@fivesheepco/cloudflare-apns2";
 import type { ShortCallKind } from "../brain/call-brain-context";
-import type { AnchorKind } from "./call-rules";
 import type { Env } from "../../env";
 import type { CallKind } from "../../models";
 import { apnsReason, logUpstreamStatus } from "../../upstream-log";
@@ -123,19 +122,24 @@ export function deliverBackgroundPush(env: Env, device: PushDevice): Promise<Del
 }
 
 const alerts = {
-  before_event: "次の予定の準備を確認しよう。",
-  checkin: "このあとの計画を確認しよう。",
-  nudge: "タイマーを始めますか？",
-  at_risk: "締切までの進め方を見直そう。",
-  on_track: "今の計画なら間に合いそうです。",
+  morning: { title: "今日の段取りを決めよう", body: "電話で、何をいつ始めるか相談しよう。" },
+  evening: { title: "今日の振り返り", body: "電話で、残った作業を明日以降に置き直そう。" },
+  nudge: { title: "始める時刻です", body: "今から始められそう？" },
+  intake: { title: "新しい候補が届きました", body: "タスクにするか、電話で一緒に確かめよう。" },
+  before_event: { title: "FELSMATA", body: "次の予定の準備を確認しよう。" },
+  checkin: { title: "FELSMATA", body: "このあとの計画を確認しよう。" },
+  at_risk: { title: "FELSMATA", body: "締切までの進め方を見直そう。" },
+  on_track: { title: "FELSMATA", body: "今の計画なら間に合いそうです。" },
 };
 
-export function deliverCallAlert(env: Env, device: PushDevice, kind: AnchorKind | keyof typeof alerts): Promise<Delivery> {
-  const anchor = kind === "morning" || kind === "evening";
-  const alert = anchor ? { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" } : { title: "FELSMATA", body: alerts[kind] };
+type CallAlert = keyof typeof alerts | { callKind: "nudge"; actionId: string; taskId: string };
+
+export function deliverCallAlert(env: Env, device: PushDevice, input: CallAlert): Promise<Delivery> {
+  const kind = typeof input === "string" ? input : input.callKind;
+  const opensCall = kind === "morning" || kind === "evening" || kind === "intake";
   const notification = new Notification(device.token, {
     type: PushType.alert, topic: env.APNS_TOPIC, priority: Priority.immediate, expiration: 0,
-    alert, sound: "default", data: anchor ? { callKind: kind } : {},
+    alert: alerts[kind], sound: "default", data: typeof input === "object" ? input : opensCall ? { callKind: kind } : {},
   });
   return deliver(device, (environment) => sendPush(env, environment, notification, "alert_push"));
 }

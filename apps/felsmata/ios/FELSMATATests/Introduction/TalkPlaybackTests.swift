@@ -30,10 +30,10 @@ struct TalkPlaybackTests {
 
     private let lines: [TalkLine] = [
         .init(question: .role, content: .ask("1")),
-        .init(question: .role, content: .item(.init(id: UUID(), text: "研究", basis: .userSaid, evidence: nil, dueOn: nil,
-                                                    answer: .pending, masked: false, createdTask: nil))),
+        .init(question: .role, content: .answers([.init(id: UUID(), text: "研究", basis: .userSaid, evidence: nil, dueOn: nil,
+                                                        answer: .pending, masked: false, createdTask: nil)])),
         .init(question: .blockers, content: .ask("2")),
-        .init(question: .blockers, content: .unknown),
+        .init(question: .blockers, content: .answers([])),
     ]
 
     @Test func playsOneVoiceAtATimeInOrder() async {

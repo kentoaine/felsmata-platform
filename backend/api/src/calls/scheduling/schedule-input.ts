@@ -10,7 +10,7 @@ function knownTimeZone(timeZone: string): boolean {
   }
 }
 
-const instant = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value));
+export const instant = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value));
 const timeSpan = z.object({ start: instant, end: instant });
 
 /** `PUT /v1/calls/schedule` の本文。予定はタイトルを含めず、時間帯だけを受け取る。 */
@@ -29,5 +29,5 @@ export const callRulesInput = z.object({
   ladder: ladderInput.optional(),
 });
 export type CallRulesInput = z.input<typeof callRulesInput>;
-export type ScheduleUpdate = z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "eveningCallAuto" | "wakeMinutes">
-  & { ringForCalls?: boolean; ringUpdatedAt?: number };
+export type ScheduleUpdate = z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "eveningCallAuto" | "wakeMinutes" | "agreedPlan">
+  & { onboarded: boolean; ringForCalls?: boolean; ringUpdatedAt?: number };

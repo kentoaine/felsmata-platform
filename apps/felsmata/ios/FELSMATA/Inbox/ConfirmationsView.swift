@@ -9,6 +9,7 @@ struct ConfirmationsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var taskFailures = 0
     @State private var showsTalk = false
+    @State private var callHeld = false
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
@@ -35,15 +36,13 @@ struct ConfirmationsView: View {
                     ForEach(queue.taskPrompts) { prompt in TaskQuestionConfirmation(prompt: prompt) }
                     if !queue.inbox.isEmpty {
                         heading("タスク候補", symbol: "tray")
-                        VStack(spacing: 0) {
-                            ForEach(queue.inbox) { item in
-                                if item.id != queue.inbox.first?.id { Divider().overlay(Theme.line) }
-                                InboxRow(item: item)
-                            }
+                        ProjectList(queue.inbox, project: \.project) { InboxRow(item: $0) }
+                        IntakeCallButton(talk: store.introduction, count: queue.inbox.count, finish: call)
+                            .dimmedWhenDisabled(store.activeCall != nil)
+                            .accessibilityIdentifier("confirmations-call")
+                        if callHeld, let trouble = store.introduction.trouble {
+                            TalkTrouble(trouble: trouble).frame(maxWidth: .infinity)
                         }
-                        .padding(.leading, 16)
-                        .padding(.trailing, 8)
-                        .card()
                     }
                     if !queue.recordings.isEmpty {
                         heading("Watch の録音", symbol: "applewatch")
@@ -70,6 +69,14 @@ struct ConfirmationsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
+    }
+
+    private func call(ready: Bool) {
+        callHeld = !ready
+        guard ready else { return }
+        let talk = store.introduction
+        if talk.settled { Task { await talk.close() } }
+        store.startCall(.intake)
     }
 
     private func heading(_ title: String, symbol: String) -> some View {

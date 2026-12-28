@@ -75,7 +75,7 @@ begin
     or public.fm_begin_introduction(md5('dialogue-schedule')::uuid,array['role'],false) is distinct from narrow
     then raise exception '別人か許可外の接続で開始できた'; end if;
   for bad in select v from (values (array[]::text[]),(array['role','role']),(array['unknown']),
-      (array['role',null]),(array['role','tasks','projects','routine','rhythm','tools'])) x(v) loop
+      (array['role',null]),(array['role','tasks','projects','routine','rhythm','tools','people','blockers','extra'])) x(v) loop
     if public.fm_begin_introduction(a,bad,false) is distinct from invalid then raise exception '指定外の質問を受理した'; end if;
   end loop;
   at_start := clock_timestamp();
@@ -148,8 +148,11 @@ begin
   if session->>'phase' is distinct from 'review' or jsonb_array_length(session->'turns') <> 5
     or ((session->>'expires_at')::timestamptz - interval '24 hours' between at_start and clock_timestamp()) is not true
     or public.fm_begin_introduction(a,array['blockers'],true) is distinct from session
-    or exists (select from public.fm_tasks) or exists (select from public.fm_context_items)
-    then raise exception '判断待ちの期限・再開・保存先が不正'; end if;
+    or (select count(*) from public.fm_tasks where status = 'inbox' and not decompose_failed) <> 2
+    or exists (select from public.fm_tasks where status = 'open') or exists (select from public.fm_context_items)
+    or session#>'{turns,2}' ? 'follow_ups' or session#>'{turns,2,items,0}' ? 'project'
+    or session#>>'{turns,2,items,0,created_task}' is null
+    then raise exception '判断待ちの期限・再開・保存先か従来の応答形式が不正'; end if;
   task_id := (session#>>'{turns,2,items,0,id}')::uuid;
   routine_id := (session#>>'{turns,3,items,0,id}')::uuid;
   rhythm_id := (session#>>'{turns,4,items,0,id}')::uuid;
@@ -157,13 +160,15 @@ begin
     then raise exception '端末の書き換えを許した'; end if;
   r := public.fm_decide_introduction(id_a,task_id,true,'＊＊＊と字幕を確認する',null);
   created := (r#>>'{turns,2,items,0,created_task}')::uuid;
-  if created is null or r#>>'{turns,2,items,0,masked}' is distinct from 'true'
+  if created is distinct from (session#>>'{turns,2,items,0,created_task}')::uuid or r#>>'{turns,2,items,0,masked}' is distinct from 'true'
     or not exists (select from public.fm_tasks where id = created and title = '＊＊＊と字幕を確認する' and source = 'mcp'
-          and due_at = '2028-02-29 23:59+09' and decompose_failed)
+          and due_at = '2028-02-29 23:59+09' and status = 'inbox' and not decompose_failed)
     or public.fm_decide_introduction(id_a,task_id,true,'＊＊＊と字幕を確認する',null) is distinct from r
     or public.fm_decide_introduction(id_a,task_id,false,null,null)->>'error' is distinct from 'conflict'
-    or (select count(*) from public.fm_tasks) <> 1 then raise exception '題名、締切または再試行が不正'; end if;
+    or (select count(*) from public.fm_tasks) <> 2 then raise exception '題名、締切または再試行が不正'; end if;
   perform public.fm_decide_introduction(id_a,(session#>>'{turns,2,items,1,id}')::uuid,false,null,null);
+  if (select count(*) from public.fm_tasks) <> 1 or not exists (select from public.fm_tasks where id = created and status = 'inbox')
+    then raise exception '見送った候補以外も消えたか、見送りが反映されていない'; end if;
   perform public.fm_decide_introduction(id_a,routine_id,true,null,fixed);
   if public.fm_decide_introduction(id_a,rhythm_id,true,null,
      '{"contextKind":"place","context":{"place":"home","name":"固有名","load":"any","stance":"suits"}}') is distinct from invalid
@@ -182,6 +187,7 @@ begin
   if exists (select from fm_private.dialogue_items where dialogue_id = id_a) or exists (select from fm_private.dialogues where id = id_a)
     then raise exception '閉じた対話の本文が残った'; end if;
   set local role authenticated;
+  update public.fm_tasks set status = 'open', title = '架空の役と字幕を確認する' where id = created;
   at_start := clock_timestamp();
   session := public.fm_begin_introduction(a,array['tasks','routine','rhythm'],true);
   next_id := (session->>'id')::uuid;
@@ -195,10 +201,12 @@ begin
   perform public.fm_mcp_answer_introduction(token,next_id,'rhythm',rhythm_items,dropped);
   set local role authenticated;
   session := public.fm_read_introduction(next_id);
-  if public.fm_decide_introduction(next_id,(session#>>'{turns,0,items,0,id}')::uuid,true,'＊＊＊と字幕を確認する',null)#>>'{turns,0,items,0,answer}' is distinct from 'exists'
+  if session#>>'{turns,0,items,0,answer}' is distinct from 'exists'
+    or session#>>'{turns,0,items,0,created_task}' is not null
+    or not exists (select from public.fm_tasks where id = created and status = 'open')
     or public.fm_decide_introduction(next_id,(session#>>'{turns,1,items,0,id}')::uuid,true,null,fixed)#>>'{turns,1,items,0,answer}' is distinct from 'exists'
     or public.fm_decide_introduction(next_id,(session#>>'{turns,2,items,0,id}')::uuid,true,null,morning)#>>'{turns,2,items,0,answer}' is distinct from 'exists'
-    or (select count(*) from public.fm_tasks) <> 1 or (select count(*) from public.fm_context_items) <> 2
+    or (select count(*) from public.fm_tasks) <> 2 or (select count(*) from public.fm_context_items) <> 2
     then raise exception '既存のタスクか条件を重ねて保存した'; end if;
 end $$;
 
@@ -282,7 +290,14 @@ begin
   update public.fm_profiles set ai_consent_version = null, ai_consent_at = null where user_id = user_a;
   if exists (select from fm_private.dialogue_items where dialogue_id = id_a)
     or public.fm_read_introduction(id_a) is distinct from inactive
-    or public.fm_begin_introduction(user_a,array['projects'],false) is distinct from inactive
-    then raise exception '同意を取り消した後にも本文が残ったか開始できた'; end if;
+    then raise exception '同意を取り消した後にも本文が残った'; end if;
+  id_a := (public.fm_begin_introduction(user_a,array['projects'],false)->>'id')::uuid;
+  perform public.fm_mcp_get_introduction(md5('dialogue-a'));
+  session := public.fm_mcp_get_introduction(md5('dialogue-a'),id_a,'projects',0,repeat('1',64));
+  if session->>'limit' is distinct from '3' or session->>'ai_consent_version' is not null
+    or public.fm_mcp_answer_introduction(md5('dialogue-a'),id_a,'projects',answer,dropped)->>'received' is distinct from '1'
+    then raise exception '同意なしの新しい対話で外部送信を許したか、文分割した回答を受け取れない'; end if;
 end $$;
 rollback;
+
+\ir introduction_inbox.sql

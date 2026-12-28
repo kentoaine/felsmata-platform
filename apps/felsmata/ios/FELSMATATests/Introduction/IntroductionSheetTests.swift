@@ -28,7 +28,7 @@ struct IntroductionSheetTests {
                                  client: .muse, sourceLabel: "Muse", speechEnabled: true,
                                  turns: [.init(question: .role, ask: "役割は？", state: .asked, items: [])])
         let (window, host) = try mounted(NavigationStack {
-            TalkView(talk: store.introduction, introduction: reply, shown: 0, active: true, api: store.api) {}
+            TalkView(talk: store.introduction, introduction: reply, shown: 0, active: true, api: store.api) { _ in }
         }.defaultAppStorage(defaults))
         defer { window.isHidden = true }
         func retryButton() -> NSObject? {
@@ -41,6 +41,18 @@ struct IntroductionSheetTests {
         try await waitUntil { retried }
         #expect(await fixture.server.bodies("POST", "/speech").count == 2)
         #expect(!defaults.bool(forKey: "introduction.muted"))
+    }
+
+    @Test func theCandidatesAreListedAsSoonAsTheOpenSheetHearsTheEnd() async throws {
+        let fixture = try TalkFixture()
+        let store = fixture.store()
+        await store.introduction.connect(.codex)
+        await fixture.server.answer(.tasks, ["図の配色をそろえる"], then: .review)
+        try #require(store.inbox.isEmpty && store.introduction.introduction?.phase != .review)
+        let (window, _) = try mounted(IntroductionSheet().environment(store).environment(\.scenePhase, .active))
+        defer { window.isHidden = true }
+        try await waitUntil { store.introduction.introduction?.phase == .review }
+        try await waitUntil { !store.inbox.isEmpty }
     }
 
     @Test func leavingTheAppKeepsTheSameConnectionScreen() async throws {
@@ -64,7 +76,7 @@ struct IntroductionSheetTests {
 
     @Test func theFirstPressDuringOnboardingShowsTheConnectionScreen() async throws {
         let store = try TalkFixture().store()
-        let (window, host) = try mounted(OnboardingAgentStart(answering: .constant(false)) {}.environment(store))
+        let (window, host) = try mounted(OnboardingAgentStart(answering: .constant(false)) { _ in }.environment(store))
         defer { window.isHidden = true }
         let connect = try #require(descendantAccessibilityElements(in: host.view).first { $0.accessibilityLabel == "AIと始める" })
 

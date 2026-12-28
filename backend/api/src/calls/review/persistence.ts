@@ -5,10 +5,12 @@ import type { Db } from "../../db";
 import type { Env } from "../../env";
 import { HttpError } from "../../http";
 import { normalizedId, callItemRow, callRow, type CallItemRow, type CallRow } from "../../models";
-import { listTaskTrees } from "../../tasks/task-data";
+import { listTasks, listTaskTrees } from "../../tasks/task-data";
 import { decomposeTaskTree } from "../../tasks/task-decomposition";
 import { logUpstreamStatus } from "../../upstream-log";
-import { type ReviewRow, itemDetail } from "./items";
+import { syncTaskContact } from "../scheduling/task-contact";
+import { type ReviewRow, deviceReviewItem, itemDetail } from "./items";
+import { outlineAssumptions } from "./spoken-works";
 
 const SHORT_MEMORY_MS = 7 * 86_400_000;
 
@@ -17,9 +19,9 @@ export async function summarizeApprovedTasks(db: Db, callId: string, timeZone: s
     callItemRow.pick({ item_group: true, detail: true }));
   const tasks = approved.flatMap((item) => {
     if (item.item_group === "memory" || item.detail.summaryFromApproval !== true) return [];
-    const { taskId, kind, startAt, dueAt, restMinutes } = itemDetail.parse(item.detail);
+    const { taskId, kind, startAt, dueAt, restMinutes, intake } = itemDetail.parse(item.detail);
     const at = startAt ?? dueAt;
-    if (restMinutes || (item.item_group === "plan" && (!taskId || !at))) return [];
+    if (restMinutes || (item.item_group === "plan" && (!taskId || (!at && intake !== "adopt")))) return [];
     const label = kind ? taskKindSpec(kind).label : "タスク";
     if (!at) return [{ at: Number.MAX_SAFE_INTEGER, text: `${label}を追加` }];
     const date = Date.parse(at);
@@ -33,9 +35,9 @@ export async function summarizeApprovedTasks(db: Db, callId: string, timeZone: s
 }
 
 export async function saveReview(db: Db, started: CallRow, conversationId: string | undefined | null,
-  review: (ReviewRow & { call_id: string })[], end?: { summary: string; missed_call?: null; day_question?: z.infer<typeof storedPrompt> | null }) {
+  review: (ReviewRow & { call_id: string })[], supportsDecisions: boolean, end?: { summary: string; missed_call?: null; day_question?: z.infer<typeof storedPrompt> | null }) {
   await db.remove("fm_call_items", `call_id=eq.${started.id}&accepted=is.null`);
-  const items = review.length > 0 ? await db.insert("fm_call_items", review, callItemRow) : [];
+  const items = review.length > 0 ? await db.insert("fm_call_items", review, deviceReviewItem(supportsDecisions)) : [];
   if (!end) return { call: started, items };
   const [call] = await db.update("fm_calls", `id=eq.${started.id}`, {
     ...(conversationId ? { conversation_id: conversationId } : {}),
@@ -54,13 +56,19 @@ export function applyChanges(items: CallItemRow[], now: number) {
   const plans: { item_id: string; task_id: string | null; task_title: string | null; due_at: string | null; planned_at: string | null }[] = [];
   const memories: { item_id: string; kind: "short" | "long"; body: string; expires_at: string | null; category: string | null }[] = [];
   const weights: { item_id: string; kind: string; phase_key: string; multiplier: number; skip: boolean }[] = [];
+  const adopted: string[] = [];
+  const dropped: string[] = [];
+  const assumptions = new Map<string, string[]>();
   for (const item of items) {
     const detail = itemDetail.parse(item.detail);
     if (detail.invalidDue && item.item_group !== "memory") throw new HttpError(409, "call_items_changed");
     if (item.item_group === "memory" && (detail.callRule || detail.memoryChange)) continue;
     const category = (detail.category ?? "").trim().slice(0, 24) || null;
+    // 承認のトリガーが、項目と同じ ID の行に project を書く。
+    const target = item.item_group === "task" ? item.id : detail.taskId;
+    if (detail.outline && target && detail.intake !== "drop") assumptions.set(target, outlineAssumptions(detail.outline));
     if (item.item_group === "task") {
-      const taskId = crypto.randomUUID();
+      const taskId = item.id;
       const title = item.title.slice(0, 120);
       tasks.push({
         item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, planned_at: detail.startAt, goal: (detail.goal ?? "").slice(0, 200),
@@ -71,6 +79,9 @@ export function applyChanges(items: CallItemRow[], now: number) {
       weights.push({
         item_id: item.id, kind: detail.weight.kind, phase_key: detail.weight.phaseKey, multiplier: detail.weight.multiplier, skip: detail.weight.skip,
       });
+    } else if (item.item_group === "plan" && detail.intake) {
+      if (!detail.taskId) throw new HttpError(409, "call_items_changed");
+      (detail.intake === "adopt" ? adopted : dropped).push(detail.taskId);
     } else if (item.item_group === "plan") {
       if (detail.dueAt && !detail.taskId && !detail.taskTitle) throw new HttpError(409, "call_items_changed");
       if ((detail.taskId ?? detail.taskTitle) && (detail.dueAt ?? detail.startAt)) {
@@ -86,16 +97,23 @@ export function applyChanges(items: CallItemRow[], now: number) {
       });
     }
   }
-  return { created: tasks.map(task => task.id), args: { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories, p_weights: weights } };
+  const created = [...tasks.map(task => task.id), ...adopted];
+  const changed = [...new Set([...created, ...assumptions.keys(), ...plans.flatMap(plan => plan.task_id ?? [])])];
+  return { created, adopted, dropped, changed, assumptions, args: { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories, p_weights: weights } };
 }
 
-export async function planCreated(db: Db, env: Env, created: string[]) {
-  let failed = created;
+/** 作ったタスクと引き受けた候補を行動に分け、通話で手順を話したタスクは、その話を前提にして分け直す。 */
+export async function planTasks(db: Db, env: Env, { created, assumptions }: { created: string[]; assumptions: ReadonlyMap<string, string[]> },
+  answered: ReadonlySet<string>) {
+  let failed = [...new Set([...created, ...assumptions.keys()])];
   let decomposed = 0;
   if (failed.length === 0) return { decomposed, failed };
   try {
     const current = await listTaskTrees(db, `id=in.(${failed.join(",")})`);
-    const results = await Promise.allSettled(current.map(task => decomposeTaskTree(db, env, task)));
+    const results = await Promise.allSettled(current.map(task => {
+      const spoken = assumptions.get(task.id);
+      return decomposeTaskTree(db, env, task, { ...(spoken ? { assumptions: spoken } : {}), ...(answered.has(task.id) ? { answered: true } : {}) });
+    }));
     failed = current.filter((_, index) => {
       const result = results[index];
       return result?.status !== "fulfilled" || !result.value;
@@ -113,4 +131,12 @@ export async function planCreated(db: Db, env: Env, created: string[]) {
     }
   }
   return { decomposed, failed };
+}
+
+/** 反映で動いた開始を、開始の確認の予定に渡す。見送った候補しか無いときは、届いた候補の通知だけを片づける。 */
+export async function syncChangedContacts(db: Db, env: Env, userId: string, { changed, dropped }: { changed: string[]; dropped: string[] }) {
+  const tasks = changed.length ? await listTasks(db, `id=in.(${changed.join(",")})`) : [];
+  const agreed = tasks.filter(task => task.planned_at);
+  for (const task of agreed.length ? agreed : tasks.slice(0, 1)) await syncTaskContact(db, env, userId, { changed: task });
+  if (!tasks.length && dropped[0]) await syncTaskContact(db, env, userId, { changed: dropped[0] });
 }

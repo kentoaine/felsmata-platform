@@ -1,22 +1,27 @@
-import { localDate, localMinuteOfDay, planDayStart, taskKindSpec, type Outlook } from "@felsmata/rhythm";
+import { localDate, localMinuteOfDay, planDayStart, taskKindSpec } from "@felsmata/rhythm";
 import { hasAIConsent } from "../ai/ai-consent";
 import { MAX_DEADLINE_NOTES, type RestForecast } from "./call-rest-forecast";
 import { selectCallMemories, type KnownForCall } from "./call-memories";
-import { MINUTE } from "../planning/day-projection";
+import { deadlineWindow, PLACE_KIND_LABEL } from "./brief/phrases";
 import { deadlineRisks } from "../planning/deadline-risk";
 import { canSendToSarashina } from "../ai/sarashina";
 import { canQuoteTask, clockTime, subject } from "../planning/question-text";
-import { compact, spokenWindow } from "../planning/placement-rule";
+import { spokenWindow } from "../planning/placement-rule";
 import { isTaskKind } from "../tasks/task-plan";
 import type { Question } from "../planning/day-questions";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan, DayPlanInput, SpreadItem } from "../planning/day-plan";
-import type { PlaceTag } from "../planning/place-preferences";
+import { buildCallBrief, serializeBrief, type CallBrief, type BriefInput } from "./brief/call-brief";
+import { briefMaterial, callPrivacyFilter, type CallMaterials } from "./brief/material";
 import type { CallKind, MemoryRow, ProfileRow, PlanningTask } from "../models";
 import { knownActionCount, taskActions } from "../tasks/task-actions";
 import { taskKindsForCall, taskWeightsText } from "../tasks/task-kind-text";
 
-export interface CallContextInput extends Partial<CallPlanContext> {
+export { callPrivacyFilter } from "./brief/material";
+export { placeChange } from "./brief/phrases";
+
+export interface CallContextInput extends Partial<CallPlanContext>, CallMaterials {
+  places?: DayPlanInput["places"];
   kind: CallKind;
   now: string;
   timeZone: string;
@@ -39,6 +44,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
 export interface CallVariables {
   call_kind: string;
   call_goal: string;
+  call_brief: string;
   opening_line: string;
   question_text: string;
   question_options: string;
@@ -60,15 +66,6 @@ export interface CallVariables {
 }
 
 const DATE_ONLY_MINUTE = 23 * 60 + 59;
-
-export const MANUAL_OPENINGS = [
-  "聞いとるよ。",
-  "思いついた順でええよ。",
-  "話せるとこからでええよ。",
-  "ゆっくりでええよ。",
-  "もしもし、聞いとるよ。",
-  "まとまってなくてもええよ。",
-] as const;
 
 const LEVEL_NOTE = { low: "今日の余裕の目安は低め。", steady: "今日の余裕の目安はいつもどおり。", good: "今日の余裕の目安は高め。" } as const;
 const EASED_NOTE = "今日の集中の上限を抑えてある。理由は説明しない。";
@@ -115,35 +112,10 @@ function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 }
 
-const PLACE_KIND_LABEL: Record<PlaceTag["kind"], string> = { home: "自宅", work: "学校・職場", away: "出先", other: "" };
-
-export function placeChange(kind: string, minutes: number) {
-  const label = Object.entries(PLACE_KIND_LABEL).find(([key]) => key === kind)?.[1];
-  const extra = "、今日にあと" + String(minutes) + "分";
-  return label === undefined ? "作業場所を変えて" + extra + "取れたら、" : (label || "その他の場所") + "でやると" + extra + "取れるよ。";
-}
-
-export function deadlineWindow(row: Outlook, now: number) {
-  const time = row.dueAt - now;
-  if (time <= 0 || time >= row.remainingMinutes * MINUTE) return;
-  const available = time < MINUTE ? "1分未満" : String(Math.floor(time / MINUTE)) + "分";
-  return "締切まであと" + available + "で、作業は" + String(row.remainingMinutes) + "分かかる見込みやよ。";
-}
-
 function fixedSchedule({ plan, timeZone, calendarUnconfirmed }: CallContextInput): string {
   return plan.events.filter(event => !event.noTaskOnly)
     .map(({ start, end }) => `${clock(start, timeZone)}-${clock(end, timeZone)}`)
     .join(" / ") || (calendarUnconfirmed ? "カレンダーの予定は未確認" : "今日の時間指定の予定はない");
-}
-
-export function callPrivacyFilter({ profile, plan }: CallContextInput) {
-  const key = (value: string) => compact(value).replace(/[\p{Cc}\p{Cf}]/gu, "").toLowerCase();
-  const names = [profile.display_name, ...plan.events.flatMap(event => [event.title, event.place?.name ?? ""]),
-    ...plan.blocks.map(block => block.where?.name ?? "")].map(key).filter(Boolean);
-  return (text: string) => {
-    const value = key(text);
-    return !names.some(name => value.includes(name));
-  };
 }
 
 function callText(input: CallContextInput) {
@@ -174,16 +146,12 @@ export function callMemorySources(input: CallContextInput): { tasks: PlanningTas
   };
 }
 
-function listeningLine(value: number) {
-  return MANUAL_OPENINGS[Math.floor(value * MANUAL_OPENINGS.length)] ?? MANUAL_OPENINGS[0];
-}
-
 export function callQuestion(plan: DayPlan, now: number) {
   const q = plan.decision.question;
   return q?.contact && (q.expiresAt === undefined || q.expiresAt > now) ? q : undefined;
 }
 
-function spokenQuestion(q: Question, { plan, tasks, timeZone, now }: CallContextInput, text: ReturnType<typeof callText>) {
+function spokenQuestion(q: Question, { plan, tasks, subjects, timeZone, now }: CallContextInput, text: ReturnType<typeof callText>) {
   if (q.topic === "context") {
     const when = q.text.replace(/^(?:「[^」]*」|作業)と聞いたけど、/u, "");
     return when.replace(/を空ける？$/u, "は空けとく？");
@@ -205,6 +173,7 @@ function spokenQuestion(q: Question, { plan, tasks, timeZone, now }: CallContext
     return `${name}、余裕をみると締切までに${String(row.shortageMinutes)}分足りん見込み。どうしよか？`;
   }
   if (q.options.some(option => option.id.startsWith("due-"))) {
+    if (!task.due_at && subjects?.some(t => t.id === task.id && t.no_deadline_confirmed)) return;
     if (!task.due_at) return `${name}、締切の日は決まっとる？`;
     const due = Date.parse(task.due_at);
     const date = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "long", day: "numeric" }).format(due);
@@ -252,7 +221,12 @@ function actionNote(task: PlanningTask, actionId: string | undefined, aiConsent:
   return progress + (received ? "・下準備が到着・作業は未完了" : "・下準備は依頼済み・未着");
 }
 
-export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
+export function legacyQuestion(input: CallContextInput) {
+  const question = callQuestion(input.plan, Date.parse(input.now));
+  return question && spokenQuestion(question, input, callText(input));
+}
+
+export function buildCallVariables(input: CallContextInput, prepared?: { brief: CallBrief; material: BriefInput }): CallVariables {
   const { plan, timeZone } = input;
   const text = callText(input);
   const now = Date.parse(input.now);
@@ -282,14 +256,20 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   }).sort((a, b) => a.dueAt - b.dueAt || a.taskId.localeCompare(b.taskId, "en"));
   const unknown = open.some(({ task, risk }) => task.due_at && (!risk || risk.level === "unknown"));
   const question = callQuestion(plan, now);
-  const questionText = question && spokenQuestion(question, input, text);
+  const material = prepared?.material ?? briefMaterial(input, { singleQuestion: question && spokenQuestion(question, input, text) });
+  const brief = prepared?.brief ?? buildCallBrief(material);
+  const questionText = material.singleQuestion;
   const options = question && questionText ? question.options.filter(({ label, outcome }) => text.canShare(label) && text.canShare(outcome)) : [];
   const { next } = plan.decision;
-  const block = !questionText && "block" in next && !declined.has(next.block.actionId) && !input.pausedTasks?.has(next.block.taskId)
-    ? next.block : undefined;
+  const offer = brief.offers[0];
+  const block = offer ? plan.decision.blocks.find(b => b.actionId === offer.actionId && b.start === Date.parse(offer.startAt))
+    : !prepared && !questionText && "block" in next && !declined.has(next.block.actionId) && !input.pausedTasks?.has(next.block.taskId)
+      ? next.block : undefined;
   let nextAction = "なし";
   let proposed = "なし";
-  if (block) {
+  if (!block && offer) {
+    proposed = nextAction = text.subject(offer.title) + "、" + offer.spoken;
+  } else if (block) {
     const minutes = String((block.end - block.start) / 60_000) + "分";
     const title = text.subject(block.title);
     const task = open.find(item => item.task.id === block.taskId);
@@ -304,7 +284,9 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const formatDate = (date: string) => monthDay.format(planDayStart(date, timeZone));
   return {
     call_kind: input.kind,
-    call_goal: (questionText ? "1つだけ確かめる。答えが一つに決まったら、承認後にどう変わるかを伝える。" : "頭の中を話す。本人の話を聞く。次の一歩は提案だけ。")
+    call_brief: serializeBrief(brief, material.tasks),
+    call_goal: (questionText ? "1つだけ確かめる。答えが一つに決まったら、承認後にどう変わるかを伝える。"
+      : brief.doneWhen + "本人が頭の中を話すときは段取りを止め、本人の話を聞く。区切りで今できる一歩を一つ返す。")
       + "分かっていることは聞き返さない。時刻を尋ねない。休むなら該当する不足か期限超過だけ一言添える。勝手に予定を変えない。"
       + "下準備の提案は今回の選択肢にある場合だけ。"
       + (input.calendarUnconfirmed ? "先の予定は未確認。明日の空きや間に合うかは分からない。" : "")
@@ -312,7 +294,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
         ? "全部休むなら、その作業の休む場合の試算を見通しより優先。仮置きは取れそうな時間。不足は遅れに備える余裕込みで、残りからの引き算は禁止。"
           + "予定どおりのときは休む場合の不足を使わない。今の案と足し合わせない。明日全体の試算を朝だけに転用しない。"
         : "") + "予定は時刻指定分のみ。終日予定は未確認。",
-    opening_line: questionText ?? listeningLine(input.kind === "manual" ? random() : 0),
+    opening_line: brief.opening,
     question_text: questionText ?? "なし",
     question_options: JSON.stringify(options.map(({ label, outcome }) => ({ label, outcome }))),
     next_action: questionText ? "なし" : nextAction,
@@ -338,7 +320,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
         const count = knownActionCount(task, actions) ? `残り${String(actions.length)}個` : "量は未確認";
         const note = actionNote(task, action.id, hasAIConsent(input.profile));
         const goal = task.goal && text.canShare(task.goal) ? `、ゴール: ${task.goal}` : "";
-        const step = block?.actionId === action.id ? "次は" : "未完了の作業";
+        const step = (offer?.actionId ?? block?.actionId) === action.id ? "次は" : "未完了の作業";
         return `${title}（${agreed}${due}、${count}、${step}${text.subject(action.title)}${note}${forecast}${goal}）`;
       }).join(" / ")
       : "登録されたタスクはない",

@@ -24,7 +24,7 @@ export async function exampleCallDay() {
 
 export async function exampleSession(): Promise<CallSession> {
   const { context, projection } = await exampleCallDay();
-  const prepared = prepareCall(context, { opening: "聞いとるよ。", source: projection, custom: true });
+  const { prepared } = prepareCall(context, { source: projection, custom: true });
   return { ...prepared, callId: crypto.randomUUID(), userId: crypto.randomUUID(),
     startedAt: Date.now(), expiresAt: Date.now() + 900_000 };
 }

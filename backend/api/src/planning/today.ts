@@ -2,11 +2,12 @@ import { addDays, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { z } from "zod";
 import { hasAIConsent } from "../ai/ai-consent";
 import { schedulerFor } from "../calls/scheduling/scheduler";
+import { syncTaskContact } from "../calls/scheduling/task-contact";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { contextFor } from "../memory/memory-search";
 import { axisBand, conditionRow } from "../models";
-import { allowsAutomaticCalls, loadProfile } from "../profile-data";
+import { callSettings, loadProfile } from "../profile-data";
 import { loadEffortRatios } from "../tasks/action-works";
 import { listTasks } from "../tasks/task-data";
 import { loadQuestions } from "./day-answers";
@@ -72,7 +73,8 @@ export async function syncContact(env: PlanEnv, userId: string, today: Awaited<R
   if (!CALL_SCHEDULER) return;
   const { plan, profile } = today;
   const question = plan.decision.question;
-  const active = allowsAutomaticCalls(profile) && question?.contact && plan.date === planDateFor(new Date(checkedAt).toISOString(), TIME_ZONE);
+  const { onboarded, ringForCalls } = callSettings(profile);
+  const active = onboarded && ringForCalls && question?.contact && plan.date === planDateFor(new Date(checkedAt).toISOString(), TIME_ZONE);
   const until = active ? Math.min(question.expiresAt ?? Infinity, Date.parse(plan.windDownAt), planDayStart(addDays(plan.date, 1), TIME_ZONE)) : 0;
   await schedulerFor({ CALL_SCHEDULER }, userId).setQuestion(until, checkedAt);
 }
@@ -81,5 +83,10 @@ export async function todaysPlan(db: Db, env: PlanEnv, userId: string, input: Da
   const checkedAt = Date.now();
   const today = await assembleDay(await loadDay(db, env, userId, input), undefined, purpose);
   await syncContact(env, userId, today, checkedAt);
+  const { profile, plan, tasks } = today;
+  if (profile.onboarded_at && (profile.morning_call_minutes !== null || profile.evening_call_minutes !== null || tasks.some(task => task.planned_at))
+    && plan.date === planDateFor(new Date(checkedAt).toISOString(), env.TIME_ZONE)) {
+    await syncTaskContact(db, env, userId, { checkedAt, tasks });
+  }
   return today;
 }

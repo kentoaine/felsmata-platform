@@ -83,7 +83,10 @@ export function authorizePage(input: {
   const context = input.writesContext
     ? "<li>暮らし・進め方・進行中の仕事の候補（あなたが確認するまで計画にも通話にも使いません）</li><li>タスクに添える下準備の要約、資料のリンク、作業を再開するURLやコマンド</li>" : "";
   const access = input.writesContext
-    ? "初回の対話は1回5問まで。1問につき最大3件の答えを受け取り、iPhoneで反映するものを選べます。選んだタスクと計画の条件はサーバーに、それ以外は端末に残ります。読み上げるときは、問いと伏せ字処理後の答えをElevenLabsに送ります。"
+    ? "初回の対話は8問と深掘り最大3問。1問につき最大12件です。"
+      + "「AI の利用」に同意すると、自由文の答えをOpenAIに送って読み取ります。"
+      + "回答が終わると、用件は候補としてサーバーに保存されます。iPhoneで見送れます。"
+      + "読み上げ時は問いと伏せ字処理後の答えをElevenLabsに送ります。通話時は同意がある場合だけ、反映した「あなたのこと」も送ります。"
     : "この許可では初回の対話や下準備はできません。";
   return page("FELSMATA を AI につなぐ", `<header>
 <svg viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
@@ -95,7 +98,7 @@ export function authorizePage(input: {
 <li>作業の日付・時刻・分数と、変更や完了</li><li>タスクの題名・ゴール・締切・一歩</li></ul>
 <h2>追加できるもの</h2><ul><li>Inbox へのタスク候補と出どころ。定期提案も本人の確認後に計画に入ります。</li>${context}</ul>
 <p class="accent">${access}</p>
-<p class="note">タスクの完了・締切・予定は書き換えられません。心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
+<p class="note">タスクの完了・締切・予定は書き換えられません。接続先のAIには、心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
 </div>
 <form method="post" action="/oauth/authorize">${problem}
 <label for="code">iPhoneの確認コード</label>

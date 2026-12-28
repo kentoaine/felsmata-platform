@@ -228,4 +228,40 @@ extension OnboardingAgentTests {
             #expect(store.profile?.eveningCallAuto == true)
         }
     }
+    @Test func savingAgainAfterAFailureStillGoesOnToTheCall() async throws {
+        let fixture = try TalkFixture()
+        var sources = DeviceSources.live
+        sources.requestMicrophone = { false }
+        let store = fixture.store(sources: sources)
+        await store.load()
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
+        let owner = try #require(store.profile?.userId)
+        store.profile?.onboardedAt = nil
+        try #require(store.needsOnboarding)
+        let step = "onboarding.step.\(owner)"
+        UserDefaults.standard.set(OnboardingView.Step.agent.rawValue, forKey: step)
+        defer { UserDefaults.standard.removeObject(forKey: step) }
+        await store.introduction.connect(.codex)
+        await fixture.server.answer(.tasks, ["図の配色をそろえる"], then: .review)
+        await store.introduction.refresh()
+        let (window, host) = try mounted(OnboardingView().environment(store).environment(\.scenePhase, .active))
+        defer { window.isHidden = true }
+        func press(_ title: String) async throws {
+            func button() -> NSObject? {
+                let view = host.presentedViewController?.view ?? host.view
+                return view.flatMap { descendantAccessibilityElements(in: $0).first { $0.accessibilityLabel == title } }
+            }
+            try await waitUntil("\(title)") { button()?.accessibilityTraits.contains(.notEnabled) == false }
+            try #require(button()?.accessibilityActivate() == true)
+        }
+        await fixture.server.refuse("PUT", with: 503)
+        try await press("AIと始める")
+        try await press("通話で確かめる　1")
+        try await waitUntil("閉じる") { host.presentedViewController == nil }
+        #expect(store.needsOnboarding && store.activeCall == nil)
+        await fixture.server.refuse("PUT", with: nil)
+        try await press("もう一度保存")
+        try await waitUntil("通話") { store.activeCall?.kind == .intake }
+        #expect(!store.needsOnboarding)
+    }
 }

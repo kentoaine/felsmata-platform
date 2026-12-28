@@ -19,7 +19,7 @@ async function start(kind: string, input: object = day) {
   return call;
 }
 
-it.each(["morning", "evening", "manual", "checkin", "nudge"])("%s の用件と結果は画面と同じ1問だけ", async kind => {
+it.each(["morning", "evening", "manual", "checkin", "nudge"])("旧端末の %s で画面と同じ1問を出したときだけ、その選択肢を返す", async kind => {
   const item = context("commitment", { start: instant("09:05"), end: instant("10:00") });
   const { db } = server([item]);
   const q = await question();
@@ -36,14 +36,15 @@ it.each(["morning", "evening", "manual", "checkin", "nudge"])("%s の用件と�
   expect(db.mock.calls.filter(([url]) => url.pathname.endsWith("/fm_task_questions") || url.host === "api.typesafe.ai")).toEqual([]);
   const prompt = readFileSync(join(import.meta.dirname, "../../../agent/system-prompt.md"), "utf8");
   const fields = [...prompt.matchAll(/\{\{(\w+)\}\}/gu)].map(match => match[1]);
-  expect(new Set(Object.keys(variables))).toEqual(new Set([...fields, "opening_line"]));
+  expect(new Set(Object.keys(variables))).toEqual(new Set([...fields, "opening_line", "secret__call_token", "secret__call_id"]));
 });
 
-it("聞き役の最後の一歩は実際の next だけで、休む時は別の作業を割り込ませない", async () => {
+it("本人発信では検査済みの次の一歩を提案し、休む時は別の作業を割り込ませない", async () => {
   server();
   const { variables } = await start("manual");
-  expect(variables.call_goal).toContain("頭の中を話す");
-  expect(variables.opening_line).not.toMatch(/[?？]|下書き|始め|何個/u);
+  expect(variables.call_goal).toContain("本人が別の話を始めたらそちらを優先する");
+  expect(variables.call_goal).toContain("ほかの用件は尋ねない");
+  expect(variables.opening_line).toBe("「下書き」、今から20分でどう？");
   expect(variables.next_action).toContain("「下書き」");
   expect(variables.next_action).toContain("20分");
   expect(variables.question_text).toBe("なし");
@@ -58,7 +59,7 @@ it("作業がない日は話すことも次の一歩も無理に作らない", a
   server().tasks.length = 0;
   const { decision, variables } = await start("manual");
   expect(decision.next.kind).toBe("clear");
-  expect(variables.opening_line).not.toMatch(/[?？]/u);
+  expect(variables.opening_line).toMatch(/0件.*足すもんある？$/u);
   expect(variables.next_action).toBe("なし");
   expect(variables.question_text).toBe("なし");
 });

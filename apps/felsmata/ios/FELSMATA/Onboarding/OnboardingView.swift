@@ -46,6 +46,8 @@ private struct OnboardingFlow: View {
     @State private var saving = false
     @State private var failed = false
     @State private var answering = false
+    /// 保存に失敗しても、押し直したあとに通話へ進む。
+    @State private var calling = false
     @State private var permissions = OnboardingPermissions.Choices()
 
     init(store: Store, owner: UUID) {
@@ -168,8 +170,11 @@ private struct OnboardingFlow: View {
             OnboardingPermissions(choices: $permissions)
         case .agent:
             if !failed {
-                OnboardingAgentStart(answering: $answering, finish: finish)
-                    .disabled(busy)
+                OnboardingAgentStart(answering: $answering) {
+                    calling = $0
+                    finish()
+                }
+                .disabled(busy)
             }
         }
     }
@@ -189,7 +194,10 @@ private struct OnboardingFlow: View {
             do {
                 try await store.finishOnboarding(patch)
                 failed = store.needsOnboarding
-                if !failed { (step, nickname, calls) = (.name, "", .off) }
+                if !failed {
+                    (step, nickname, calls) = (.name, "", .off)
+                    if calling { store.startCall(.intake) }
+                }
             } catch {
                 failed = true
             }

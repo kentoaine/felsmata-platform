@@ -8,18 +8,28 @@ import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import { callWeight, lastWeightOnly, reflectWeight, type CurrentWeight } from "../call-weight";
 import { memoryChange } from "../../memory/life-context";
 import { memoryInfo } from "../../memory/memory-call";
-import type { CallItemRow, PlanningTask } from "../../models";
+import { callItemRow, type CallItemRow, type PlanningTask } from "../../models";
 import { missedRule } from "../scheduling/ring-history";
 import { titleKey } from "../../tasks/task-actions";
 import { hasCountUnit } from "../../tasks/task-kind-text";
 import { inRangeQuantity } from "../../tasks/task-plan";
 import { type NotedItem, restMinutes, type Extracted } from "./extraction";
+import { outline, projectName } from "./spoken-works";
 
 export function itemKey(group: CallItemRow["item_group"], title: string): string {
   return `${group}:${titleKey(title)}`;
 }
 
 export type ReviewRow = { item_group: CallItemRow["item_group"]; title: string; detail: z.infer<typeof itemDetail> };
+
+/** 「締切は無い」と答えた行を端末に渡す形にする。採否を知る版には印で、知らない版には題名で伝える。 */
+export function deviceReviewItem(supportsDecisions: boolean) {
+  return callItemRow.transform(item => {
+    const { noDeadline, ...detail } = item.detail;
+    if (!noDeadline) return item;
+    return supportsDecisions ? { ...item, detail: { ...detail, noDeadline: true } } : { ...item, title: item.title + "（締切なし）", detail };
+  });
+}
 
 function rowOf(item: Extracted, timeZone: string, weights: readonly CurrentWeight[]): ReviewRow {
   const group = item.group === "task" && item.taskId ? "plan" : item.group;
@@ -64,7 +74,12 @@ export const itemDetail = z.object({
   actionProgress: actionProgress.optional(),
   dayAnswer: answerRecord.optional(),
   restMinutes: restMinutes.optional(),
+  /** 候補（inbox）の採否。adopt は未完了のタスクにし、drop は候補から外す。 */
+  intake: z.enum(["adopt", "drop"]).optional(),
+  outline: outline.optional(),
+  project: projectName.optional(),
   summaryFromApproval: z.literal(true).optional(),
+  noDeadline: z.object({ previousDueAt: z.string().nullable() }).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   invalidDue: z.boolean().optional(),
   startAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),

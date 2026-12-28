@@ -6,6 +6,7 @@ import { Db } from "../../src/db";
 import type { Env } from "../../src/env";
 import { HttpError } from "../../src/http";
 import type { TaskWithTree } from "../../src/models";
+import { callReview } from "../../src/routes/call-review";
 import { calls } from "../../src/routes/calls";
 import { fakeNode, fakeReplaceTree, project } from "../tasks/fake-task-tree";
 import { action, simple } from "../tasks/task-tree-api";
@@ -174,7 +175,7 @@ function app(db: Db) {
       c.set("user", { userId: "user-1", accessToken: "" });
       await next();
     })
-    .route("/", calls)
+    .route("/", calls).route("/", callReview)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
 }
 
@@ -387,7 +388,7 @@ describe("通話で合意した開始時刻", () => {
     ["開始が別の計画に分かれた", [agreement, added]],
     ["開始がメモだけにある", [added]],
     ["新規タスクがメモだけにある", [agreement]],
-  ] as const)("既存と新規を各1件で承認し、5分後の着信を置く（%s）", async (_, extracted) => {
+  ] as const)("既存と新規を各1件で承認し、15分後の着信を置く（%s）", async (_, extracted) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
     const { object, alarmAt } = await schedulerWithQuestion(env);
     const bindings = { ...env, CALL_SCHEDULER: { idFromName: () => "user-1", get: () => object } };
@@ -414,15 +415,15 @@ describe("通話で合意した開始時刻", () => {
     expect(args.p_tasks).toMatchObject([{ title: added.title, planned_at: items[1]?.detail.startAt }]);
     expect(tasks).toMatchObject([{ id: slidesId, planned_at: today }, { title: added.title, planned_at: items[1]?.detail.startAt }]);
     expect(await object.scheduled()).toEqual([
-      { at: "2026-12-09T06:05:00.000Z", kind: "nudge" }, { at: "2026-12-10T01:05:00.000Z", kind: "nudge" },
+      { at: "2026-12-09T06:15:00.000Z", kind: "nudge" }, { at: "2026-12-10T01:15:00.000Z", kind: "nudge" },
     ]);
     clock.mockReturnValue(Date.parse(today) - 30 * 60_000);
     await object.focusStarted(Date.now());
     await object.setRules(rules({ morningMinutes: null }));
     expect(await (await approve()).json()).toMatchObject({ applied: 2, decomposed: 0 });
     expect(tasks).toHaveLength(2);
-    expect(alarmAt()).toBe(Date.parse(tomorrow) + 5 * 60_000);
-    clock.mockReturnValue(Date.parse(tomorrow) + 4 * 60_000);
+    expect(alarmAt()).toBe(Date.parse(tomorrow) + 15 * 60_000);
+    clock.mockReturnValue(Date.parse(tomorrow) + 14 * 60_000);
     await object.focusStarted(Date.now());
     expect(await object.scheduled()).toEqual([]);
   });
@@ -685,8 +686,8 @@ describe("通話の内容をタスクと計画に反映する", () => {
     stubModel({ call_outcome: { summary: "s", items: [reworded] } });
     const { db } = fakeDb();
     const response = await post(db, `/calls/${callId}/finish`, { transcript, noted: [{ group: "task", title: "水理学レポート" }] });
-    const body = z.object({ items: z.object({ title: z.string() }).array() }).parse(await response.json());
-    expect(body.items.map((item) => item.title)).toEqual(["水理学のレポートを仕上げる"]);
+    const body = z.object({ items: z.object({ item_group: z.string(), title: z.string() }).array() }).parse(await response.json());
+    expect(body.items.filter(item => item.item_group === "task").map((item) => item.title)).toEqual(["水理学のレポートを仕上げる"]);
   });
 
   it("最初に分けられなかったタスクだけが失敗として残り、成功した分を数える", async () => {

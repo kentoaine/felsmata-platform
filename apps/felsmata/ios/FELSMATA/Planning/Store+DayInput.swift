@@ -8,6 +8,7 @@ extension CallKind {
         case .checkin: "空き時間にできる作業"
         case .nudge: "作業の始め方と最初の行動"
         case .manual: "予定の組み方と作業の好み"
+        case .intake: "進めている用件と締切"
         }
     }
 }
@@ -110,6 +111,14 @@ extension Store {
         return titles + Timeline.events(calendar, in: window).map(\.title)
     }
 
+    /// 着信や通知から開いた直後は、同意と今日の見通しをまだ読んでいない。本文を組む前にそろえる。
+    func preparedCallStart(kind: CallKind, invitation: CallInvitation?) async -> CallStartInput {
+        do { try await loadProfileIfNeeded() }
+        catch { Self.logger.error("call_profile_unavailable") }
+        await ensureLookahead(now: .now)
+        return callStartInput(kind: kind, invitation: invitation)
+    }
+
     func callStartInput(kind: CallKind, invitation: CallInvitation? = nil, now: Date = .now) -> CallStartInput {
         let (day, schedule) = planRequestBody(now: now, for: .call)
         let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: sources.calendarAvailable() ? events : [], now: now)
@@ -129,7 +138,8 @@ extension Store {
             "作業を置かない時間 " + spans.dropFirst(offset).prefix(10).joined(separator: "、")
         }
         let local = (rules + memories).prefix(12).map { $0.clipped(toUTF16: 300) }
-        return CallStartInput(kind: kind, day: day, localMemories: local, invitation: invitation)
+        return CallStartInput(kind: kind, day: day, localMemories: local, personalFacts: callFacts,
+                              eventTitles: callEventTitles(at: now), invitation: invitation)
     }
 
     func dayInput(now: Date = .now) -> DayInput {

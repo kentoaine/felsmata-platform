@@ -325,7 +325,7 @@ describe("着信前の同期", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const sent = apns(200);
     const { object, alarmAt } = await setup();
-    await object.setAgreed([morning - lead - 5 * minute]);
+    await object.setAgreed([morning - lead - 15 * minute]);
     expect(alarmAt()).toBe(morning - lead);
     vi.spyOn(pushes, "deliverBackgroundPush").mockRejectedValueOnce(new Error("failed"));
     vi.setSystemTime(morning - lead);

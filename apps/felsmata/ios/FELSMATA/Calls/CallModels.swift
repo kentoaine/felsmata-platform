@@ -2,29 +2,37 @@ import Foundation
 
 enum CallKind: String, Codable {
     case morning, evening, checkin, nudge, manual
+    /// 用件の候補を、本人と確かめる通話。
+    case intake
 }
 
-/// `POST /v1/calls` の本文。計画の入力（`DayInput`）と同じ項目に、通話の種類と端末の記憶を足す。
+/// `POST /v1/calls` の本文。計画の入力（`DayInput`）と同じ項目に、通話の種類と端末の記憶、本人の背景、予定の題名を足す。
 struct CallStartInput: Encodable {
     var kind: CallKind
     var day: DayInput
     var localMemories: [String]
+    var personalFacts: [CallFact] = []
+    var eventTitles: [CallEventTitle] = []
     var invitation: CallInvitation?
 
     private enum CodingKeys: String, CodingKey {
-        case kind, localMemories, supportsCallBrain, shortCallKind, actionId, taskId
+        case kind, localMemories, personalFacts, eventTitles, supportsCallBrain, supportsTaskDecisions, shortCallKind, actionId, taskId
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(kind, forKey: .kind)
         try container.encode(true, forKey: .supportsCallBrain)
+        // 確認画面が候補の採否を出せる端末だけに、サーバーは候補を確かめる通話をさせる。
+        try container.encode(true, forKey: .supportsTaskDecisions)
         if let invitation, invitation.shortCall != .unknown {
             try container.encodeIfPresent(invitation.shortCall, forKey: .shortCallKind)
             try container.encodeIfPresent(invitation.actionID, forKey: .actionId)
             try container.encodeIfPresent(invitation.taskID, forKey: .taskId)
         }
         try container.encode(localMemories, forKey: .localMemories)
+        if !personalFacts.isEmpty { try container.encode(personalFacts, forKey: .personalFacts) }
+        if !eventTitles.isEmpty { try container.encode(eventTitles, forKey: .eventTitles) }
         try day.encode(to: encoder)
     }
 }
@@ -118,6 +126,11 @@ struct CallItemDetail: Codable, Equatable {
     var memoryInfo: MemoryInfoDTO?
     var actionProgress: CallActionProgressDTO?
     var needsConfirmation: Bool?
+    var intake: CallIntake?
+    var outline: CallOutlineDTO?
+    var project: String?
+    /// 本人が「締切は無い」と答えた項目だけが真で持つ。
+    var noDeadline: Bool?
 }
 
 struct CallActionProgressDTO: Codable, Equatable {
@@ -190,18 +203,21 @@ struct CallApplyResponse: Decodable {
 }
 
 extension APIClient {
-    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true&supportsActionProgress=true"
+    private static let reviewQuery = [
+        "supportsMemoryChanges", "supportsMissedCalls", "supportsEveningShifts", "supportsDayAnswers", "supportsActionProgress",
+        "supportsTaskDecisions",
+    ].map { "\($0)=true" }.joined(separator: "&")
 
     func finishCall(_ callID: UUID, input: CallFinishInput, timeout: TimeInterval) async throws -> CallFinishResponse {
-        try await send("POST", "/v1/calls/\(callID.uuidString)/finish\(Self.reviewQuery)", input, timeout: timeout)
+        try await send("POST", "/v1/calls/\(callID.uuidString)/finish?\(Self.reviewQuery)", input, timeout: timeout)
     }
 
     func pendingCalls() async throws -> PendingReviewsResponse {
-        try await get("/v1/calls/pending\(Self.reviewQuery)")
+        try await get("/v1/calls/pending?\(Self.reviewQuery)")
     }
 
     func applyCall(_ callID: UUID, accepting ids: [UUID], timeout: TimeInterval = 30) async throws -> CallApplyResponse {
-        try await send("POST", "/v1/calls/\(callID.uuidString)/apply\(Self.reviewQuery)", ["acceptedIds": ids], timeout: timeout)
+        try await send("POST", "/v1/calls/\(callID.uuidString)/apply?\(Self.reviewQuery)", ["acceptedIds": ids], timeout: timeout)
     }
 }
 

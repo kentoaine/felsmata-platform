@@ -30,10 +30,12 @@ actor TalkServer {
         return original.range(of: "^\(parts.joined(separator: ".+"))$", options: .regularExpression) != nil
     }
 
-    func answer(_ question: Introduction.Question, _ texts: [String], then phase: Introduction.Phase = .talking) {
+    /// 話し終えたときの用件は、受け取れる件数まで候補の ID を持つ。
+    func answer(_ question: Introduction.Question, _ texts: [String], then phase: Introduction.Phase = .talking, candidates: Int = .max) {
         self.phase = phase
-        turns.append(.init(question: question, ask: "\(question.rawValue)？", state: .answered, items: texts.map {
-            .init(id: UUID(), text: $0, basis: .userSaid, evidence: nil, dueOn: nil, answer: .pending, masked: false, createdTask: nil)
+        turns.append(.init(question: question, ask: "\(question.rawValue)？", state: .answered, items: texts.enumerated().map {
+            .init(id: UUID(), text: $1, basis: .userSaid, evidence: nil, dueOn: nil, answer: .pending, masked: false,
+                  createdTask: question == .tasks && phase == .review && $0 < candidates ? UUID() : nil)
         }))
     }
 
@@ -48,16 +50,19 @@ actor TalkServer {
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
         let method = try #require(request.httpMethod)
-        guard url.path.hasPrefix("/v1/mcp/") else { return try await fallback.respond(to: request) }
-        let body = request.httpBody ?? Data()
-        requests.append(.init(method: method, path: url.path, body: String(decoding: body, as: UTF8.self)))
-
         func reply(_ json: String, status: Int = 200) throws -> (Data, HTTPURLResponse) {
             guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
                 throw APIClient.Failure.offline
             }
             return (Data(json.utf8), response)
         }
+        guard url.path.hasPrefix("/v1/mcp/") else {
+            // 対話は PUT を使わない。設定の保存だけを断れる。
+            if method == "PUT", let status = refusals[method] { return try reply(#"{"error":"refused"}"#, status: status) }
+            return try await fallback.respond(to: request)
+        }
+        let body = request.httpBody ?? Data()
+        requests.append(.init(method: method, path: url.path, body: String(decoding: body, as: UTF8.self)))
         if url.path == "/v1/mcp/connections" {
             let connections = pendingLink ? "[]" : """
             [{"id":"\(connection)","client_name":"Codex","redirect_host":"","created_at":"2026-01-01T00:00:00Z",\
@@ -113,8 +118,8 @@ final class TalkFixture {
                         transport: { try await server.respond(to: $0) })
     }
 
-    func store() -> Store {
-        let store = Store(api: api, database: database)
+    func store(sources: DeviceSources = .live) -> Store {
+        let store = Store(api: api, database: database, sources: sources)
         store.profile = ProfileDTO(userId: database.owner ?? UUID(), displayName: "ナギ", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                                    metricSources: MetricSources(), onboardedAt: "2026-01-01T00:00:00Z",
                                    aiConsentVersion: AIConsent.currentVersion, aiConsentAt: "2026-01-01T00:00:00Z")

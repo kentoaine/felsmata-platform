@@ -113,6 +113,7 @@ enum FocusAlarm {
 enum FocusReminders {
     static let category = "FOCUS"
     static let startAction = "FOCUS_START"
+    static let callAction = "FOCUS_CALL"
     static let declineAction = "FOCUS_DECLINE"
     private static let prefix = "focus-"
     private static let lateStartGrace: TimeInterval = 2 * 60
@@ -120,8 +121,9 @@ enum FocusReminders {
 
     static var categories: Set<UNNotificationCategory> {
         let start = UNNotificationAction(identifier: startAction, title: "始める", options: [.foreground])
+        let call = UNNotificationAction(identifier: callAction, title: "電話で相談", options: [.foreground])
         let decline = UNNotificationAction(identifier: declineAction, title: "今はしない", options: [.foreground])
-        return [UNNotificationCategory(identifier: category, actions: [start, decline], intentIdentifiers: []),
+        return [UNNotificationCategory(identifier: category, actions: [start, call, decline], intentIdentifiers: []),
                 EventEnd.category, PlaceSuggestion.category]
     }
 
@@ -341,13 +343,14 @@ enum FocusReminders {
         return UUID(uuidString: raw) == owner
     }
 
-    enum Intent: Equatable { case start(Start), decline(Start) }
+    enum Intent: Equatable { case start(Start), call(Start), decline(Start) }
 
     static func intent(for request: UNNotificationRequest, action: String, owner: UUID?) -> Intent? {
         guard request.content.categoryIdentifier == category, belongs(request, to: owner),
               let start = Start(userInfo: request.content.userInfo) else { return nil }
         switch action {
         case startAction, UNNotificationDefaultActionIdentifier: return .start(start)
+        case callAction: return .call(start)
         case declineAction: return .decline(start)
         default: return nil
         }

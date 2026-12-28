@@ -4,12 +4,9 @@ import Foundation
 struct Introduction: Codable, Equatable, Identifiable {
     enum Phase: String, Codable { case waiting, talking, review, done }
 
-    /// 質問表の欄。このiPhoneに残す基礎情報も、同じ欄で分ける。
+    /// 質問表の欄。AI ごとに知っていることが違うので、どの AI にも全部を聞く。このiPhoneに残す基礎情報も、同じ欄で分ける。
     enum Question: String, Codable, CaseIterable {
-        case role, projects, tasks, routine, rhythm, blockers, tools
-
-        /// 1 回の対話で聞く数。多いと、相手の AI が最後まで続けない。
-        static let perTalk = 5
+        case role, projects, people, tasks, routine, rhythm, blockers, tools
     }
 
     struct Item: Codable, Equatable, Identifiable {
@@ -28,6 +25,17 @@ struct Introduction: Codable, Equatable, Identifiable {
         var answer: Answer
         let masked: Bool
         let createdTask: UUID?
+        /// 用件が属するプロジェクトの呼び名。
+        var project: String?
+
+        /// 相手が話し終えても候補の ID が無い用件。サーバーの受け取れる件数を超えて、候補に入らなかった。
+        var leftOut: Bool { answer == .pending && createdTask == nil }
+    }
+
+    /// 答えの抜けから、サーバーが足した問い。答えは同じ欄の `items` に入る。
+    struct FollowUp: Codable, Equatable {
+        var ask: String
+        let state: Turn.State
     }
 
     struct Turn: Codable, Equatable, Identifiable {
@@ -37,6 +45,7 @@ struct Introduction: Codable, Equatable, Identifiable {
         let ask: String
         var state: State
         var items: [Item]
+        var followUps: [FollowUp] = []
 
         var id: Question { question }
     }
@@ -50,7 +59,12 @@ struct Introduction: Codable, Equatable, Identifiable {
     var turns: [Turn]
 
     var items: [Item] { turns.flatMap(\.items) }
-    var pending: [Item] { items.filter { $0.answer == .pending } }
+    /// 挙がった用件。
+    var tasks: [Item] { turns.filter { $0.question == .tasks }.flatMap(\.items) }
+    /// 本人が ✓ か ✗ を選ぶ答え。用件は 1 件ずつ受け入れず、候補のまま確かめるので含めない。
+    var pending: [Item] { turns.filter { $0.question != .tasks }.flatMap(\.items).filter { $0.answer == .pending } }
+    /// サーバーが候補にした用件のうち、見送っていないもの。
+    var candidates: [Item] { tasks.filter { $0.answer == .pending && !$0.leftOut } }
     var awaitsAgent: Bool { phase == .waiting || phase == .talking }
 
     /// サーバーの文を、端末で伏せた文に置き換える。元の文は手元に残さない。
@@ -60,17 +74,33 @@ struct Introduction: Codable, Equatable, Identifiable {
             for item in copy.turns[turn].items.indices {
                 copy.turns[turn].items[item].text = mask.masked(turns[turn].items[item].text)
                 copy.turns[turn].items[item].evidence = turns[turn].items[item].evidence.map(mask.masked)
+                copy.turns[turn].items[item].project = turns[turn].items[item].project.map(mask.masked)
+            }
+            for extra in copy.turns[turn].followUps.indices {
+                copy.turns[turn].followUps[extra].ask = mask.masked(turns[turn].followUps[extra].ask)
             }
         }
         return copy
     }
 }
 
+extension Introduction.Turn {
+    /// 深掘りの問いを返さない版のサーバーの答えも読む。
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        question = try fields.decode(Introduction.Question.self, forKey: .question)
+        ask = try fields.decode(String.self, forKey: .ask)
+        state = try fields.decode(State.self, forKey: .state)
+        items = try fields.decode([Introduction.Item].self, forKey: .items)
+        followUps = try fields.decodeIfPresent([Introduction.FollowUp].self, forKey: .followUps) ?? []
+    }
+}
+
 extension Introduction {
     struct Request: Encodable {
         let connectionId: UUID
-        let questions: [Question]
-        /// 欠けた欄をあとから聞くとき。受付の時間が 24 時間になる。
+        var questions = Question.allCases
+        /// つながっている AI にあとから聞くとき。受付の時間が 24 時間になる。
         var followUp: Bool?
     }
 
@@ -114,9 +144,8 @@ extension APIClient {
         try await get("\(Self.introductions)/\(id.uuidString)")
     }
 
-    /// タスクの反映は、分解を待つので長めに取る。
     func answerIntroduction(_ id: UUID, _ decision: Introduction.Decision) async throws -> Introduction {
-        try await send("PATCH", "\(Self.introductions)/\(id.uuidString)", decision, timeout: 60)
+        try await send("PATCH", "\(Self.introductions)/\(id.uuidString)", decision)
     }
 
     func closeIntroduction(_ id: UUID) async throws {

@@ -18,6 +18,7 @@ const taskNotice = z.strictObject({
   slack_user_id: slackUserId.nullable(), action_id: z.uuid(),
 });
 const noticeArgs = ({ group_id, user_id, day }: NoticeKey) => ({ p_group_id: group_id, p_user_id: user_id, p_day: day });
+type IntroductionTurn = { p_token_hash: string; p_id: string; p_question: string; p_follow_up: number; p_digest: string };
 type MemoryScope = { userId?: string; taskId?: string };
 const memoryArgs = (scope: MemoryScope) => ({ p_user_id: scope.userId ?? null, p_task_id: scope.taskId ?? null });
 
@@ -30,10 +31,14 @@ function serviceDb(env: Env) {
       z.unknown(), AbortSignal.timeout(5000));
   return {
     expireReactions: () => db.rpc("fm_expire_action_reactions", {}, z.unknown(), AbortSignal.timeout(5000)),
-    answerIntroduction: (tokenHash: string, id: string, question: string, items: object[], dropped: { invalid: number; duplicate: number }) =>
-      db.rpc("fm_mcp_answer_introduction", {
-        p_token_hash: tokenHash, p_id: id, p_question: question, p_items: items, p_dropped: dropped,
-      }, z.unknown(), AbortSignal.timeout(5000)),
+    introduction: {
+      prepare: (turn: IntroductionTurn) =>
+        db.rpc("fm_mcp_get_introduction", turn, z.unknown(), AbortSignal.timeout(5000)),
+      answer: (turn: IntroductionTurn, items: object[], dropped: { invalid: number; duplicate: number }, queries?: object) =>
+        db.rpc("fm_mcp_answer_introduction", {
+          ...turn, p_items: items, p_dropped: dropped, p_queries: queries ?? null,
+        }, z.unknown(), AbortSignal.timeout(5000)),
+    },
     memory: {
       claimEmbedding: (scope: MemoryScope, signal: AbortSignal) =>
         db.rpc("fm_claim_embedding", memoryArgs(scope), embeddingJob.nullable(), signal),
@@ -138,7 +143,7 @@ export function taskNoticeService(env: Env) {
 }
 
 export function introductionService(env: Env) {
-  return serviceDb(env)?.answerIntroduction;
+  return serviceDb(env)?.introduction;
 }
 
 export function memoryService(env: Env) {

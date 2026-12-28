@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../planning/agreed-starts";
+import { syncInboxRead, syncTaskContact } from "../calls/scheduling/task-contact";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import type { Env } from "../env";
@@ -42,7 +43,7 @@ const taskPatch = z.object({
   goal: z.string().max(200).optional(),
   load: z.enum(["light", "normal", "heavy"]).optional(),
   status: z.enum(["inbox", "open", "done"]).optional(),
-  /** その作業を始めると決めた時刻。通知と、取りかかっていなければ5分後の電話に使う。 */
+  /** その作業を始めると決めた時刻。通知と、取りかかっていなければ15分後の電話に使う。 */
   plannedAt: timestamp.nullable().optional(),
 });
 
@@ -86,11 +87,13 @@ function isCreationFollowUp(task: TaskWithTree, request: z.infer<typeof decompos
 export const tasks = new Hono<AppEnv>()
   .get("/tasks", async (c) => {
     const db = c.var.db;
+    const checkedAt = Date.now();
     const [categories, open, done] = await Promise.all([
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       listTaskTrees(db, "status=neq.done&order=due_at.asc.nullslast,created_at.asc"),
       listTaskTrees(db, "status=eq.done&order=completed_at.desc&limit=30"),
     ]);
+    await syncInboxRead(c.env, c.var.user.userId, checkedAt, open).catch(() => undefined);
     return c.json({ categories, tasks: [...open, ...done] });
   })
   .get("/tasks/:id{[0-9a-fA-F-]+}", zValidator("param", id), async (c) => c.json(await oneTask(c.var.db, c.req.valid("param").id)))
@@ -103,6 +106,7 @@ export const tasks = new Hono<AppEnv>()
     }
     const created = await createTask(c.var.db, c.env, input);
     indexAfterSave(c);
+    await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: created }).catch(() => undefined);
     if (created.status === "open" && created.planned_at) {
       await syncAgreedStarts(c.var.db, c.env, c.var.user.userId).catch(() => undefined);
     }
@@ -138,6 +142,9 @@ export const tasks = new Hono<AppEnv>()
     if (patch.status === "open") await markLinkedTeamTasksDoing(c.var.db, taskId);
     const task = await oneTask(c.var.db, taskId);
     const result = accepting ? await startTree(c.var.db, c.env, task) : task;
+    if (patch.status !== undefined || patch.plannedAt !== undefined || (patch.dueAt !== undefined && result.planned_at)) {
+      await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: result });
+    }
     if (patch.title !== undefined || patch.goal !== undefined || patch.status === "open" || patch.status === "inbox") {
       indexAfterSave(c);
     }
@@ -145,6 +152,7 @@ export const tasks = new Hono<AppEnv>()
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
     await c.var.db.remove("fm_tasks", `id=eq.${c.req.valid("param").id}`);
+    await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: c.req.valid("param").id });
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.body(null, 204);
   })
@@ -178,6 +186,9 @@ export const tasks = new Hono<AppEnv>()
     }
     const result = await oneTask(db, task.id);
     if (result.status === "open" && !step.done_at) indexAfterSave(c);
+    if (result.status !== task.status || result.planned_at) {
+      await syncTaskContact(db, c.env, c.var.user.userId, { changed: result });
+    }
     if (result.planned_at && result.status !== task.status) await syncAgreedStarts(db, c.env, c.var.user.userId);
     return c.json(result);
   })

@@ -1,7 +1,8 @@
-import { addDays, planDayStart, verifyDecision, type Placed } from "@felsmata/rhythm";
+import { addDays, planDayStart, type Placed } from "@felsmata/rhythm";
 import { z } from "zod";
 import { beforeSleep, when, type CallTarget, type CheckedPlan } from "./call-brain-plan";
-import { deadlineWindow } from "../call-context";
+import { deadlineWindow } from "../brief/phrases";
+import { verifiedProjection } from "../brief/offers";
 import { spokenTitle } from "./call-brain-speech";
 import type { Subject } from "../scheduling/call-rules";
 import type { CallProjection } from "../../planning/day-plan";
@@ -22,12 +23,17 @@ export async function requestedTarget(db: Db, short: ShortCallKind | undefined, 
   if (short === "at_risk" && ids.taskId) return { taskId: ids.taskId };
   if (short !== "action" || !ids.actionId) return;
   const { actionId } = ids;
+  const started = await startedActions(db, date, timeZone);
+  return { actionId, started: started?.has(actionId) };
+}
+
+export async function startedActions(db: Db, date: string, timeZone: string) {
   const from = new Date(planDayStart(date, timeZone)).toISOString();
   const until = new Date(planDayStart(addDays(date, 1), timeZone)).toISOString();
   const starts = await withinDeadline(700, signal => db.selectAll("fm_focus_sessions",
     `select=node_id,step_id&started_at=gte.${from}&started_at=lt.${until}&order=started_at.desc,id.asc`,
     z.object({ node_id: z.uuid().nullable(), step_id: z.uuid().nullable() }), signal));
-  return { actionId, started: starts?.some(row => (row.node_id ?? row.step_id) === actionId) };
+  return starts && new Set(starts.flatMap(row => row.node_id ?? row.step_id ?? []));
 }
 
 const placement = z.object({
@@ -64,24 +70,28 @@ function sequence(blocks: readonly Placed[]) {
   return titles.join("、");
 }
 
-function evening({ engine, decision, futureDecisions }: CallProjection, history?: EarlierPlacement[]) {
-  const known = history?.filter(row => row.step_id);
-  const planned = new Set(known?.map(row => row.step_id));
-  const completed = known?.filter(row => row.outcome === "done" && row.done_at && Date.parse(row.done_at) <= engine.now);
-  const done = new Set(completed?.map(row => row.step_id));
-  const example = known?.find(row => row.step)?.step?.title;
-  const finished = completed?.find(row => row.step)?.step?.title;
+export function placementHistory(history: EarlierPlacement[] | undefined, now: number) {
+  const known = history?.filter(row => row.step_id && row.outcome !== "dropped") ?? [];
+  const planned = new Set(known.map(row => row.step_id));
+  const completed = known.filter(row => row.outcome === "done" && row.done_at && Date.parse(row.done_at) <= now);
+  const done = new Set(completed.map(row => row.step_id));
+  return { known, planned, completed, done };
+}
+
+function evening({ engine, futureDecisions }: CallProjection, history?: EarlierPlacement[]) {
+  const { known, planned, completed, done } = placementHistory(history, engine.now);
+  const example = known.find(row => row.step)?.step?.title;
+  const finished = completed.find(row => row.step)?.step?.title;
   const previous = planned.size ? `今日は${example ? spokenTitle(example) + "を含む" : ""}${String(planned.size)}件の予定で、`
     + `完了の記録は${finished && finished !== example ? spokenTitle(finished) + "を含む" : ""}${String(done.size)}件`
     : "今日の予定と完了の記録は未確認";
   const outstanding = engine.tasks.flatMap(t => t.actions);
   const remaining = outstanding.length ? `残りは全部で${String(outstanding.length)}件` : "残りの作業はないよ";
-  const next = sequence(futureDecisions.flatMap(d => d.blocks));
+  const next = engine.calendarChecked && sequence(futureDecisions.flatMap(d => d.blocks));
   const after = beforeSleep(engine) ? "起きてから" : "明日以降";
   const order = next ? `${after}は${next}の順で進める案やよ。`
     : outstanding.length ? after + "の順番はまだ決まってないよ。" : "";
-  const today = sequence(decision.blocks);
-  return `${previous}。${remaining}${today ? "、今日の案は" + today : ""}。${order}`;
+  return `${previous}。${remaining}。${order}`;
 }
 
 export function beforeEvent(events: SummaryInput["events"], projection: CallProjection) {
@@ -94,10 +104,11 @@ export function beforeEvent(events: SummaryInput["events"], projection: CallProj
 }
 
 export function summarizeCall({ kind, shortCallKind, events, projection, history, plan, inactive }: SummaryInput) {
-  if (inactive === "resolved") return "この件はもう確認せんでええよ。話したいことがあれば、聞くよ。";
-  if (inactive === "unknown") return "話したいことがあれば、聞くよ。";
-  const checked = projection && !verifyDecision(projection.engine, projection).length ? projection : undefined;
-  if (inactive && checked) return `${spokenTitle(inactive.title)}は${when(inactive.start, checked.engine)}に置き直したよ。`;
+  if (inactive === "resolved") return "この件はもう確認せんでええよ。";
+  if (inactive === "unknown") return "この件の次の枠はまだ確認できてないよ。";
+  const checked = verifiedProjection(projection, kind === "evening");
+  if (inactive && checked) return checked.engine.calendarChecked
+    ? `${spokenTitle(inactive.title)}の次の案は${when(inactive.start, checked.engine)}やよ。` : "先の予定は未確認やよ。";
   const decision = checked?.decision;
   const target = plan?.target;
   const next = target && "actionId" in target ? decision?.blocks.find(block => block.actionId === target.actionId)

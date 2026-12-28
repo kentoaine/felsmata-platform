@@ -59,15 +59,15 @@ extension Store {
 }
 
 extension CallSession {
+    /// つながるまで 60 秒、つながってから 90 秒。引っかかりを聞いて、小さい一歩を決めるところまで話せる長さにする。
     static func shortDeadline(started: ContinuousClock.Instant, connected: ContinuousClock.Instant?) -> ContinuousClock.Instant {
-        let limit = started + .seconds(60)
-        return connected.map { min($0 + .seconds(45), limit) } ?? limit
+        connected.map { $0 + .seconds(90) } ?? started + .seconds(60)
     }
 
     func scheduleShortEnd(started: ContinuousClock.Instant, connected: ContinuousClock.Instant? = nil) {
         shortTimeout?.cancel()
         shortTimeout = nil
-        guard shortCall != nil else { return }
+        guard shortCall != nil, invitation?.rang == true else { return }
         let deadline = Self.shortDeadline(started: started, connected: connected)
         shortTimeout = Task { [weak self] in
             guard await CallKitService.deadlineElapsed(until: deadline), let self else { return }

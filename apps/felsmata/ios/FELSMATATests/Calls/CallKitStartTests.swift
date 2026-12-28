@@ -9,7 +9,7 @@ struct CallKitStartTests {
 
     @Test(arguments: [
         ("morning", "朝の確認"), ("evening", "夜のふり返り"),
-        ("checkin", "予定のあとの声かけ"), ("nudge", "取りかかりの確認"),
+        ("checkin", "予定のあとの声かけ"), ("nudge", "取りかかりの確認"), ("intake", "タスク候補の確認"),
         ("manual", "FELSMATA"), ("unknown", "FELSMATA")
     ])
     func incomingCallShowsOnlyItsPurpose(raw: String, name: String) {
