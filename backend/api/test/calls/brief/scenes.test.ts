@@ -53,6 +53,26 @@ it("延長を聞いただけでは終えず、本人発信でほかの用件を�
   }
 });
 
+it("日や小さい一歩を省いた空き時間の問い合わせと、先送りの試算にも模擬応答を返す", async () => {
+  const mocked = async (id: string) => {
+    const scene = scenes.find(item => item.id === id);
+    assert(scene);
+    const overrides = (await generateScene(scene, ids)).simulation.tool_mock_overrides;
+    assert(overrides);
+    return overrides;
+  };
+  const shapes = (items: { parameter_conditions: { path: string }[] }[] | undefined) =>
+    items?.map(item => item.parameter_conditions.map(condition => condition.path).sort().join(","));
+  const [start, evening] = await Promise.all([mocked("start"), mocked("evening")]);
+  expect(shapes(start[ids.find_times])).toEqual([
+    "day,smallStep,task", "day,smallStep,task", "smallStep,task", "day,task", "day,task", "task",
+  ]);
+  const changes = evening[ids.check_change];
+  expect(changes?.map(item => item.parameter_conditions.find(condition => condition.path === "change")?.eval.expected_value))
+    .toEqual(["stop_today", "postpone"]);
+  expect(JSON.parse(changes?.[1]?.mock_result ?? "null")).toMatchObject({ fits: true });
+});
+
 it("候補の取りこぼしの確認と締めの問いを区別し、置き直し先は確認できた枠に限る", async () => {
   const intake = scenes.find(scene => scene.id === "intake");
   const free = scenes.find(scene => scene.id === "free");

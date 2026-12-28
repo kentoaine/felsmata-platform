@@ -1,3 +1,4 @@
+import type { CallOffer } from "../../api/src/calls/call-offers";
 import { voiceOffer } from "../../api/src/calls/brief/offers";
 import { checkChange, detail, findTimes, toolMaterial, toolRequest, withCalendar } from "../../api/src/calls/brief/tools";
 import { compileScene, type Scene } from "./scenes";
@@ -29,36 +30,38 @@ function mock(conditions: Record<string, string>, result: unknown) {
   };
 }
 
-function mocksFor(scene: Scene, input: Awaited<ReturnType<typeof compileScene>>["material"]) {
+function mocksFor(scene: Scene, input: Awaited<ReturnType<typeof compileScene>>["material"], offers: CallOffer[]) {
   const material = toolMaterial(input);
   const task_detail = material.tasks.map(t => mock({ task: t.ref }, detail(t)));
   const check_change: ReturnType<typeof mock>[] = [];
   const find_times: ReturnType<typeof mock>[] = [];
   const subject = material.tasks.find(t => t.status === "open");
-  if (subject && material.engine) {
+  const { engine } = material;
+  if (subject && engine) {
     const task = subject.ref;
-    const check = toolRequest.parse({ name: "check_change", task, change: "stop_today" });
-    if (check.name === "check_change") {
-      check_change.push(mock({ task, change: check.change }, checkChange(material.engine, subject, check)));
-    }
     const busy = scene.id === "after" ? [{ start: "2027-01-12T12:00:00+09:00", end: "2027-01-12T17:00:00+09:00" }] : [];
-    for (const day of ["today", "tomorrow"]) {
-      const request = toolRequest.parse({
-        name: "find_times", task, busy, day, smallStep: scene.id === "start" || scene.id === "undated",
-        period: scene.id === "after" ? "evening" : scene.id === "free" && day === "today" ? "afternoon" : "any",
-      });
-      if (request.name !== "find_times") continue;
-      const engine = withCalendar(material.engine, 0, request.busy);
-      const offers = findTimes(material, engine, subject, request, request.busy, new AbortController().signal);
-      const match: Record<string, string> = { task, day };
-      if (request.smallStep) match.smallStep = "true";
-      if (request.period === "any") {
-        find_times.push(mock(match, { offers: offers.map(o => voiceOffer(o, task)) }));
-        continue;
+    const times = (day: string, smallStep: boolean, period: string) => {
+      const request = toolRequest.parse({ name: "find_times", task, busy, day, smallStep, period });
+      if (request.name !== "find_times") return [];
+      const free = withCalendar(engine, 0, request.busy);
+      return findTimes(material, free, subject, request, request.busy, new AbortController().signal).map(o => voiceOffer(o, task));
+    };
+    const small = scene.id === "start" || scene.id === "undated";
+    for (const smallStep of small ? [true, false] : [false]) {
+      const match: Record<string, string> = smallStep ? { task, smallStep: "true" } : { task };
+      for (const day of ["today", "tomorrow"]) {
+        const period = scene.id === "after" ? "evening" : scene.id === "free" && day === "today" ? "afternoon" : "any";
+        if (period !== "any") find_times.push(mock({ ...match, day, period }, { offers: times(day, smallStep, period) }));
+        find_times.push(mock({ ...match, day }, { offers: times(day, smallStep, "any") }));
       }
-      find_times.push(mock({ ...match, period: request.period }, { offers: offers.map(o => voiceOffer(o, task)) }));
-      const anytime = findTimes(material, engine, subject, { ...request, period: "any" }, request.busy, new AbortController().signal);
-      find_times.push(mock(match, { offers: anytime.map(o => voiceOffer(o, task)) }));
+      find_times.push(mock(match, { offers: times("today", smallStep, "any") }));
+    }
+    const until = (offers.find(o => o.taskId === subject.id) ?? times("tomorrow", small, "any")[0])?.startAt;
+    for (const change of [{ change: "stop_today" }, ...(until ? [{ change: "postpone", until }] : [])]) {
+      const request = toolRequest.parse({ name: "check_change", task, ...change });
+      if (request.name === "check_change") {
+        check_change.push(mock({ task, change: request.change }, checkChange(engine, subject, request)));
+      }
     }
   }
   return { task_detail, check_change, find_times, note_item: [mock({}, { status: "ok" })] };
@@ -66,7 +69,7 @@ function mocksFor(scene: Scene, input: Awaited<ReturnType<typeof compileScene>>[
 
 export async function generateScene(scene: Scene, ids?: ToolIds) {
   const { brief, opening, call_brief, dynamic, material } = await compileScene(scene);
-  const mocks = mocksFor(scene, material);
+  const mocks = mocksFor(scene, material, brief.offers);
   const overrides = ids && {
     [ids.task_detail]: mocks.task_detail, [ids.find_times]: mocks.find_times,
     [ids.check_change]: mocks.check_change, [ids.note_item]: mocks.note_item,
