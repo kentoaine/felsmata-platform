@@ -59,6 +59,7 @@ struct CallReviewChoices: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
+                            .padding(.vertical, 8)
                         }
                         .tint(section == .drop ? Theme.caution : Theme.fill)
                         .disabled(session.selectionLocked || !item.canApply)

@@ -99,7 +99,6 @@ struct CallTaskDecisionRow: View {
                     fact(done, symbol: "flag.checkered", color: Theme.text2, spoken: "できあがり")
                 }
             }
-            .padding(.vertical, 8)
         }
     }
 

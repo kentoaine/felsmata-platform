@@ -361,7 +361,6 @@ struct MemoryChangeRow: View {
         }
         .font(.subheadline.weight(.semibold))
         .monospacedDigit()
-        .padding(.vertical, 8)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
