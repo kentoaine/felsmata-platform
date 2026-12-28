@@ -65,10 +65,15 @@ export function withCalendar(engine: EngineInput, elapsed: number, busy: FreeWin
 
 const SMALL_STEP = { min: 15, max: 25 };
 
+export function smallMinutes({ minutes, splittable }: Pick<ActionWork, "minutes" | "splittable">) {
+  if (minutes <= SMALL_STEP.max) return minutes;
+  return splittable ? SMALL_STEP.min : undefined;
+}
+
 function smallWork(task: EngineTask, action: ActionWork) {
-  if (action.minutes <= SMALL_STEP.max) return task;
-  if (!action.splittable) return;
-  const minutes = SMALL_STEP.min;
+  const minutes = smallMinutes(action);
+  if (minutes === undefined) return;
+  if (minutes === action.minutes) return task;
   const rest = { ...action, id: action.id + "-rest", after: [action.id], minutes: action.minutes - minutes, continued: true };
   const actions = task.actions.flatMap((a): ActionWork[] => {
     if (a.id === action.id) return [{ ...action, minutes, splittable: false }, rest];

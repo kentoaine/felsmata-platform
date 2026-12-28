@@ -47,6 +47,8 @@ const noun = String.raw`[\p{Script=Han}\p{Script=Katakana}ー]{2,}`;
 const nounAfter = new RegExp(`^(?:から|に|の)?(?:\\d+分(?:だけ|くらい|ほど)?)?、?[でを]?(${noun})`, "u");
 const nounBefore = new RegExp(`(${noun})[をは]、?(?:${dateWord.source}|午前|朝|午後|昼|夕方|夜|晩)?の?$`, "u");
 const neutral = /予定|時間|作業|集中|休憩|今日|明日|午前|午後|夕方|最初|開始|続き|大丈夫|一緒/u;
+const fromNow = "今から";
+const startsNow = /^(?:今|いま)(?:すぐ)?から(?:(\d+)分)?(?:だけ)?(?:やる|やろう?|やってみる|始める|はじめる|する|いく|いこう?|お願い(?:します)?)?(?:です|やね|だね|ね|な|よ|や|で|わ)*$/u;
 
 /** 相づちで割れた AI の話を元の 1 文に戻す。「16時から考察、」「うん」「か、明日10時？」を 2 つの提案として読むため。 */
 function joinInterrupted(turns: Turn[]): Turn[] {
@@ -69,8 +71,17 @@ function dayBefore(text: string, today: string) {
   return word && spokenDate(word, today);
 }
 
+function latestEach(offers: readonly CallOffer[], keyOf: Context["keyOf"]) {
+  const latest = new Map<string, CallOffer>();
+  for (const offer of offers) {
+    const kept = latest.get(keyOf(offer));
+    if (!kept || Date.parse(kept.startAt) < Date.parse(offer.startAt)) latest.set(keyOf(offer), offer);
+  }
+  return [...latest.values()];
+}
+
 /** 案を出したときの言い回し（spoken）を先に探し、残りを時刻として読む。 */
-function startsIn(text: string, works: readonly string[], { offers, today, timeZone }: Context): Found[] {
+function startsIn(text: string, works: readonly string[], { offers, today, timeZone, keyOf }: Context): Found[] {
   let rest = text;
   const found: Found[] = [];
   const phrases = new Set(offers.map(offer => compact(offer.spoken)));
@@ -82,7 +93,7 @@ function startsIn(text: string, works: readonly string[], { offers, today, timeZ
     const same = offers.filter(offer => compact(offer.spoken) === phrase
       && (!day || localDate(Date.parse(offer.startAt), timeZone) === day));
     if (!same.length) continue;
-    found.push({ index, end: index + phrase.length, offers: same });
+    found.push({ index, end: index + phrase.length, offers: phrase.startsWith(fromNow) ? latestEach(same, keyOf) : same });
     rest = before + "・".repeat(phrase.length) + rest.slice(index + phrase.length);
   }
   for (const time of spokenTimes(rest, today, works)) {
@@ -172,6 +183,12 @@ function readCaller(said: string, ability: boolean, context: Context): Reply {
   const times: CallOffer[][] = [];
   const events: { window: number[]; date?: string }[] = [];
   const words = clauses(text).map(clause => {
+    const now = startsNow.exec(clause);
+    if (now) {
+      const phrase = now[1] ? fromNow + now[1] + "分" : fromNow;
+      times.push(offers.filter(offer => now[1] ? compact(offer.spoken) === phrase : compact(offer.spoken).startsWith(phrase)));
+      return "うん";
+    }
     const spoken = spokenTimes(clause, today, spans);
     const named = spans.some(span => clause.includes(span));
     if (!named && eventWord.test(clause) && /\d(?:時|:)/u.test(clause)) {

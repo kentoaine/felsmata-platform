@@ -1,12 +1,14 @@
-import { localMinuteOfDay, planDateFor, planDayStart, type EngineInput, type Outlook, type Placed } from "@felsmata/rhythm";
+import {
+  addDays, firstReadyAction, localMinuteOfDay, planDateFor, planDayStart, type Outlook, type Placed,
+} from "@felsmata/rhythm";
 import type { CallKind } from "../../models";
 import type { CallProjection } from "../../planning/day-plan";
 import { clockTime, subject } from "../../planning/question-text";
 import { placementHistory, type EarlierPlacement, type ShortCallKind } from "../brain/call-brain-context";
-import { deadlineWindow, PLACE_KIND_LABEL } from "./phrases";
-import { MINUTE } from "../../planning/day-projection";
+import { deadlineWindow } from "./phrases";
 import type { CallOffer } from "../call-offers";
 import { eventName, offerFor, verifiedProjection, voiceOffer, type CallEvent } from "./offers";
+import { smallMinutes } from "./tools";
 
 export type CallPurpose = "intake" | "morning_plan" | "evening_review" | "open"
   | "start_support" | "before_event" | "after_event" | "deadline_risk";
@@ -48,7 +50,6 @@ export interface BriefInput {
   timeZone: string;
   tasks: BriefTask[];
   events: CallEvent[];
-  places?: EngineInput["places"];
   background: string[];
   projection?: CallProjection;
   history?: EarlierPlacement[];
@@ -70,21 +71,21 @@ function purposeOf({ kind, short }: BriefInput): CallPurpose {
 }
 
 const ending: Record<CallPurpose, string> = {
-  intake: "候補を確かめ終えるか、本人が切り上げたら確認画面を案内する。",
+  intake: "steps の候補を確かめ終えるか、本人が切り上げたら終える。",
   morning_plan: "今日やる作業と開始に同意したか、今日は決めないと言ったら終える。",
   evening_review: "残りの置き先に同意したか、今日は保留にしたら終える。今夜は作業を足さない。",
   open: "切り出した用件が片づいたら終える。本人が別の話を始めたらそちらを優先する。ほかの用件は尋ねない。",
-  start_support: "着手済み、次の一歩、置き直し先のどれかを確かめたら終える。",
+  start_support: "着手済み、次の一歩、置き直し先のどれかが決まるか、保留になったら終える。",
   before_event: "予定までに進めるか、見送るかが決まったら終える。",
   after_event: "次の一歩に同意するか、保留になったら終える。延長を聞いただけでは終えない。",
   deadline_risk: "締切に間に合わせるために調整する点が決まるか、保留になったら終える。",
 };
 
-const obstacle = "量が多い、どこからか分からん、いま時間がない、どれが近い？";
-const afterDecline = "案を断られて理由が分からないときだけ、引っかかりを一つ";
-const extra = "ほかに抱えとるもんは？";
+const afterDecline = "案を断られたときだけ、短くしてやるか別の時間に回すか";
+const uncaptured = "今日か明日が締切で、まだ入っとらんもんはある？";
 const missingPlans = "カレンダーに載っとらん予定、ある？";
-const closing = "決めたことは電話のあと、確認画面で見られるよ。";
+const sorting = "は、電話のあと確認画面で仕分けられるよ。";
+const CALL_CANDIDATES = 2;
 
 function label(task: BriefTask) {
   return (task.project ? subject(task.project) + "の" : "") + subject(task.title);
@@ -117,6 +118,11 @@ function ownership(task: BriefTask) {
   return label(task) + "は自分の用件で合うとる？";
 }
 
+function nearDue(inbox: BriefTask[], until: number) {
+  return inbox.filter(task => task.dueAt && Date.parse(task.dueAt) < until)
+    .sort((a, b) => Date.parse(a.dueAt ?? "") - Date.parse(b.dueAt ?? "")).slice(0, CALL_CANDIDATES);
+}
+
 function candidateQuestions(candidates: BriefTask[], unknowns: Set<string>) {
   for (const task of candidates) {
     unknowns.add(ownership(task));
@@ -129,23 +135,13 @@ function candidateQuestions(candidates: BriefTask[], unknowns: Set<string>) {
 function riskStep(task: BriefTask, row: Outlook, now: number): BriefStep {
   const risk = row.outlook === "overdue" ? "締切を過ぎとるよ。"
     : deadlineWindow(row, now) ?? "余裕をみると締切までに" + String(row.shortageMinutes) + "分足りん見込みやよ。";
-  return { say: subject(task.actions[0]?.title ?? task.title) + "は" + risk, ask: "先に仕上げる範囲を絞れそう？" };
+  return { say: subject(task.actions[0]?.title ?? task.title) + "は" + risk, ask: "範囲を絞るか、期限を相談するか、どっちがええ？" };
 }
 
-function placeFor(offer: CallOffer, input: BriefInput) {
-  const start = Date.parse(offer.startAt);
-  const span = input.places?.find(p => p.start <= start && start + offer.minutes * MINUTE <= p.end);
-  const label = span && PLACE_KIND_LABEL[span.kind];
-  return label ? label + "で" : "";
-}
-
-function suggestion(offer: CallOffer, input: BriefInput, unknowns: Set<string>): BriefStep {
+function suggestion(offer: CallOffer, input: BriefInput, unknowns: Set<string>, outlook = ""): BriefStep {
   if (!input.inactive) unknowns.add(afterDecline);
-  const task = input.tasks.find(row => row.id === offer.taskId);
-  const project = task?.project ? subject(task.project) + "の" : "";
-  const where = placeFor(offer, input);
-  const say = project + subject(offer.title) + "、" + offer.spoken + (where ? "なら" + where + "進められそうやよ。" : "なら空いとるよ。");
-  return { say, ask: "この時間で始めよか？" };
+  const plan = subject(offer.title) + "、" + offer.spoken;
+  return outlook ? { say: plan + "なら" + outlook, ask: "この時間でどう？" } : { say: "", ask: plan + "でどう？" };
 }
 
 function outlookStep(row: Outlook): BriefStep | undefined {
@@ -173,14 +169,13 @@ function reviewSteps(input: BriefInput, plan: CallProjection | undefined, open: 
   const ask = progress[0] ?? (first ? "残りの置き先、いま決めとく？" : unrecorded.length ? "ほかに進んだ分、ある？" : undefined);
   const steps: BriefStep[] = [{ say: today, ask }];
   if (first) {
-    const offered = suggestion(first, input, unknowns);
     const row = plan?.decision.outlooks.find(o => o.taskId === first.taskId);
     const dated = row && !open.find(task => task.id === first.taskId)?.noDeadlineConfirmed ? row : undefined;
     const concern = dated && outlookStep(dated);
-    steps.push(dated && !concern ? { ...offered, say: offered.say + "この案なら締切までに収まる見込みやよ。" } : offered);
+    steps.push(suggestion(first, input, unknowns, dated && !concern ? "締切までに収まる見込みやよ。" : ""));
     if (concern) steps.push(concern);
   } else if (open.length) steps.push({ say: "明日以降の置き先はまだ決まっとらんよ。" });
-  return [...steps, { say: closing }];
+  return steps;
 }
 
 function collectOffers(input: BriefInput, plan: CallProjection | undefined, purpose: CallPurpose, open: BriefTask[]) {
@@ -230,7 +225,9 @@ export function buildCallBrief(input: BriefInput): CallBrief {
     background.push(task.ref + " " + name + "（" + details.join("、") + "）");
   }
   const active = open.filter(t => !t.paused && !t.started);
-  const dayStart = planDayStart(planDateFor(new Date(now).toISOString(), timeZone), timeZone);
+  const date = planDateFor(new Date(now).toISOString(), timeZone);
+  const dayStart = planDayStart(date, timeZone);
+  const near = nearDue(inbox, planDayStart(addDays(date, 2), timeZone));
   const late = active.flatMap(task => {
     const start = agreedStart(task.plannedAt, dayStart);
     return start !== undefined && start < now ? [{ task, start }] : [];
@@ -244,14 +241,15 @@ export function buildCallBrief(input: BriefInput): CallBrief {
   const fallback: BriefStep = { say: "今日の案に残っとる作業は" + String(remaining) + "件やよ。", ask: "足すもんある？" };
   const support = (task: BriefTask): BriefStep[] => {
     const title = task.actions.find(a => a.id === input.actionId)?.title ?? task.actions[0]?.title ?? task.title;
-    const start = agreedStart(task.plannedAt, dayStart);
-    const say = start !== undefined && start <= now
-      ? subject(title) + "は" + clockTime(localMinuteOfDay(start, timeZone)) + "からの予定やったね。"
-      : subject(title) + "の番やよ。";
+    const work = plan?.engine.tasks.find(t => t.id === task.id);
+    const ready = work && firstReadyAction(work);
+    const small = ready && smallMinutes(ready);
+    const startNow = !ready || small === undefined ? "今から始めるか"
+      : "今から" + String(small) + "分" + (small < ready.minutes ? "だけ" : "") + "やるか";
     return [
-      { say, ask: "もう始めとる？" },
-      { say: "まだなら、引っかかりを一度だけ確かめる。", ask: obstacle },
-      { say: "小さい一歩か別の枠を find_times で確かめて一案だけ伝える。", ask: "これでいけそう？" },
+      { say: "", ask: subject(title) + "、手つけられそう？" },
+      { say: "まだなら理由を聞かず、どちらにするかだけ聞く。", ask: startNow + "、別の時間に回すか、どっちがええ？" },
+      { say: "選んだ方を find_times で確かめて一案だけ伝える。短くしたら、残りはあとで置き直すと添える。", ask: "これでいけそう？" },
     ];
   };
   function stepsForCall(): BriefStep[] {
@@ -268,32 +266,46 @@ export function buildCallBrief(input: BriefInput): CallBrief {
     }
     switch (purpose) {
       case "intake": {
-        candidateQuestions(inbox, unknowns);
+        const picks = inbox.length > CALL_CANDIDATES ? near : [...near, ...inbox.filter(task => !near.includes(task))];
+        const rest = inbox.length - picks.length;
+        candidateQuestions(picks, unknowns);
         const projects = new Set(inbox.flatMap(t => t.project ?? []));
-        const first = inbox[0];
+        const total = "候補が" + String(inbox.length) + "件";
+        const count = (projects.size ? String(projects.size) + "件のプロジェクトから、" : "") + total + "あるよ。";
+        const [candidate, another] = picks;
+        if (!candidate) {
+          const screen = inbox.some(unknownDeadline);
+          return [
+            { say: count, ask: screen ? "この中に、今日か明日が締切のもんはある？" : uncaptured },
+            ...(screen ? [{ say: "挙がった候補だけ、2件まで確かめる。", ask: "それは自分の用件で合うとる？" }] : []),
+            ...(rest ? [{ say: "残り" + sorting }] : []),
+          ];
+        }
         return [
-          { say: (projects.size ? String(projects.size) + "件のプロジェクトから、" : "") + "候補が" + String(inbox.length) + "件あるよ。",
-            ask: first ? ownership(first) : extra },
-          ...(first ? [{ say: "同じプロジェクトから一件ずつ、本人の用件か、未確認の締切を順に確かめる。返事で分かったことは飛ばす。" },
-            { say: "候補はここまでやよ。", ask: extra }] : []),
-          { say: closing },
+          { say: rest ? total + "、締切が近いのは" + String(picks.length) + "件やよ。" : count, ask: ownership(candidate) },
+          ...(another ? [{ say: "一件目の締切まで確かめたら次へ。", ask: ownership(another) }] : []),
+          { say: "", ask: uncaptured },
+          ...(rest ? [{ say: "残りの" + String(rest) + "件" + sorting }] : []),
         ];
       }
       case "morning_plan": {
         if (!open.length && !inbox.length) return [fallback];
-        candidateQuestions(inbox, unknowns);
+        candidateQuestions(near, unknowns);
         const nearest = open.filter(t => t.dueAt).sort((a, b) => Date.parse(a.dueAt ?? "") - Date.parse(b.dueAt ?? ""))[0];
-        const count = inbox.length ? "未確認の候補が" + String(inbox.length) + "件あるよ。" : "抱えとる作業は" + String(open.length) + "件やよ。";
+        const held = "抱えとる作業は" + String(open.length) + "件";
+        const count = inbox.length ? held + "、未確認の候補が" + String(inbox.length) + "件あるよ。" : held + "やよ。";
         const next = nearest ? "一番近い締切は" + label(nearest) + "の" + (due(nearest, timeZone) ?? "") + "やよ。" : "";
-        const steps = [{ say: count, ask: missingPlans }];
-        if (inbox.length) steps.push({ say: "抱えとる作業は" + String(open.length) + "件やよ。", ask: "候補も先に確かめる？" });
+        const steps: BriefStep[] = [{ say: count, ask: missingPlans }];
+        const [candidate] = near;
+        if (candidate) steps.push({ say: "締切が近い候補が" + String(near.length) + "件あるよ。", ask: ownership(candidate) });
         return [...steps, ...(next ? [{ say: next }] : []), first ? suggestion(first, input, unknowns) : { say: "今日の開始はまだ決めず、足りない条件を確かめる。" }];
       }
       case "evening_review": return reviewSteps(input, plan, open, offers, unknowns);
       case "open": {
-        if (inbox[0]) {
-          candidateQuestions([inbox[0]], unknowns);
-          return [{ say: "未確認の候補が" + String(inbox.length) + "件あるよ。", ask: ownership(inbox[0]) }];
+        const [candidate] = near;
+        if (candidate) {
+          candidateQuestions([candidate], unknowns);
+          return [{ say: "締切が近い候補があるよ。", ask: ownership(candidate) }];
         }
         const unscheduled = offers.find(o => active.some(t => t.id === o.taskId && agreedStart(t.plannedAt, dayStart) === undefined));
         if (unscheduled) return [suggestion(unscheduled, input, unknowns)];
@@ -322,7 +334,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         if (!first) return [{ say: name + "までに追加する作業はないよ。" }];
         if (first.spoken.includes(name)) return [suggestion(first, input, unknowns)];
         unknowns.add(afterDecline);
-        return [{ say: "このあと" + name + "があるよ。", ask: "その前に" + placeFor(first, input) + subject(first.title) + "を" + first.spoken + "進めよか？" }];
+        return [{ say: "このあと" + name + "があるよ。", ask: "その前に" + subject(first.title) + "を" + first.spoken + "進めよか？" }];
       }
       case "after_event": {
         const event = input.events.filter(e => e.end <= now).sort((a, b) => b.end - a.end)[0];

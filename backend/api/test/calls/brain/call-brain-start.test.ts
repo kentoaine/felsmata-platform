@@ -61,7 +61,7 @@ for (const custom of [false, true]) {
       expect(variables.opening_line).toContain(`締切まであと${String(row.available)}分で、作業は${String(row.minutes)}分かかる見込みやよ。`);
       expect(variables.opening_line).not.toContain("分足りない");
       expect(variables.verified_plan_summary).toContain("できれば");
-      expect(variables.opening_line).toContain("範囲を絞れそう？");
+      expect(variables.opening_line).toContain("範囲を絞るか、期限を相談するか、どっちがええ？");
       expect(result.shortCallKind).toBe("at_risk");
       if (callBrainToken) {
         const state = await objects.get(callBrainToken)?.brain.begin([]);
@@ -193,14 +193,14 @@ it("設定を足さない新端末でも、予定前・着手・締切の主題�
   expect(first.shortCallKind).toBe("before_event");
   expect(first.variables.short_call_kind).toBe("before_event");
   expect(first.variables.opening_line).toMatch(/10時.*予定.*下書き/u);
-  expect(first.variables.opening_line).toMatch(/9時から20分.*？$/u);
+  expect(first.variables.opening_line).toMatch(/今から20分.*？$/u);
   expect(first.variables.verified_plan_summary).toMatch(/10時.*下書き/u);
   expect(JSON.stringify(first.variables)).not.toContain(event.title);
   expect(first).not.toHaveProperty("callBrainToken");
   expect(first).not.toHaveProperty("callProjection");
   const action = await start({ kind: "nudge", supportsCallBrain: true });
   expect(action.shortCallKind).toBe("action");
-  expect(action.variables.opening_line).toMatch(/下書き.*始め/u);
+  expect(action.variables.opening_line).toBe("「下書き」、手つけられそう？");
   task.due_at = instant("09:05");
   const risk = await start({ kind: "checkin", supportsCallBrain: true, shortCallKind: "at_risk" });
   expect(risk.shortCallKind).toBe("at_risk");

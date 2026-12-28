@@ -44,7 +44,7 @@ it("本人発信では検査済みの次の一歩を提案し、休む時は別�
   const { variables } = await start("manual");
   expect(variables.call_goal).toContain("本人が別の話を始めたらそちらを優先する");
   expect(variables.call_goal).toContain("ほかの用件は尋ねない");
-  expect(variables.opening_line).toMatch(/下書き.*9時から20分.*始めよか？$/u);
+  expect(variables.opening_line).toBe("「下書き」、今から20分でどう？");
   expect(variables.next_action).toContain("「下書き」");
   expect(variables.next_action).toContain("20分");
   expect(variables.question_text).toBe("なし");

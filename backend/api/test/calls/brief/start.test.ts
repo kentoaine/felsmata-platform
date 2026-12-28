@@ -102,7 +102,7 @@ it.each(["2026-12-06T10:00:00+09:00", instant("03:59")])("前の計画日の開�
   const { db, task } = server();
   task.planned_at = plannedAt;
   const { brief } = await read({});
-  expect(brief.opening).toMatch(/下書き.*9時から20分.*始めよか/u);
+  expect(brief.opening).toBe("「下書き」、今から20分でどう？");
   expect(db.mock.calls.some(([url]) => url.pathname.endsWith("/fm_focus_sessions"))).toBe(false);
 });
 
@@ -110,12 +110,12 @@ it("計画日の境目からの合意は今日の着手記録を確かめてか�
   const { db, task, node } = server();
   task.planned_at = instant("04:00");
   const pending = await read({});
-  expect(pending.brief.opening).toContain("4時からの予定やったね。もう始めとる？");
+  expect(pending.brief.opening).toBe("「下書き」、手つけられそう？");
   const handle = db.getMockImplementation();
   assert(handle);
   db.mockImplementation((url, init) => url.pathname.endsWith("/fm_focus_sessions")
     ? Response.json([{ node_id: node.id, step_id: null }]) : handle(url, init));
-  expect((await read({})).brief.opening).not.toContain("もう始めとる");
+  expect((await read({})).brief.opening).not.toContain("手つけられそう");
 });
 
 it("候補と背景、予定は用件書で使い、端末の補足と予定名を保存・記録・検索しない", async () => {
@@ -179,14 +179,13 @@ it("本人が許可していない資料は渡さず、題名を受け取らな�
   expect(JSON.stringify(omitted.variables)).not.toMatch(/南棟|共有前の題名/u);
 });
 
-it("開始から最後まで滞在する場所の種類だけを案に添え、次の日や滞在後の枠へ引き継がない", async () => {
+it("案は作業と開始と分数だけで、滞在中の場所は聞かれたときに答えられるよう背景に置く", async () => {
   const { profile, task } = server();
   Object.assign(profile, consented);
   const atHome = await read(material);
-  expect(atHome.brief.opening).toMatch(/9時から20分.*自宅で/u);
-  expect(atHome.brief.opening).not.toContain("南棟");
-  const leaving = await read({ places: material.places.map(p => ({ ...p, end: instant("09:10") })) });
-  expect(leaving.brief.opening).not.toContain("自宅");
+  expect(atHome.brief.opening).toBe("「下書き」、今から20分でどう？");
+  expect(atHome.brief.background).toContain("いまいる場所は自宅");
+  expect(atHome.variables.call_brief).not.toContain("南棟");
   task.due_at = "2026-12-08T18:00:00+09:00";
   const tomorrow = await read({ ...material, kind: "evening", future: { through: "2026-12-09", calendarChecked: true, busy: [] } });
   expect(tomorrow.variables.call_brief).not.toMatch(/明日[^。]+自宅で/u);
@@ -216,7 +215,7 @@ it.each([true, false])("開始時に全案の作業と行動を通話に記録�
   expect(brief.offers).toEqual(offers.map(({ id, spoken }) => ({ task: "t1", id, spoken })));
   expect(variables.call_brief).not.toContain(task.id);
   expect(variables.call_brief).not.toContain(node.id);
-  expect(offers[0]?.spoken).toBe("9時から20分");
+  expect(offers[0]?.spoken).toBe("今から20分");
   expect(variables.proposed_plan).toBe("次は09:00 原稿「下書き」（20分）");
   expect(variables.next_action).toBe("09:00から「下書き」（20分）");
   expect(variables).toMatchObject({ question_options: "[]", user_name: "", call_kind: "manual" });
@@ -274,15 +273,18 @@ it.each([
 it("時刻が一致した許可済みの題名を読み上げ、照合用の案には日時と分数だけを残す", async () => {
   const { profile, calls } = server();
   Object.assign(profile, consented);
-  const events = [{ ...event, end: instant("13:00") }];
+  const events = [{ start: instant("08:30"), end: instant("09:30"), title: "" }, { ...event, end: instant("13:00") }];
   const readCall = (start: string) => read({ events, eventTitles: [{ ...title, start }] });
   const matching = await readCall(new Date(event.start).toISOString());
-  const spoken = "原稿の相談会の前、9時から20分";
+  const spoken = "8時30分からの予定と原稿の相談会の合間に、9時40分から20分";
   expect(matching.brief.opening).toContain(spoken);
   expect(matching.brief.offers).toMatchObject([{ spoken }]);
   expect(JSON.stringify(calls[0])).not.toContain(title.title);
-  expect(calls[0]?.offers).toMatchObject([{ spoken: "9時から20分" }]);
+  expect(calls[0]?.offers).toMatchObject([{ spoken: "9時40分から20分" }]);
   const mismatch = await readCall(instant("11:05"));
-  expect(mismatch.brief.opening).toContain("11時からの予定の前、9時から20分");
+  expect(mismatch.brief.opening).toContain("8時30分からの予定と11時からの予定の合間に、9時40分から20分");
   expect(JSON.stringify(calls[1]?.offers)).not.toContain(title.title);
+  const free = await read({ events: events.slice(1), eventTitles: [title] });
+  expect(free.brief.offers).toMatchObject([{ spoken: "今から20分" }]);
+  expect(free.brief.opening).not.toContain(title.title);
 });

@@ -92,7 +92,7 @@ it("明日が未確認なら提案せず、夜の通話なら今夜の空きも�
 it.each([5, 10, 14, 15, 25])("%i分の行動は小さい一歩を求めても元の分数で提案する", async minutes => {
   const { find, action, material } = await scenario({ minutes });
   const offers = find({ smallStep: true });
-  expect(offers[0]).toMatchObject({ actionId: action?.id, minutes, spoken: "9時から" + String(minutes) + "分" });
+  expect(offers[0]).toMatchObject({ actionId: action?.id, minutes, spoken: "今から" + String(minutes) + "分" });
   expect(offers.every(offer => offer.minutes === minutes)).toBe(true);
   material.before = date("09:00") + (minutes - 1) * 60_000;
   expect(find({ smallStep: true })).toEqual([]);

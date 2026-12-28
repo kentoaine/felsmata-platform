@@ -217,12 +217,13 @@ it.each([
 ])("%sの案に予定名「%s」を添えても、保存せずに「うん」と答えた開始を残す", async (source, title) => {
   const { start, calls, bindings, task: work, db } = await setup();
   const event = { start: instant("11:00"), end: instant("14:00") };
-  const { post, callId, variables } = await start({ events: [event], eventTitles: [{ start: event.start, title }] });
+  const earlier = { start: instant("08:30"), end: instant("09:30") };
+  const { post, callId, variables } = await start({ events: [earlier, event], eventTitles: [{ start: event.start, title }] });
   const { offers } = returned.parse(await (await post("find_times", { ...task, after: event.end })).json());
   const next = offers[0];
   const saved = callOffer.array().parse(calls[0]?.offers);
   assert(next && saved[0] && variables.opening_line);
-  expect(variables.opening_line).toContain(title + "の前");
+  expect(variables.opening_line).toContain(title + "の合間に");
   expect(next.spoken).toContain(title + "のあと");
   expect(saved.some(o => o.id === next.id)).toBe(true);
   expect(JSON.stringify(saved)).not.toContain(title);
@@ -303,7 +304,7 @@ it("締切なしと確認済みの作業と候補を聞き直さず、未確認�
   const { post, variables } = await start({ kind: "intake" });
   const brief = z.object({ background: z.string().array(), unknowns: z.string().array() }).parse(JSON.parse(z.string().parse(variables.call_brief)));
   expect(brief.background.filter(text => text.includes("締切なし"))).toHaveLength(2);
-  expect(brief.unknowns.filter(text => text.includes("締切"))).toEqual(["「会場の確認」の締切の有無と期限"]);
+  expect(brief.unknowns.filter(text => /締切の有無|締切が合/u.test(text))).toEqual(["「会場の確認」の締切の有無と期限"]);
   expect(await (await post("task_detail")).json()).toMatchObject({ title: "原稿", noDeadlineConfirmed: true });
   expect(await (await post("task_detail", { task: "t2" })).json()).toMatchObject({ title: "案内の印刷", noDeadlineConfirmed: true });
   expect(await (await post("task_detail", { task: "t3" })).json()).not.toHaveProperty("noDeadlineConfirmed");
@@ -334,7 +335,7 @@ it("小さい一歩が元から短くても、読み上げた分数で開始案�
   const response = await post("find_times", { ...task, smallStep: true });
   expect(response.status).toBe(200);
   const { offers } = returned.parse(await response.json());
-  expect(offers[0]).toMatchObject({ minutes: 10, spoken: "9時から10分", source: "tool" });
+  expect(offers[0]).toMatchObject({ minutes: 10, spoken: "今から10分", source: "tool" });
   const saved = callOffer.array().parse(calls[0]?.offers);
   expect(saved.find(offer => offer.id === offers[0]?.id)).toMatchObject({ actionId: node.id, minutes: 10, source: "tool" });
 });
@@ -357,7 +358,7 @@ it("採否に対応しない端末では、候補を用件書にも通話中の�
   expect(legacy.variables.call_brief).not.toContain("掲示物");
   expect((await legacy.post("task_detail", { task: "t2" })).status).toBe(400);
   const current = await start();
-  expect(current.variables.opening_line).toContain("掲示物");
+  expect(current.variables.call_brief).toContain("掲示物");
   expect((await current.post("task_detail", { task: "t2" })).status).toBe(200);
 });
 

@@ -13,12 +13,15 @@ export function eventName(event: CallEvent, timeZone: string) {
   return event.title ?? clockTime(localMinuteOfDay(event.start, timeZone)) + "からの予定";
 }
 
+const NOW = "今";
+const STARTS_NOW_WITHIN = 5 * MINUTE;
+
 function duration(time: string, minutes: number) {
   return time + "から" + String(minutes) + "分";
 }
 
 function startTime(start: number, engine: EngineInput) {
-  return when(start, engine).replace(/^今日/u, "");
+  return start - engine.now < STARTS_NOW_WITHIN ? NOW : when(start, engine).replace(/^今日/u, "");
 }
 
 export function recordedOffers(offers: CallOffer[], engine: EngineInput) {
@@ -34,7 +37,7 @@ export function spokenTime(start: number, end: number, time: string, timeZone: s
   const open = today.reduce(withoutInterval, [{ start: dayStart, end: windDown }]);
   const busy = windDown - dayStart - open.reduce((sum, w) => sum + w.end - w.start, 0);
   const at = duration(time, (end - start) / MINUTE);
-  if (busy < 120 * MINUTE) return at;
+  if (time === NOW || busy < 120 * MINUTE) return at;
   const before = today.filter(e => e.end <= start).sort((a, b) => b.end - a.end || b.start - a.start)[0];
   const after = today.filter(e => e.start >= end).sort((a, b) => a.start - b.start || a.end - b.end)[0];
   const name = (event: CallEvent) => eventName(event, timeZone);

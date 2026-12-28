@@ -1,7 +1,7 @@
 import type { CallOffer } from "../../api/src/calls/call-offers";
 import { voiceOffer } from "../../api/src/calls/brief/offers";
 import { checkChange, detail, findTimes, toolMaterial, toolRequest, withCalendar } from "../../api/src/calls/brief/tools";
-import { compileScene, type Scene } from "./scenes";
+import { compileScene, settingOf, type Scene } from "./scenes";
 
 type ToolName = "note_item" | "task_detail" | "check_change" | "find_times";
 type ToolIds = Record<ToolName, string>;
@@ -39,22 +39,24 @@ function mocksFor(scene: Scene, input: Awaited<ReturnType<typeof compileScene>>[
   const { engine } = material;
   if (subject && engine) {
     const task = subject.ref;
-    const busy = scene.id === "after" ? [{ start: "2027-01-12T12:00:00+09:00", end: "2027-01-12T17:00:00+09:00" }] : [];
+    const setting = settingOf(scene);
+    const at = (clock: string) => "2027-01-12T" + clock + ":00+09:00";
+    const busy = scene.unlisted ? [{ start: at(scene.unlisted[0]), end: at(scene.unlisted[1]) }] : [];
     const times = (day: string, smallStep: boolean, period: string, after?: string) => {
       const request = toolRequest.parse({ name: "find_times", task, busy, day, smallStep, period, after });
       if (request.name !== "find_times") return [];
       const free = withCalendar(engine, 0, request.busy);
       return findTimes(material, free, subject, request, request.busy, new AbortController().signal).map(o => voiceOffer(o, task));
     };
-    const small = scene.id === "start" || scene.id === "undated";
-    if (scene.id === "after") {
-      const after = "2027-01-12T18:00:00+09:00";
+    const small = setting === "start" || setting === "undated";
+    if (setting === "after") {
+      const after = at("18:00");
       find_times.push(mock({ task, after }, { offers: times("today", false, "any", after) }));
     }
     for (const smallStep of small ? [true, false] : [false]) {
       const match: Record<string, string> = smallStep ? { task, smallStep: "true" } : { task };
       for (const day of ["today", "tomorrow"]) {
-        const period = scene.id === "after" ? "evening" : scene.id === "free" && day === "today" ? "afternoon" : "any";
+        const period = setting === "after" ? "evening" : setting === "free" && day === "today" ? "afternoon" : "any";
         if (period !== "any") find_times.push(mock({ ...match, day, period }, { offers: times(day, smallStep, period) }));
         find_times.push(mock({ ...match, day }, { offers: times(day, smallStep, "any") }));
       }
@@ -88,8 +90,9 @@ export async function generateScene(scene: Scene, ids?: ToolIds) {
         scene.success,
         "冒頭の事実と問いを繰り返さず、資料で分かることを質問しない。中身のない相づちや励ましで終えない。",
         "開始と分数は用件書か道具にある一案だけを伝える。二つの案で一つの同意を取らない。",
+        "案は作業、開始、分数だけで言う。聞かれる前に目的、プロジェクト、場所を添えない。",
         "保存や反映が済んだと言わない。確認画面の案内はよい。",
-        "締めの問いを足さない。確認画面を案内したら返事を求めずに終える。",
+        "締めの問いを足さない。決めたことを一言で復唱したら、返事を求めずに終える。",
       ],
       dynamic_variables: dynamic,
       tool_mock_config: { mocking_strategy: "all", fallback_strategy: "raise_error" },

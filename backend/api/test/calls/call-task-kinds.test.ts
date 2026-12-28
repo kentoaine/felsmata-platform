@@ -108,8 +108,8 @@ describe("通話の変数: 取りかかりの電話", () => {
       { title: "次の約束", planned_at: "2026-12-07T00:38:00Z" },
       { title: "明日の発表", planned_at: "2026-12-08T00:25:00Z" },
     ]));
-    expect(result.opening_line).toMatch(/英語.*9時25分.*もう始めとる？$/u);
-    expect(result.opening_line).not.toMatch(/なぜ|なんで|決めてた/u);
+    expect(result.opening_line).toMatch(/英語.*手つけられそう？$/u);
+    expect(result.opening_line).not.toMatch(/なぜ|なんで|決めてた|予定やった|9時25分/u);
     expect(result.open_tasks).toContain("英語のスライドを作る（12/7 09:25 から");
     expect(result.call_goal).toContain("本人の話を聞く");
     expect(result.today_local).toBe("2026-12-07（月）");
@@ -150,11 +150,11 @@ describe("通話の変数: 取りかかりの電話", () => {
     const memory = { id: crypto.randomUUID(), created_at: now, expires_at: null, kind: "long" } as const;
     context.memories = [{ ...memory, body: "家では進まない", context_kind: "place",
       context: { place: "home", stance: "avoid", load: "any" } }];
-    expect(buildCallVariables(context).opening_line).toMatch(/原稿.*もう始めとる？$/u);
+    expect(buildCallVariables(context).opening_line).toMatch(/原稿.*手つけられそう？$/u);
     expect(buildCallVariables(context).opening_line).not.toMatch(/今から|25分間|進めよう/u);
     context.memories = [{ ...memory, body: "朝は苦手", context_kind: "time",
       context: { startMinute: 240, endMinute: 720, weekdays: null, stance: "avoid", load: "any" } }];
-    expect(buildCallVariables(context).opening_line).toMatch(/原稿.*もう始めとる？$/u);
+    expect(buildCallVariables(context).opening_line).toMatch(/原稿.*手つけられそう？$/u);
     expect(buildCallVariables({ ...context, kind: "checkin" }).opening_line).not.toContain("25分");
     expect(buildCallVariables(context).open_tasks).toContain("原稿（12/7 09:25 から");
   });

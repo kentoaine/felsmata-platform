@@ -80,7 +80,7 @@ it.each(["morning", "evening", "manual", "checkin", "nudge"] as const)("%s は�
   expect(result.history).toEqual([]);
   expect(result.events).toEqual(["record"]);
   expect(result.call_goal).toContain("分かっていることは聞き返さない");
-  expect(result.opening_line).toMatch(/^[^？?]*\d[^？?]*？$/u);
+  expect(result.opening_line).toMatch(/^[^？?]*[\d「][^？?]*？$/u);
   expect(result.opening_line).not.toMatch(/聞いとるよ|架空の課題|相談/u);
 });
 

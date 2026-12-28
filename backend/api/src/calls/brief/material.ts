@@ -116,6 +116,5 @@ export function briefMaterial(input: CallContextInput, options: Pick<BriefInput,
     if (place && PLACE_KIND_LABEL[place.kind]) background.push("いまいる場所は" + PLACE_KIND_LABEL[place.kind]);
     for (const memory of input.known?.place ?? []) if (safe(memory.body)) background.push("場所の記憶 " + memory.body);
   }
-  const places = consent ? options.projection?.engine.places : undefined;
-  return { kind, now, timeZone, tasks, events, places, background, supportsTaskDecisions: input.supportsTaskDecisions ?? false, ...options };
+  return { kind, now, timeZone, tasks, events, background, supportsTaskDecisions: input.supportsTaskDecisions ?? false, ...options };
 }

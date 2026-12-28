@@ -15,7 +15,7 @@ const notMine = new RegExp([
   `${self}(?:の${thing}?(?:じゃ|では?|と|や)?|(?:じゃ|では?|と|や))(?:ない|なく|ちゃう|違う|あらへん)`,
   "担当(?:(?:じゃ|では?|と|や)?(?:ない|なく|ちゃう|違う|あらへん)|して(?:ない|へん))",
   `${opening}|${self}(?:に|と)(?:は)?)*関係(?:ない|あらへん)`,
-  `(?:友達|先輩|後輩|先生|他の人|ほかの人|別の人|誰か|相手|あの人|向こう)(?:の${thing}?(?:や(?![りるっ])|だ|です|なん|[でよねわ]|$)|が(?:担当(?:や|だ|です|し(?:て|と)|する|$)|やる(?!な)|やって(?:る|いる|と[るっ]|くれ(?:た|る|と[るっ]|て(?:い)?る)))|に任せ(?:た|と[るっ]|て(?:い)?る|てある))`,
+  `(?:友達|先輩|後輩|先生|他の人|ほかの人|別の人|誰か|相手|あの人|向こう)(?:の${thing}?(?:や(?![りるっ])|だ|です|なん|[でよねわ]|$)|が(?:担当(?:や|だ|です|し(?:て|と)|する|$)|やる(?!な)|やっと[るっ]|やって(?:る|いる|と[るっ]|くれ(?:た|る|と[るっ]|て(?:い)?る)))|に任せ(?:た|と[るっ]|て(?:い)?る|てある))`,
 ].join("|"), "u");
 const decided = /(?:やら(?:ない|ん)|やめる)こと(?:に|と)(?:した|する|なった|しと)|もう(?:やら(?:ない|ん)|いら(?:ない|ん)|やめた)(?!と)/u;
 const givesUp = new RegExp(opening + String.raw`)*(?:やら(?:ない|ん|へん)|やりません|せえへん|やめ(?:る|た|ます)|いら(?:ない|ん|へん)|不要|(?:外|消)し(?:て|とい?て))(?:です|ください|んや|んだ|って|[よわでなね])*$`, "u");
@@ -28,6 +28,7 @@ const affirms = /^(?:そう(?:そう)*(?:です|や|だ)?|それそれ|せや)[�
 const later = /あとで|後で|後回し|今度|また(?:今度|あと)|今は(?:いい|ええ)|保留|わからん|わからない|覚えてない/u;
 const elsewhere = /ほか[にのは]|他[にのは]|以外|次の|候補は/u;
 const every = /全部|ぜんぶ|すべて|全て|どれも|どっちも|どちらも|両方|みんな|[2-9二三四五]つとも/u;
+const theRest = /^(?:ほか|他|それ以外|残り)(?:の(?:やつ|分|候補|もん))?は/u;
 
 /** 候補の呼び名を、前に付いたプロジェクトの名前ごと外す。題名の中の語を、返事や問いの言葉と取り違えないため。 */
 function withoutNames(text: string, works: readonly WorkName[]) {
@@ -53,7 +54,7 @@ function questionOf(text: string, works: readonly WorkName[]): Question {
 /** 本人の言葉だけで決まる採否。見送りは、自分の用件でない、もう済んだ、やらないと決めた、のどれかをはっきり言ったときだけ。 */
 function stated(parts: readonly string[], question: Question): Decision | undefined {
   const said = parts.filter(part => !part.endsWith("?"));
-  if (said.some(part => pendingWork.test(part))) return "adopt";
+  if (said.some(part => pendingWork.test(part) && !notMine.test(part))) return "adopt";
   const asked = question === "own" || question === "fate" || question === "remove";
   if (said.some(part => notMine.test(part) || ended.test(part)
     || (!partial.test(part) && (decided.test(part) || (asked && givesUp.test(part)))))) return "drop";
@@ -106,6 +107,10 @@ export function candidateDecisions(lines: readonly string[], candidates: readonl
     let subjects = topics;
     for (const clause of clauses(text)) {
       const named = keysIn(clause);
+      if (!named.length && theRest.test(clause)) {
+        subjects = [];
+        continue;
+      }
       const asked = named.filter(key => topics.includes(key));
       if (named.length) subjects = asked.length ? asked : named;
       if (subjects.length > 1 && !all) continue;
