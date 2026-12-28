@@ -73,10 +73,10 @@ const ending: Record<CallPurpose, string> = {
   intake: "候補を確かめ終えるか、本人が切り上げたら確認画面を案内する。",
   morning_plan: "今日やる作業と開始に同意したか、今日は決めないと言ったら終える。",
   evening_review: "残りの置き先に同意したか、今日は保留にしたら終える。今夜は作業を足さない。",
-  open: "切り出した用件と本人の用件が片づいたら終える。別の話が出たら本人の話を優先する。",
+  open: "切り出した用件が片づいたら終える。本人が別の話を始めたらそちらを優先する。ほかの用件は尋ねない。",
   start_support: "着手済み、次の一歩、置き直し先のどれかを確かめたら終える。",
   before_event: "予定までに進めるか、見送るかが決まったら終える。",
-  after_event: "予定の延長か、次の一歩を確かめたら終える。",
+  after_event: "次の一歩に同意するか、保留になったら終える。延長を聞いただけでは終えない。",
   deadline_risk: "締切に間に合わせるために調整する点が決まるか、保留になったら終える。",
 };
 
@@ -301,7 +301,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
           unknowns.add(afterDecline);
           return [
             { say: label(vague) + "は終わりの形がまだ決まっとらんね。", ask: "何ができたら一区切りにする？" },
-            { say: (unknownDeadline(vague) ? "締切を確かめ、" : "") + "find_times で小さい一歩を一案だけ出す。", ask: "この一歩から始めよか？" },
+            { say: (unknownDeadline(vague) ? "締切があるかを確かめ、" : "") + "find_times で小さい一歩を一案だけ出す。", ask: "この一歩から始めよか？" },
           ];
         }
         const undated = active.find(unknownDeadline);

@@ -52,8 +52,13 @@ function mocksFor(scene: Scene, input: Awaited<ReturnType<typeof compileScene>>[
       const offers = findTimes(material, engine, subject, request, request.busy, new AbortController().signal);
       const match: Record<string, string> = { task, day };
       if (request.smallStep) match.smallStep = "true";
-      if (request.period !== "any") match.period = request.period;
-      find_times.push(mock(match, { offers: offers.map(o => voiceOffer(o, task)) }));
+      if (request.period === "any") {
+        find_times.push(mock(match, { offers: offers.map(o => voiceOffer(o, task)) }));
+        continue;
+      }
+      find_times.push(mock({ ...match, period: request.period }, { offers: offers.map(o => voiceOffer(o, task)) }));
+      const anytime = findTimes(material, engine, subject, { ...request, period: "any" }, request.busy, new AbortController().signal);
+      find_times.push(mock(match, { offers: anytime.map(o => voiceOffer(o, task)) }));
     }
   }
   return { task_detail, check_change, find_times, note_item: [mock({}, { status: "ok" })] };

@@ -35,6 +35,24 @@ it("架空の12場面は8目的を含み、同じ場面から通話と模擬テ�
   ]);
 });
 
+it("延長を聞いただけでは終えず、本人発信でほかの用件を尋ねず、時間帯のない空き時間の問い合わせにも答える", async () => {
+  const pick = (id: string) => {
+    const scene = scenes.find(item => item.id === id);
+    assert(scene);
+    return generateScene(scene, ids);
+  };
+  const [after, open, free] = await Promise.all([pick("after"), pick("open"), pick("free")]);
+  expect(after.example.brief.doneWhen).toMatch(/次の一歩.*延長を聞いただけでは終えない/u);
+  expect(open.example.brief.doneWhen).toContain("ほかの用件は尋ねない");
+  expect(open.example.brief.doneWhen).not.toContain("本人の用件");
+  for (const { simulation } of [after, free]) {
+    const conditions = simulation.tool_mock_overrides?.[ids.find_times]
+      ?.map(item => item.parameter_conditions.map(condition => condition.path).sort().join(","));
+    expect(conditions).toContain("day,period,task");
+    expect(conditions).toContain("day,task");
+  }
+});
+
 it("候補の取りこぼしの確認と締めの問いを区別し、置き直し先は確認できた枠に限る", async () => {
   const intake = scenes.find(scene => scene.id === "intake");
   const free = scenes.find(scene => scene.id === "free");

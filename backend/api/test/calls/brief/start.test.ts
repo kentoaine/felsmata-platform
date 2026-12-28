@@ -95,7 +95,7 @@ it.each([
   expect(brief.opening).toContain("何ができたら一区切りにする？");
   expect(brief.unknowns.some(item => item.includes("締切"))).toBe(ask);
   expect(variables.call_brief).toContain("find_times");
-  expect(variables.call_brief?.includes("締切を確かめ")).toBe(ask);
+  expect(variables.call_brief?.includes("締切があるかを確かめ")).toBe(ask);
 });
 
 it.each(["2026-12-06T10:00:00+09:00", instant("03:59")])("前の計画日の開始 %s は遅れにせず、今日の一案を出す", async plannedAt => {

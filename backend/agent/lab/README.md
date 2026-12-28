@@ -23,4 +23,4 @@ npm test -- test/calls/brief/scenes.test.ts
 node_modules/.bin/vite-node --script ../agent/lab/generate.ts /tmp/felstuning-mocked /tmp/tool-ids.json
 ```
 
-模擬応答は各場面の想定条件で事前計算します。予定の延長を扱う `after` では正午から17時までを除き、夜の枠を返します。実際に渡した時間帯の検査や通話の印の照合は、API の `npm test -- test/calls/brief/` で確認できます。
+模擬応答は各場面の想定条件で事前計算します。予定の延長を扱う `after` では正午から17時までを除き、夜の枠を返します。時間帯を指定する場面では、指定のない呼び出しにも同じ条件で一日の枠を返します。実際に渡した時間帯の検査や通話の印の照合は、API の `npm test -- test/calls/brief/` で確認できます。

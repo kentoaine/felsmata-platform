@@ -42,7 +42,8 @@ it.each(["morning", "evening", "manual", "checkin", "nudge"])("旧端末の %s �
 it("本人発信では検査済みの次の一歩を提案し、休む時は別の作業を割り込ませない", async () => {
   server();
   const { variables } = await start("manual");
-  expect(variables.call_goal).toContain("本人の用件");
+  expect(variables.call_goal).toContain("本人が別の話を始めたらそちらを優先する");
+  expect(variables.call_goal).toContain("ほかの用件は尋ねない");
   expect(variables.opening_line).toMatch(/下書き.*9時から20分.*始めよか？$/u);
   expect(variables.next_action).toContain("「下書き」");
   expect(variables.next_action).toContain("20分");
