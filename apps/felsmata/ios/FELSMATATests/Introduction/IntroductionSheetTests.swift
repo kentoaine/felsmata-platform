@@ -43,6 +43,18 @@ struct IntroductionSheetTests {
         #expect(!defaults.bool(forKey: "introduction.muted"))
     }
 
+    @Test func theCandidatesAreListedAsSoonAsTheOpenSheetHearsTheEnd() async throws {
+        let fixture = try TalkFixture()
+        let store = fixture.store()
+        await store.introduction.connect(.codex)
+        await fixture.server.answer(.tasks, ["図の配色をそろえる"], then: .review)
+        try #require(store.inbox.isEmpty && store.introduction.introduction?.phase != .review)
+        let (window, _) = try mounted(IntroductionSheet().environment(store).environment(\.scenePhase, .active))
+        defer { window.isHidden = true }
+        try await waitUntil { store.introduction.introduction?.phase == .review }
+        try await waitUntil { !store.inbox.isEmpty }
+    }
+
     @Test func leavingTheAppKeepsTheSameConnectionScreen() async throws {
         let store = try TalkFixture().store()
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

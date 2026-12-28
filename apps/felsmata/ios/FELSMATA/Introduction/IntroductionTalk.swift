@@ -238,10 +238,11 @@ final class IntroductionTalk {
     }
 
     /// 用件の候補か計画の条件が変わったら、タスクと今日の計画を読み直す。
+    /// 相手が話し終えると、答えを読みに行っていた画面の処理は取り消される。読み直しは巻き込まれずに終える。
     private func reflect() async {
         guard !changed.isDisjoint(with: [.tasks, .routine, .rhythm]) else { return }
         changed = []
-        await store?.refreshPlan(reloadingTasks: true)
+        await Task { [store] in await store?.refreshPlan(reloadingTasks: true) }.value
     }
 
     func saw(_ count: Int) {
