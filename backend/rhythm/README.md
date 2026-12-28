@@ -25,6 +25,8 @@ Worker の `POST /v1/plan/today` と `POST /v1/calls` では、`dayAvailability`
 - `actions` は未完了の行動を木の順に、締切のないタスクは古い順に渡す。`minutes` は個人の補正を適用した分数。`agreed` に入れるのは本人が時刻を決めた枠だけ。
 - `next.kind` が `start` または `wait` なら `next.block` は `blocks` の一片。`part.index` は行動ごとに1から始まり、`part.more` が真なら続きがある。`rest` は `until` まで休み、`wind_down` は寝る準備、`clear` は提案できる作業がない状態。
 - `todayMinutes` はそのタスクに今日置いた合計。`usedMinutes` は今日の完了分と全作業枠の合計。期限超過は `overdue` として見通しに残す。
+- [`startBy`](src/day-engine/start-by.ts) は、締切の近い順に `notBefore` を締切側から1日ずつ戻して配置し直し、全量が入り、合意を動かさず、ほかの不足が増えない最後の日を返す。今日が最後なら最初の枠に `start_today` が付く。着手済みは `started`、確認できない場合は `unknown` で、どちらも日付は `null`。
+- 着手期限の試算は先読みの42日と、延べ120行動分の少ない方を上限にする（最低1回）。30行動なら4回まで。上限で確認できなかった作業は `incompleteStartByTaskIds` でも返す。
 
 [`compareAnswers(input, questions)`](src/day-engine/answers.ts) の各回答には、回答を反映した `input` を渡す。任意の `applicable(decision)` が偽なら、その回答は採点から外す。例えば、別の作業をずらすとその作業の時間が足りなくなる案を除ける。`ranked` には変化のある質問と回答別の計画が入る。`card` は2点以上、`contact` は3点以上の最上位の1問。候補がなければどちらも `null` になる。
 

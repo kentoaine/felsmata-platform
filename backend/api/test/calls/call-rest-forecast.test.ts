@@ -34,6 +34,8 @@ async function start(body: object = input) {
 it("休む場合の内訳には明日の実際の配置だけを使い、今日の計画や本人の意思は変えない", async () => {
   const { task, node, effects } = setup();
   const { decision, variables } = await start();
+  expect(variables.open_tasks).toContain("今日が始める日");
+  expect(variables.call_brief).toContain("今日が始める日");
   expect(variables.open_tasks).toContain("今の案は残り25分を配置済み");
   expect(variables.call_goal).toContain("予定どおりのときは休む場合の不足を使わない");
   expect(variables.open_tasks).toContain("今日の作業をすべて休む場合の試算");
@@ -50,7 +52,16 @@ it("進捗を含む残量で比較し、今日の実績をもう一度引かな�
   const { node } = setup();
   node.minutes = 40;
   node.progress_percent = 50;
-  expect((await start()).variables.open_tasks).toContain("残り20分、明日の仮置き10分、余裕を含めると19分不足");
+  const { variables } = await start();
+  expect(variables.open_tasks).toContain("残り20分、明日の仮置き10分、余裕を含めると19分不足");
+  expect(variables.open_tasks).not.toContain("始める日");
+});
+
+it("先の日からでも間に合う課題は、仮置きと区別して着手日を一つ伝える", async () => {
+  setup();
+  const { variables } = await start({ ...input, future: { ...input.future, busy: [] } });
+  expect(variables.open_tasks.match(/遅くとも12\/8に始める/gu)).toHaveLength(1);
+  expect(variables.call_brief).toContain("遅くとも12/8に始める");
 });
 
 it("分割不可の一歩に短い空きを充てず、明日が埋まっているときも勝手に予定を動かさない", async () => {

@@ -12,7 +12,7 @@ begin
   for bucket, allowed in values
     ('timed', work_keys || array['start', 'end', 'step']),
     ('by_day', work_keys || array['date', 'action_count', 'minutes', 'next_step']),
-    ('deadlines', work_keys || array['remaining_actions', 'remaining_minutes', 'next_step', 'outlook', 'today_minutes', 'shortage_minutes', 'estimated']),
+    ('deadlines', work_keys || array['remaining_actions', 'remaining_minutes', 'next_step', 'start_by', 'outlook', 'today_minutes', 'shortage_minutes', 'estimated']),
     ('preparations', array['task_id', 'action_id', 'title', 'step', 'start']),
     ('removed', common_keys || array['reason'])
   loop

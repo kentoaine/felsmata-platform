@@ -25,6 +25,18 @@ private func piece(_ action: String, reasons: String = "[]") -> String {
 }
 
 struct DayDecisionTests {
+    @Test func readsStartDaysAndIgnoresNewStatesFromLaterVersions() throws {
+        let block = piece(first, reasons: #"[{"kind":"start_today"}]"#)
+        let decision = try #require(plan(decision: """
+        {"blocks":[\(block)],"startBy":[{"taskId":"\(taskID)","day":"2027-01-09","state":"ahead"},
+        {"taskId":"\(second)","day":null,"state":"new"}]}
+        """).decision)
+        #expect(decision.startBy.map(\.text) == ["1/9 に始める"])
+        let firstStep = try #require(decision.blocks.first)
+        #expect(HomeCopy.reason(firstStep, dueAt: nil, sleep: .usual, now: .now) == "今日が始める日")
+        #expect(try plan(decision: "{}").decision?.startBy.isEmpty == true)
+    }
+
     @Test func optionalSummaryAndMilestonesKeepTheRestOfThePlanReadable() throws {
         let legacy = try plan(decision: "{}")
         #expect(legacy.capacity == nil)

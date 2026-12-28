@@ -37,6 +37,29 @@ struct TaskDayPlanTests {
         return (now, task, plan)
     }
 
+    @Test func onlyConfirmedStartDaysForCurrentUnstartedTasksAppearFirst() throws {
+        let due = try #require(task.dueAt)
+        var current = plan
+        current.decision = DayDecision(
+            outlooks: [.init(taskId: task.id, dueAt: due.timeIntervalSince1970 * 1000, outlook: .ok)],
+            startBy: [.init(taskId: task.id, day: plan.date, state: .today)])
+        #expect(current.startDay(for: task)?.text == "今日が始める日")
+        var other = task
+        other.dueAt = now.addingTimeInterval(3600)
+        #expect(current.startDay(for: other) == nil)
+        let urgent = TaskItem(id: UUID(), title: "今日の作業", dueAt: other.dueAt, isPlannedToday: true, category: "",
+                              statusIsDone: false, tree: TaskTree([TaskNode(id: UUID(), title: "確認する", isAction: true, position: 0)]))
+        let listing = TaskListing(tasks: [urgent, task], category: nil, state: nil, now: now, plan: current)
+        #expect(listing.sections.first?.tasks.map(\.id) == [task.id, urgent.id])
+        var started = task
+        started.nodes[0].doneAt = now
+        #expect(current.startDay(for: started) == nil)
+        for state in [DayDecision.StartBy.State.started, .unknown] {
+            current.decision?.startBy = [.init(taskId: task.id, day: nil, state: state)]
+            #expect(current.startDay(for: task) == nil)
+        }
+    }
+
     @Test func datedRowsFollowTheAllocationAndResolveCurrentLocalNames() throws {
         var renamed = task
         renamed.nodes[0].title = "構成を書く"

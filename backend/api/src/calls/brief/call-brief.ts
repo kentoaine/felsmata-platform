@@ -36,6 +36,7 @@ export interface BriefTask {
   dueAt?: string;
   noDeadlineConfirmed?: boolean;
   progressNote?: string;
+  startNote?: string;
   plannedAt?: string;
   paused?: boolean;
   started?: boolean;
@@ -218,7 +219,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
     const deadline = due(task, timeZone);
     const action = task.actions[0];
     const details = [task.status === "inbox" ? "候補" : "未完了", deadline && "締切 " + deadline,
-      task.noDeadlineConfirmed && "締切なし（本人確認済み）", task.goal,
+      task.noDeadlineConfirmed && "締切なし（本人確認済み）", task.startNote, task.goal,
       task.deliverable, action?.parent, action?.title, action?.doneWhen,
       action?.progress ? "記録" + String(action.progress) + "%" : task.progressNote && "初回の進み具合 " + task.progressNote,
       task.preparation, action?.preparation].filter(Boolean);

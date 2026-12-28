@@ -6,6 +6,26 @@ import XCTest
 @MainActor
 struct TaskDayPlanUITests {
     @Test(arguments: [false, true])
+    func taskCardShowsOneStartDate(largeText: Bool) throws {
+        let (now, task, plan) = try TaskDayPlanTests.sample()
+        let store = try #require(SampleData.store(server: SampleServer(now: now)))
+        let due = try #require(task.dueAt)
+        store.tasks = [task]
+        store.plan = plan
+        store.plan?.decision = DayDecision(
+            outlooks: [.init(taskId: task.id, dueAt: due.timeIntervalSince1970 * 1000, outlook: .ok)],
+            startBy: [.init(taskId: task.id, day: "2027-01-02", state: .ahead)])
+        let card = TaskCard(task: task, isOpen: false, undo: nil, swipe: .constant(.closed), toggle: {}, retain: {})
+            .environment(store)
+            .environment(\.accessibilityEnabled, true)
+            .dynamicTypeSize(largeText ? .accessibility5 : .large)
+        let (window, host) = try mounted(card, height: 750)
+        defer { window.isHidden = true }
+        let labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        #expect(labels.filter { $0 == "1/2 に始める" }.count == 1)
+    }
+
+    @Test(arguments: [false, true])
     func dayPlanReadsTheDateWithEachActionAndDisclosesTheRest(largeText: Bool) async throws {
         let fixture = try TaskDayPlanTests.sample()
         let store = try #require(SampleData.store(server: SampleServer(now: fixture.now)))

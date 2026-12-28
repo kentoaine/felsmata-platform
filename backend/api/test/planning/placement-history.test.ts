@@ -73,6 +73,18 @@ function setup(count = 8, tasks: readonly object[] = [task], dayProfile = profil
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("本人の反応と集中から学ぶ朝の案", () => {
+  it.each([
+    ["started", null, "started"], ["started", 60, "started"], ["completed", 120, "started"],
+    ["started", 0, "today"], ["started", 59, "today"], ["not_now", null, "today"],
+  ] as const)("反応 %s、集中 %s 秒から着手を見分け、残りの作業量は変えない", async (kind, active_seconds, state) => {
+    const { history, getPlan } = setup(0);
+    history.push({ task_id: taskId, action_id: stepId, at: at(today, "08:05"), kind, load: "heavy",
+      reason: null, place_kind: null, active_seconds });
+    const { decision } = await getPlan();
+    expect(decision.startBy).toEqual([{ taskId, state, day: state === "today" ? today : null }]);
+    expect(decision.outlooks[0]?.remainingMinutes).toBe(25);
+  });
+
   it.each([21, 84])("期限なしを25分進めたら、次は%d日後の締切に向けた一歩を残す", async days => {
     const due = { ...task, due_at: at(addDays(today, days), "17:00"), load: "normal" };
     const id = crypto.randomUUID();

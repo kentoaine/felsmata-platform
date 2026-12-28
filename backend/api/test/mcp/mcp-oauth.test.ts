@@ -915,6 +915,7 @@ describe("MCP の作業予定", () => {
     const task = {
       task_id: crypto.randomUUID(), updated_at: "2026-12-15T06:00:00+09:00", title: "資料を読む", goal: "", due_at: null,
     };
+    const later = crypto.randomUUID();
     const payload = {
       server_time: "2026-12-15T07:00:00+09:00", plan_date: "2026-12-15", computed_at: null,
       timed: [{ ...task, id: "planned:" + task.task_id, start: "2026-12-15T10:00:00+09:00", end: null, step: null }],
@@ -922,6 +923,9 @@ describe("MCP の作業予定", () => {
       deadlines: [{
         ...task, id: "deadline:" + task.task_id, due_at: "2026-12-16T19:00:00+09:00",
         remaining_actions: 0, remaining_minutes: 0, next_step: null,
+      }, {
+        ...task, task_id: later, id: "deadline:" + later, due_at: "2026-12-16T20:00:00+09:00",
+        remaining_actions: 1, remaining_minutes: 25, next_step: "資料を読む", start_by: "2026-12-16",
       }], removed: [],
     };
     vi.spyOn(db, "rpc").mockImplementation((name, args) => name === "fm_mcp_schedule" ? payload : rpc(name, args));

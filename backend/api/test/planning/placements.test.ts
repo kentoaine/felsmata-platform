@@ -397,7 +397,7 @@ describe("POST /v1/plan/today の配置記録", () => {
         p_plan_date: date,
         p_now: at, p_assignments: null,
         p_outlooks: [{ task_id: taskId, task_updated_at: now, remaining_actions: 2, remaining_minutes: 50, today_minutes: 50,
-          shortage_minutes: 0, outlook: "ok", estimated: true }],
+          shortage_minutes: 0, outlook: "ok", estimated: true, start_by: date, start_state: "today" }],
         p_placements: starts.map((block, i) => ({
           task_id: taskId, step_id: block.stepId, load: "heavy", part_index: starts.slice(0, i + 1).filter(b => b.stepId === block.stepId).length,
           planned_minutes: (block.end - block.start) / 60_000, agreed: false,
@@ -684,7 +684,7 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
         planned_minutes: 25, part_index: 1, agreed: false,
       })),
       p_outlooks: [{ task_id: taskId, task_updated_at: now, remaining_actions: 2, remaining_minutes: 50, today_minutes: 25,
-        shortage_minutes: 0, outlook: "ok", estimated: true }],
+        shortage_minutes: 0, outlook: "ok", estimated: true, start_by: "2026-12-14", start_state: "ahead" }],
       p_assignments: days?.map((day) => ({ task_id: taskId, plan_date: day.date, action_count: day.actionCount, minutes: day.minutes,
         actions: [{ action_id: stepIds[1], starts_at: "2026-12-07T23:35:00.000Z" }],
       })),

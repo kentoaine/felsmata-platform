@@ -34,6 +34,7 @@ it("通話に必要なものだけを保持し、予定名・個人名・未承�
   expect(payload).not.toContain(task.id);
   expect(payload).not.toMatch(/basis|fatigue|cognitive|physical|uncertainty/u);
   expect(payload).toContain(safe);
+  expect(payload).toContain("今日が始める日");
   expect(prepareCall(context, { custom: true, source: projection, short: "before_event" }).prepared.known).toEqual([]);
 });
 

@@ -96,13 +96,16 @@ export async function recordPlacements(db: Db, { plan, tasks, assignments }: Pla
     task_id: taskId, plan_date: day.date, action_count: day.actionCount, minutes: day.minutes,
     actions: actions.map(({ actionId, start }) => ({ action_id: actionId, starts_at: new Date(start).toISOString() })),
   }));
+  const starts = new Map(plan.decision.startBy.map(s => [s.taskId, s]));
   const outlooks = plan.decision.outlooks.flatMap(result => {
     const item = open.get(result.taskId);
     if (!item) return [];
+    const start = starts.get(result.taskId);
     return [{
       task_id: result.taskId, task_updated_at: item.task.updated_at, remaining_actions: item.actions.length,
       remaining_minutes: result.remainingMinutes, today_minutes: result.todayMinutes, shortage_minutes: result.shortageMinutes,
       outlook: result.outlook, estimated: result.estimated,
+      start_by: start?.day ?? null, start_state: start?.state ?? "unknown",
     }];
   });
   await db.rpc("fm_record_day_decision", {

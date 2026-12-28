@@ -56,6 +56,7 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
   const now = Date.parse(input.now);
   const clean = (value?: string | null) => value && safe(value) ? value : undefined;
   const extras = new Map(input.subjects?.map(task => [task.id, task]));
+  const starts = new Map(input.plan.decision.startBy.map(row => [row.taskId, row]));
   const result: BriefTask[] = [];
   const seen = new Set<string>();
   for (const task of [...input.tasks, ...input.subjects?.filter(t => t.status === "inbox") ?? []]) {
@@ -77,13 +78,16 @@ function taskMaterials(input: CallContextInput, safe: (text: string) => boolean,
       };
     }) : [];
     const first = actions[0]?.id;
+    const start = starts.get(task.id);
+    const startNote = start?.state === "today" ? "今日が始める日"
+      : start?.state === "ahead" ? "遅くとも" + start.day.split("-").slice(1).map(Number).join("/") + "に始める" : undefined;
     const paused = input.pausedTasks?.has(task.id) || input.declined?.some(d => d.actionId === first && Date.parse(d.until) > now);
     result.push({
       id: task.id, ref: "t" + String(result.length + 1), status: task.status,
       title: clean(task.title) ?? "作業", goal: clean(task.goal), project: clean(detail?.project ?? task.project),
       deliverable: clean(detail?.brief?.deliverable), dueAt: task.due_at ?? undefined,
       noDeadlineConfirmed: !task.due_at && detail?.no_deadline_confirmed ? true : undefined,
-      progressNote: actions[0]?.progress ? undefined : progressNote,
+      progressNote: actions[0]?.progress ? undefined : progressNote, startNote,
       plannedAt: "planned_at" in task ? task.planned_at ?? undefined : undefined, preparation: prep(null), actions, paused,
       started: first ? input.started?.has(first) : undefined,
       needsOutline: input.supportsTaskDecisions && task.status === "open" && "fm_task_steps" in task

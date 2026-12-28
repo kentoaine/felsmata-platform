@@ -64,7 +64,7 @@ struct TaskListing {
     private let hasCategoryFilter: Bool
 
     init(tasks: [TaskItem], category: String?, state: TaskState?, now: Date, calendar: Calendar = .current,
-         completedPageIsFull: Bool = false, retained: CardPosition? = nil) {
+         completedPageIsFull: Bool = false, retained: CardPosition? = nil, plan: DayPlanDTO? = nil) {
         self.completedPageIsFull = completedPageIsFull
         hasCategoryFilter = category != nil
         let matching = tasks.filter { category == nil || $0.category == category }
@@ -72,6 +72,8 @@ struct TaskListing {
         counts = byState.mapValues(\.count)
 
         let endOfToday = calendar.dateInterval(of: .day, for: now)?.end ?? now
+        let current = plan?.date == Timestamp.planDay(now) ? plan : nil
+        var startToday: [TaskItem] = []
         var groups: [Kind: [TaskItem]] = [:]
         for progress in [TaskState.inProgress, .notStarted] where state == nil || progress == state {
             let ordered = byState[progress, default: []].sorted { left, right in
@@ -80,11 +82,16 @@ struct TaskListing {
                 return leftDate < rightDate
             }
             for task in ordered {
+                if current?.startDay(for: task)?.state == .today {
+                    startToday.append(task)
+                    continue
+                }
                 let dueByToday = task.dueAt.map { $0 < endOfToday } ?? false
                 let kind: Kind = task.isPlannedToday || dueByToday ? .today : .soon
                 groups[kind, default: []].append(task)
             }
         }
+        if !startToday.isEmpty { groups[.today, default: []].insert(contentsOf: startToday, at: 0) }
         var completed = byState[.done, default: []]
         if let retained, state == nil || state == retained.state,
            let index = completed.firstIndex(where: { $0.id == retained.taskID }) {

@@ -2,6 +2,7 @@ import { spent } from "./budget.js";
 import { revisions, type Revision } from "./changes.js";
 import { forwardPlan, projectWork, replayDelay } from "./decide.js";
 import { milestonesFor } from "./milestones.js";
+import { setStartDays } from "./start-by.js";
 import type { EngineInput, PlanChange, Projection } from "./types.js";
 import { displaced, shortage } from "./verification-projection.js";
 import { verifyDecision, type Violation } from "./verify.js";
@@ -51,6 +52,7 @@ export function evaluateChange(input: EngineInput, before: ReturnType<typeof pro
     if (search && !fits && shortageAfter >= improveOn) continue;
     const displacedTasks = displaced(input, before, result, taskId);
     if (search && displacedTasks.length) continue;
+    if (!search) setStartDays(revision.input, before.calendar, result, replayDelay);
     decision.milestones = milestonesFor(revision.input, days, result, search ? undefined : replayDelay).milestones;
     const violations = [...verifyDecision(revision.input, result), ...displacedTasks];
     if (search && violations.length) continue;

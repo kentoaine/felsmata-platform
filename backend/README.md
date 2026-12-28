@@ -53,6 +53,7 @@ DB には PostgreSQL 18 と同じバージョン向けの pgvector を用意し�
 | [`20261227134800`](supabase/migrations/20261227134800_fm_call_offers.sql) → [`20261227134810`](supabase/migrations/20261227134810_fm_introduction_inbox.sql) | 提示した案の記録、初回の8問、候補とプロジェクト |
 | [`20261227150000`](supabase/migrations/20261227150000_fm_review_task_decisions.sql) → [`20261228000100`](supabase/migrations/20261228000100_fm_call_context.sql) | 通話後の候補の採否、承認内容からの要約、締切なしの印、AI 同意の両版への対応 |
 | [`20261228083703`](supabase/migrations/20261228083703_fm_introduction_candidates_review.sql) | 初回の対話で作る候補の別枠、食い違った締切の印 |
+| [`20261228143000`](supabase/migrations/20261228143000_fm_task_start_days.sql) | 計画日ごとの着手期限と状態、MCP の締切への反映 |
 
 未適用の一覧に `20261226155702` がある場合は、初回確認の旧形式（v1・v2）を使う端末が残っていないことを先に確認します。この移行は旧形式の未反映の回答、専用の表と関数を削除します。質問表を使う対話、反映済みのタスクと記憶は残ります。
 
@@ -145,6 +146,8 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 - 締切の相談で下準備を依頼しても、届くまでは元の所要量を維持します。対象の一歩に成果物が付いた後だけ、軽・中・重について補正後の量の1/4・1/3・1/2を確認量の目安にします。最小は5分です。本人指定、観測済みの見積もり、先頭の開始指定と本人の進捗は優先します。
 
 `POST /v1/plan/today` と `POST /v1/calls` は、[同じ計画](api/src/planning/day-plan.ts)の `decision` を返します。時刻はエポックミリ秒です。`decision.next` が `start` または `wait` のとき、計画の `nextAction` はその一片です。ほかのときは `null` です。
+
+`decision.startBy` は締切のある作業ごとの着手期限です。計画日ごとに `fm_task_start_days` に保存します。通話の課題の注記と MCP の `get_schedule` の `deadlines[].start_by` には、まだ始めておらず期日を確認できたものだけ日付を出します。MCP は当日の計画と作業の更新日時が合わない場合も `null` を返します。
 
 - `rest` は `usual`、`short`、`very_short`、`unknown` のいずれかです。省略時は保存済みの `sleep_band` を使います。`easeToday` は `rest` がないときだけ効きます。
 - `dayStart`、`tiredAt`、`lighterUntil` と `declined` の各項目の `until` は時差付きの日時です。`declined` は `actionId` と `until` の組の配列です。これらの入力と `rest` は保存しません。

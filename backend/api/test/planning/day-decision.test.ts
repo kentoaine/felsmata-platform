@@ -8,6 +8,19 @@ import { taskRow } from "../tasks/task-tree-api";
 const minute = 60_000;
 const at = (clock: string) => Date.parse(instant(clock));
 
+it("本人が完了にした一歩か承認済みの途中経過があれば、課題を始める日は出さない", async () => {
+  const task = taskRow({ title: "発表資料", due_at: instant("18:00") });
+  const first = fakeNode(task, "見出し");
+  fakeNode(task, "図を描く", { position: 1 });
+  const input = { ...studentDay("08:00", "usual"), tasks: [task] };
+  expect((await buildDayPlan(input)).decision.startBy).toEqual([{ taskId: task.id, day: "2026-12-07", state: "today" }]);
+  first.progress_percent = 25;
+  expect((await buildDayPlan(input)).decision.startBy).toEqual([{ taskId: task.id, day: null, state: "started" }]);
+  first.progress_percent = 0;
+  first.done_at = instant("07:30");
+  expect((await buildDayPlan(input)).decision.startBy).toEqual([{ taskId: task.id, day: null, state: "started" }]);
+});
+
 it.each(scenes)("%s %s の画面・通話の予定と締切が同じ結論になる", async (clock, rest) => {
   const input = studentDay(clock, rest);
   const plan = await buildDayPlan(input);

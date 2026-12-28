@@ -32,7 +32,9 @@ function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInp
     const eve = dueAt !== null && localMinuteOfDay(dueAt, timeZone) === DATE_ONLY_MINUTE
       ? addDays(localDate(dueAt, timeZone), -1) : undefined;
     const workUntil = eve ? bedtimes.get(eve) : undefined;
-    return [{ id: task.id, dueAt, actions, workUntil, notBefore, teamLinked: input.teamTaskIds?.has(task.id) }];
+    const started = (task.fm_task_nodes?.some(n => n.is_action && !!n.done_at) ?? task.fm_task_steps.some(s => s.done_at))
+      || actions.some(action => input.habit?.startedActions?.has(action.id));
+    return [{ id: task.id, dueAt, actions, workUntil, notBefore, started, teamLinked: input.teamTaskIds?.has(task.id) }];
   });
 }
 
