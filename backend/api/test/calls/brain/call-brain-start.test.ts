@@ -35,7 +35,7 @@ it.each([false, true])("行動の電話に出たことを着信の管理に一�
   const scheduler = fakeScheduler();
   const answered = vi.spyOn(scheduler.CALL_SCHEDULER.get(), "answered");
   await start({ ...action, supportsCallBrain, actionId: node.id }, scheduler.bindings);
-  expect(answered).toHaveBeenCalledExactlyOnceWith("nudge");
+  expect(answered).toHaveBeenCalledExactlyOnceWith("nudge", { actionId: node.id });
 });
 
 for (const custom of [false, true]) {

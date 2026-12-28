@@ -117,7 +117,7 @@ export const calls = new Hono<AppEnv>()
     ]);
     if (!call) throw new HttpError(502, "database_error");
     const scheduler = schedulerFor(c.env, c.var.user.userId);
-    const question = await scheduler.answered(input.kind);
+    const question = await scheduler.answered(input.kind, input.actionId ? { actionId: input.actionId } : undefined);
     if (question) {
       try {
         const [saved] = await db.update("fm_calls", `id=eq.${call.id}`, { missed_call: question }, normalizedId, "id");

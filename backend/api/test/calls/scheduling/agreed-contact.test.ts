@@ -177,6 +177,23 @@ it("別の行動の相談で直前の着信に応答したことにしない", a
   expect(values.get("contacts")).toMatchObject([{ response: "answered" }]);
 });
 
+it("本人が通話で相談を始めたら、その行動の開始の声かけだけを止める", async () => {
+  const { task, node } = server();
+  task.due_at = iso(780);
+  const consulted = { ...block, taskId: task.id, actionId: node.id };
+  const other = { ...block, actionId: crypto.randomUUID(), taskId: crypto.randomUUID(), start: at(90) };
+  const { object } = scheduler(await env("CONSULTROUTE"));
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object }, ELEVENLABS_AGENT_ID: "legacy" };
+  await object.setDevice(token, "production", "push");
+  await object.setRules({ ...settings, ringForCalls: false, ladder: { plan: { ...plan, blocks: [consulted, other] } } });
+  await object.setAgreed([consulted.start, other.start]);
+  expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }, { at: iso(95), kind: "nudge" }]);
+  vi.setSystemTime(at(25));
+  const input = { ...day, now: iso(25), dayStart: iso(-30), kind: "nudge", actionId: node.id, taskId: task.id };
+  expect((await request("POST", "/v1/calls", input, { bindings })).status).toBe(201);
+  expect(await object.scheduled()).toEqual([{ at: iso(95), kind: "nudge" }]);
+});
+
 it.each(["始める", "今はしない"])("電話が切でも開始の通知で「%s」を選んだら、再同期しても声をかけない", async choice => {
   const task = taskRow({ id: block.taskId, planned_at: iso(30) });
   fakeNode(task, "確認", { id: block.actionId });
