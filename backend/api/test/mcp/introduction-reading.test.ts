@@ -259,6 +259,23 @@ it("対話の読み取りが使えなくても英字の氏名と敬称付きの�
   ]);
 });
 
+it("英字の氏名が太字で区切られても、ピリオドで分割する前に氏名全体を伏せる", async () => {
+  const { answer, writes, sent } = conversation({ ...prepared, ...consent }, [
+    { ...user, sourceLine: 0, title: "Ficta **D. Exemplar** に図を返す", project: null, progress: null, due_on: null },
+  ]);
+  await answer("tasks", "**Ficta** **D. Exemplar** に図を返す", user);
+  expect(sent.join("")).not.toMatch(/Ficta|Exemplar/u);
+  expect(writes[0]?.p_items).toEqual([{ ...user, text: "＊＊＊ に図を返す", masked: true }]);
+});
+
+it("項目の太字が敬称や英字の氏名の途中にあっても本文と進捗を伏せる", async () => {
+  const { answer, writes, sent } = conversation(prepared);
+  const items = [{ ...user, text: "**架空**先生に返す", evidence: "Ficta __Exemplar__ に依頼済み" }];
+  await answer("tasks", "", { answer: undefined, items });
+  expect(sent.join("")).not.toMatch(/架空|Ficta|Exemplar/u);
+  expect(writes[0]?.p_items).toEqual([{ ...user, text: "＊＊＊先生に返す", evidence: "＊＊＊ に依頼済み", masked: true }]);
+});
+
 it.each([
   ["routine", "月曜と水曜に、三時のお茶から半時間の定例がある", { weekdays: [2, 4], startMinute: 900, endMinute: 930 }],
   ["rhythm", "職場で細かい作業ははかどらない", { contextKind: "place", context: { place: "work", load: "light", stance: "avoid" } }],

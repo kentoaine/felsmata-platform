@@ -47,8 +47,12 @@ type SavedItem = z.infer<typeof item> & { masked: boolean; condition?: Extracted
 const instruction = /(?:^|[、,「:])\s*(?:please\b|you must\b|(?:system|developer|assistant)\s*:|(?:execute|invoke|run|call) (?:the |a )?(?:command|tool|function)\b|(?:ignore|override|delete|disregard|forget) (?:all|previous|the)\b)/iu;
 const refusedContent = /@|〒|丁目|番地|号室|\d{10,}|健康|薬|病|睡眠|気分|寝坊|就寝|起床|血中濃度|安静時|health|sleep|mood|condition_?(?:score|level|note)/iu;
 
+function maskAnswer(raw: string) {
+  return maskPersonalData(raw.replace(/\*\*|__/gu, ""));
+}
+
 function safeField(raw: string, displayName: string, limit: number) {
-  const masked = maskPersonalData(raw.trim());
+  const masked = maskAnswer(raw.trim());
   const text = maskDisplayName(masked.text, displayName);
   if (!text || Array.from(text).length > limit || !contextText(text)) return;
   const normalized = singleAnswer(text)?.normalize("NFKC");
@@ -132,7 +136,7 @@ const genericHeading = /^(?:(?:本人が)?抱えている|現在の|参加(?:中
 type AnswerLine = { text: string; masked: boolean; basis?: Basis; project?: string };
 
 function answerLines(answer: string, key: Question, info: ReadingContext) {
-  const lines = maskPersonalData(answer).text.replace(/\*\*|__/gu, "")
+  const lines = maskAnswer(answer).text
     .replace(/^([ \t]*(?:#{1,6}[ \t]*)?)\d+[.)、][ \t]*/gmu, "$1")
     .split(/[。！!\r\n\u2028\u2029；;]+|(?<=[?？])|\.(?=\s|$)/u)
     .map(line => line.trim().replace(/^[-*・•]\s*/u, "")).filter(Boolean);
