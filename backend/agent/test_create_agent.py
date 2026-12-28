@@ -367,7 +367,7 @@ class AgentSettingsTests(unittest.TestCase):
             self.api = ToolAPI()
             prompt = self.invoke(args)["prompt"]
             self.assertNotIn("約30秒", prompt)
-            self.assertRegex(prompt, r"声かけは最長90秒.*引っかかり.*小さい一歩")
+            self.assertRegex(prompt, r"声かけは最長90秒。一件に絞る。責めない。始めていない理由を聞かない")
             self.assertRegex(prompt, r"本人が始めた相談.*時間で切らない")
             config = self.api.saved["conversation_config"]
             if "--update" in args:
@@ -378,17 +378,18 @@ class AgentSettingsTests(unittest.TestCase):
     def test_turn_down_and_stop_are_different(self):
         for args in ([], WITH_PROMPT):
             prompt = self.invoke(args)["prompt"]
-            for phrase in ("「無理」「あとで」", "量が多い", "何から手をつけるか分からん", "いま時間がない",
-                           "一度だけ", "小さい一歩", "別の枠", "終わりの形", "15〜25分",
+            for phrase in ("「無理」「あとで」には理由を聞かず", "短くして今やるか、別の時間に回すか、どっちがええ？",
+                           "一度だけ", "小さい一歩", "別の枠", "残りはあとで置き直すけん", "終わりの形", "叩き台の一歩", "15〜25分",
                            "二度目の断り", "押し返さず終える", "合意にはしない", "今は話せん"):
                 self.assertIn(phrase, prompt)
+            self.assertNotRegex(prompt, "どれが近い|引っかかり")
 
-    def test_finish_after_the_review_notice_without_a_closing_question(self):
+    def test_finish_by_restating_the_decision_without_a_closing_question(self):
         for args in ([], WITH_PROMPT, [*WITH_PROMPT, "--summary"]):
             self.api = ToolAPI()
             settings = self.invoke(args)
             prompt = settings["prompt"]
-            self.assertRegex(prompt, r"doneWhen に達した番は end_call だけ.*締めの一言だけ.*確認画面.*返事を待たない")
+            self.assertRegex(prompt, r"doneWhen に達した番は end_call だけ.*締めの一言だけ.*決めたことの復唱.*返事を待たない")
             self.assertIn("締めの問いを足さない", prompt)
             self.assertEqual(settings["built_in_tools"]["end_call"], create_agent.END_CALL)
             self.assertRegex(create_agent.END_CALL["description"], r"締めの一言だけ.*ほかの発話を足さない.*ほかの用件を確かめる問いを挟まない")
@@ -399,8 +400,9 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertRegex(prompt, r"案を出した直後.*質問に答えた直後.*返事を待つ")
         self.assertRegex(prompt, r"予定の変更.*終えずに.*find_times.*一案")
         self.assertRegex(prompt, r"steps に残る問いのない段.*終える前に伝える")
-        self.assertRegex(prompt, r"steps にある見通し.*案のまま同意.*確かめ直さず伝える")
-        self.assertRegex(prompt, r"一つでも決めたか確かめたなら.*確認画面.*何もなければ「またね」.*途中で切り上げたときも同じ")
+        self.assertRegex(prompt, r"本人が言った予定は終わりまでの時間帯をすべて busy に渡し.*空く時間帯を本人に聞かない")
+        self.assertRegex(prompt, r"決めたことの復唱.*note_item に新しい用件や締切を残したときだけ.*確認画面.*"
+                                 r"何も決まっていなければ「またね」.*途中で切り上げたら「ええよ、またね」")
         self.assertRegex(prompt, r"「今は話せん」「切って」には締めの一言だけですぐ end_call")
 
     def test_rest_is_not_an_obstacle_and_rescheduling_requires_a_tool_result(self):
@@ -430,6 +432,16 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertIn("呼びかけ・復唱・記憶に使わない", prompt)
             self.assertEqual(placeholders["deadline_risk"], "締切までの見通しは未確認")
             self.assertNotIn("ゴール未設定", placeholders["open_tasks"])
+
+    def test_offers_stay_short_and_candidates_stay_few(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        for phrase in ("何を、いつ、何分だけを言う。場所は言わない", "「今から20分」は時刻に直さない",
+                       "添えるのは始めやすくなる事実を一つまで", "プロジェクトや一歩の目的は、聞かれたら",
+                       "別の話をはさんだら、案を時刻ごと言い直す", "本人の問いにはまず一言で答える",
+                       "本人が言った量や事情は次の一言に使う", "「できたら」「〜しかないかな」は保留。決定にも note_item にもしない"):
+            self.assertIn(phrase, prompt)
+        self.assertRegex(prompt, r"候補は steps の分だけ（2件まで）.*範囲を絞ったら.*その範囲を確かめる")
+        self.assertNotIn("場所の種類", prompt)
 
     def test_listening_does_not_pressure_or_diagnose(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
