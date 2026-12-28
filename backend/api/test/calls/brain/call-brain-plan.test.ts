@@ -173,7 +173,7 @@ it("作業が締切までの全時間より長ければ、冒頭も試算も残�
   task.due_at = instant("09:40");
   node.minutes = 50;
   const plan = await buildDayPlan({ ...studentDay("09:00", "usual"), events: [], tasks: [task],
-    questions: { pending: [], answered: new Map() } }, "call");
+    questions: { pending: [], answered: new Map(), previous: new Map([[task.id, { outlook: "tight" }]]) } }, "call");
   assert(plan.callProjection);
   const expected = "締切まであと40分で、作業は50分かかる見込みやよ。";
   const opening = summarizeCall({ kind: "checkin", shortCallKind: "at_risk", projection: plan.callProjection, events: [] });

@@ -4,6 +4,6 @@ import type { DayPlan, Pacing } from "../../src/planning/day-plan";
 export const usualPacing: Pacing = { eased: false, maxFocusBlocks: 10, breakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 };
 
 export const emptyDecision: DayPlan["decision"] = {
-  blocks: [], next: { kind: "clear" }, bands: [], restKnown: false, outlooks: [], milestones: [], alternatives: [],
-  held: [], conflicts: [], limitMinutes: 0, usedMinutes: 0,
+  blocks: [], next: { kind: "clear" }, bands: [], restKnown: false, outlooks: [], milestones: [], alternatives: [], startBy: [],
+  held: [], conflicts: [], limitMinutes: 0, usedMinutes: 0, movedTentativeBlocks: 0,
 };

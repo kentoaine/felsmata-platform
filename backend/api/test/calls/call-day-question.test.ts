@@ -6,7 +6,9 @@ import { AI_CONSENT_VERSION } from "../../src/ai/ai-consent";
 import type { DayPlan } from "../../src/planning/day-plan";
 import { fakeScheduler } from "./scheduling/fake-scheduler";
 import { request } from "../groups/group-request";
-import { context, day, question, server } from "../planning/question-api";
+import { answer, context, day, question, server } from "../planning/question-api";
+import { fakeNode } from "../tasks/fake-task-tree";
+import { consented } from "../tasks/task-tree-api";
 import { instant } from "../planning/student-day";
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -18,6 +20,27 @@ async function start(kind: string, input: object = day) {
   const call: { decision: DayPlan["decision"]; variables: CallVariables } = await res.json();
   return call;
 }
+
+it("通話で進捗を先に聞かず、本人が確認した一歩だけを同意中の通話に渡す", async () => {
+  const { task, node, profile, history } = server();
+  Object.assign(profile, consented);
+  const other = fakeNode(task, "仕上げ", { minutes: 20, minutes_source: "stated" });
+  task.due_at = instant("09:40");
+  const before = await start("manual");
+  expect(before.decision.question).toBeUndefined();
+  expect(history.asked).toEqual([]);
+  const q = await question();
+  expect(q.topic).toBe("progress");
+  expect((await answer(q, "done")).status).toBe(200);
+  const chosen = node.done_at ? node : other;
+  const note = chosen.title + "は12/7にできたと確認済み";
+  const reply = await start("evening");
+  expect(reply.variables.call_brief).toContain(note);
+  expect(reply.variables.opening_line).not.toContain("進んだ");
+  expect(reply.variables.question_text).toBe("なし");
+  profile.ai_consent_at = null;
+  expect((await start("manual")).variables.call_brief).not.toContain(note);
+});
 
 it.each(["morning", "evening", "manual", "checkin", "nudge"])("旧端末の %s で画面と同じ1問を出したときだけ、その選択肢を返す", async kind => {
   const item = context("commitment", { start: instant("09:05"), end: instant("10:00") });

@@ -306,7 +306,9 @@ describe("締切までの配分(future)", () => {
     }
     project(report);
     const plan = await buildDayPlan({
-      ...base, rest: "short", tasks: [report], questions: { pending: [], answered: new Map() },
+      ...base, rest: "short", tasks: [report], questions: {
+        pending: [], answered: new Map(), previous: new Map([[report.id, { outlook: "tight" }]]),
+      },
       future: future("2026-12-13", [
         { start: "2026-12-12T09:30:00+09:00", end: "2026-12-12T12:30:00+09:00", title: "", noTaskOnly: true },
       ]),

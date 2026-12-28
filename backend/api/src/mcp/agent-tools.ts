@@ -87,6 +87,7 @@ const schedule = z.object({
   }).array(),
   deadlines: item.extend({
     due_at: instant, remaining_actions: z.int().nonnegative(), remaining_minutes: z.int().nonnegative(),
+    start_by: z.iso.date().nullish(),
     next_step: sharedText.nullable(),
     outlook: z.enum(["ok", "tight", "short", "overdue", "unknown"]).optional(),
     today_minutes: z.int().nonnegative().nullish(), shortage_minutes: z.int().nonnegative().nullish(),

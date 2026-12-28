@@ -25,6 +25,35 @@ private func piece(_ action: String, reasons: String = "[]") -> String {
 }
 
 struct DayDecisionTests {
+    @Test func progressCheckStaysOnScreenAndKeepsOnlyTheThreeReplies() throws {
+        let decision = try #require(plan(decision: """
+        {"progress":[{"taskId":"\(taskID)","actionId":"\(first)","state":"unknown"}],
+         "question":{"id":"progress-\(first)-2026-12-11","text":"「見出し」はできた？","topic":"progress","taskId":"\(taskID)",
+          "contact":true,"options":[{"id":"done","label":"できた","outcome":"一歩だけ完了"},
+          {"id":"not_yet","label":"まだ","outcome":"残りはそのまま"},
+          {"id":"breakdown","label":"分け直す","outcome":"分け直す候補にする"}]},
+         "breakdownSuggestions":[{"taskId":"\(taskID)","actionId":"\(first)"},{"actionId":"壊れた値"}]}
+        """).decision)
+        let question = try #require(decision.question)
+        #expect(question.topic == .progress)
+        #expect(!question.contact)
+        #expect(question.options.map(\.label) == ["できた", "まだ", "分け直す"])
+        #expect(decision.breakdownSuggestions.map(\.actionId) == [UUID(uuidString: first)])
+        #expect(try plan(decision: "{}").decision?.breakdownSuggestions == [])
+    }
+
+    @Test func readsStartDaysAndIgnoresNewStatesFromLaterVersions() throws {
+        let block = piece(first, reasons: #"[{"kind":"start_today"}]"#)
+        let decision = try #require(plan(decision: """
+        {"blocks":[\(block)],"startBy":[{"taskId":"\(taskID)","day":"2027-01-09","state":"ahead"},
+        {"taskId":"\(second)","day":null,"state":"new"}]}
+        """).decision)
+        #expect(decision.startBy.map(\.text) == ["1/9 に始める"])
+        let firstStep = try #require(decision.blocks.first)
+        #expect(HomeCopy.reason(firstStep, dueAt: nil, sleep: .usual, now: .now) == "今日が始める日")
+        #expect(try plan(decision: "{}").decision?.startBy.isEmpty == true)
+    }
+
     @Test func optionalSummaryAndMilestonesKeepTheRestOfThePlanReadable() throws {
         let legacy = try plan(decision: "{}")
         #expect(legacy.capacity == nil)

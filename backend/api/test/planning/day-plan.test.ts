@@ -124,7 +124,7 @@ describe("buildDayPlan", () => {
     expect(variables.memory).toContain("移動は30分");
   });
 
-  it("冒頭は状況を伝え、作業のない夜と予定後には問いを足さず、表示名・抽選に左右されない", async () => {
+  it("冒頭は状況を伝え、置き先の案がない夜と作業のない予定後には問いを足さず、表示名・抽選に左右されない", async () => {
     const plan = await buildDayPlan(input);
     const line = (kind: CallKind, tasks: DayPlanInput["tasks"], displayName: string) => buildCallVariables({
       kind, now: input.now, timeZone: input.timeZone, profile: { ...profile, display_name: displayName },
@@ -133,7 +133,7 @@ describe("buildDayPlan", () => {
     for (const kind of ["morning", "evening", "checkin", "manual"] as const) {
       for (const tasks of [input.tasks, []]) {
         const first = line(kind, tasks, "テスト");
-        if (!tasks.length && (kind === "evening" || kind === "checkin")) {
+        if (kind === "evening" || (!tasks.length && kind === "checkin")) {
           expect(first).toMatch(/^[^？?]*[0-9][^？?]*。$/u);
         } else {
           expect(first).toMatch(/^[^？?]*[0-9][^？?]*？$/u);

@@ -109,4 +109,58 @@ begin
   if (select count(*) from public.fm_day_outlooks) <> 1 then raise exception '別の人が見通しを消した'; end if;
 end
 $$;
+
+reset role;
+do $$
+declare
+  today date := fm_private.group_plan_day(now());
+  task uuid := gen_random_uuid();
+  snapshot jsonb;
+  result jsonb;
+  cursor_time timestamptz;
+begin
+  if has_table_privilege('anon', 'public.fm_task_start_days', 'select,insert,update') then
+    raise exception '匿名で始める日を読み書きできた';
+  end if;
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', md5('day-owner')::uuid::text, true);
+  insert into public.fm_tasks(id, title, due_at) values (task, '構成を考える', now() + interval '1 day');
+  snapshot := jsonb_build_array(jsonb_build_object('task_id', task, 'remaining_actions', 1, 'remaining_minutes', 25,
+    'outlook', 'ok', 'estimated', false, 'shortage_minutes', 0, 'today_minutes', 0,
+    'start_by', today + 1, 'start_state', 'ahead'));
+  perform public.fm_record_day_decision(today - 1, now() - interval '1 day', '[]', null, snapshot);
+  perform public.fm_record_day_decision(today, now(), '[]', null, snapshot);
+  if (select count(*) from public.fm_task_start_days where task_id = task and start_by = today + 1) <> 2
+    then raise exception '前の計画日の着手日を上書きした'; end if;
+  set local role anon;
+  result := public.fm_mcp_schedule(md5('day-legacy'));
+  if (result#>>'{deadlines,0,start_by}')::date is distinct from today + 1 then raise exception '期限に着手日が無い'; end if;
+  cursor_time := (result->>'server_time')::timestamptz;
+  set local role authenticated;
+  perform public.fm_record_day_decision(today, now(), '[]', null, snapshot);
+  if public.fm_mcp_schedule(md5('day-legacy'), 7, cursor_time)->'deadlines' <> '[]' then
+    raise exception '着手日を再送して差分が出た';
+  end if;
+  snapshot := jsonb_set(jsonb_set(snapshot, '{0,start_by}', to_jsonb(today)), '{0,start_state}', '"today"');
+  perform public.fm_record_day_decision(today, now(), '[]', null, snapshot);
+  result := public.fm_mcp_schedule(md5('day-legacy'), 7, cursor_time);
+  if (result#>>'{deadlines,0,start_by}')::date is distinct from today then raise exception '着手日だけの変更が届かない'; end if;
+  update public.fm_tasks set due_at = due_at + interval '1 day' where id = task;
+  if public.fm_mcp_schedule(md5('day-legacy'))#>>'{deadlines,0,start_by}' is not null then
+    raise exception '変更前の着手日を返した';
+  end if;
+  snapshot := jsonb_set(jsonb_set(snapshot, '{0,start_by}', 'null'), '{0,start_state}', '"started"');
+  perform public.fm_record_day_decision(today, now(), '[]', null, snapshot);
+  if not exists (select from public.fm_task_start_days where task_id = task and plan_date = today
+    and start_state = 'started' and start_by is null) then raise exception '着手済みに切り替わらない'; end if;
+  perform set_config('request.jwt.claim.sub', md5('day-other')::uuid::text, true);
+  if exists (select from public.fm_task_start_days) then raise exception '他人の着手日が見えた'; end if;
+  begin
+    insert into public.fm_task_start_days(task_id, plan_date, task_updated_at, start_state)
+      values (task, today, now(), 'unknown');
+    raise exception '他人の課題に着手日を書けた';
+  exception when insufficient_privilege then null;
+  end;
+end
+$$;
 rollback;

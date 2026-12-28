@@ -32,6 +32,8 @@ export interface PlaceTendency {
 }
 
 export interface PlacementHabit {
+  historyUnavailable?: boolean;
+  startedActions?: ReadonlySet<string>;
   times: { load: TaskLoad; startMinute: number; weight: number }[];
   places: PlaceTendency[];
   breakdownSuggestions: { taskId: string; actionId: string }[];
@@ -68,7 +70,9 @@ export function placementHabit({ now, timeZone, samples }: PlacementHabitInput):
   const times = new Map<TaskLoad, Map<number, Count>>();
   const reluctance = new Map<string, { taskId: string; count: number }>();
   const lastWorked = new Map<string, number>();
+  const startedActions = new Set<string>();
   for (const { actionId, kind, activeSeconds, at } of valid) {
+    if (activeSeconds === undefined ? kind === "started" : activeSeconds >= 60) startedActions.add(actionId);
     if (activeSeconds === undefined ? kind === "completed" : activeSeconds >= 60) {
       lastWorked.set(actionId, Math.max(lastWorked.get(actionId) ?? since, at));
     }
@@ -109,6 +113,7 @@ export function placementHabit({ now, timeZone, samples }: PlacementHabitInput):
     times.set(load, byTime);
   }
   return {
+    ...(startedActions.size ? { startedActions } : {}),
     times: [...times].flatMap(([load, byTime]) => [...byTime].map(([startMinute, count]) =>
       ({ load, startMinute, weight: weight(count) }))).filter(t => t.weight)
       .sort((a, b) => a.startMinute - b.startMinute || a.load.localeCompare(b.load)),

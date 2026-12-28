@@ -99,6 +99,13 @@ struct TaskCard: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
+                if let text = store.currentPlan(at: store.sources.now())?.startDay(for: task)?.text {
+                    Text(text)
+                        .font(.footnote.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.text2)
+                        .padding(.top, 4)
+                }
                 timing
             }
             .frame(maxWidth: .infinity, alignment: .leading)

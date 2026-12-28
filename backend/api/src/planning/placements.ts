@@ -3,6 +3,7 @@ import {
 } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { DayPlan } from "./day-plan";
+import type { Selection } from "./day-questions";
 import { loadFor } from "../tasks/action-works";
 import { MINUTE, type FutureAssignment } from "./day-projection";
 import { taskActions } from "../tasks/task-actions";
@@ -32,7 +33,7 @@ export async function loadPlacementHabit(db: Db, now: number, timeZone: string):
     return placementHabit({ now, timeZone, samples });
   } catch (error) {
     if (!(error instanceof HttpError)) logUpstreamStatus("PostgREST", "placement_history", 0);
-    return DEFAULT_PLACEMENT_HABIT;
+    return { ...DEFAULT_PLACEMENT_HABIT, historyUnavailable: true };
   }
 }
 
@@ -78,9 +79,10 @@ export interface PlanRecord {
   plan: DayPlan;
   tasks: PlanningTask[];
   assignments?: FutureAssignment[];
+  selection?: Selection;
 }
 
-export async function recordPlacements(db: Db, { plan, tasks, assignments }: PlanRecord, now: string): Promise<void> {
+export async function recordPlacements(db: Db, { plan, tasks, assignments, selection }: PlanRecord, now: string): Promise<void> {
   const open = new Map(tasks.map(task => [task.id, { task, actions: taskActions(task) }]));
   const locations = new Map(plan.blocks.filter(b => b.where).map(b => [b.start, b.where?.kind]));
   const placements = plan.decision.blocks.flatMap(block => {
@@ -96,16 +98,35 @@ export async function recordPlacements(db: Db, { plan, tasks, assignments }: Pla
     task_id: taskId, plan_date: day.date, action_count: day.actionCount, minutes: day.minutes,
     actions: actions.map(({ actionId, start }) => ({ action_id: actionId, starts_at: new Date(start).toISOString() })),
   }));
+  const starts = new Map(plan.decision.startBy.map(s => [s.taskId, s]));
   const outlooks = plan.decision.outlooks.flatMap(result => {
     const item = open.get(result.taskId);
     if (!item) return [];
+    const start = starts.get(result.taskId);
     return [{
       task_id: result.taskId, task_updated_at: item.task.updated_at, remaining_actions: item.actions.length,
       remaining_minutes: result.remainingMinutes, today_minutes: result.todayMinutes, shortage_minutes: result.shortageMinutes,
       outlook: result.outlook, estimated: result.estimated,
+      start_by: start?.day ?? null, start_state: start?.state ?? "unknown",
     }];
   });
-  await db.rpc("fm_record_day_decision", {
+  const record = {
     p_plan_date: plan.date, p_now: now, p_placements: placements, p_assignments: byDay ?? null, p_outlooks: outlooks,
-  }, z.unknown()).catch(() => { logPlacementFailure("placement_record_failed"); });
+  };
+  const q = plan.decision.question;
+  if (q?.taskId && (q.topic === "progress" || q.topic === "shortage")) {
+    const progress = selection?.progress;
+    const offered = await db.rpc("fm_record_day_decision", {
+      ...record, p_question: {
+        id: q.id, topic: q.topic, task_id: q.taskId, task_updated_at: open.get(q.taskId)?.task.updated_at,
+        action_id: progress?.actionId, asked_state: progress?.state, criterion: progress?.criterion,
+      },
+    }, z.boolean()).catch(() => {
+      logPlacementFailure("placement_record_failed");
+      return false;
+    });
+    if (!offered) delete plan.decision.question;
+    return;
+  }
+  await db.rpc("fm_record_day_decision", record, z.unknown()).catch(() => { logPlacementFailure("placement_record_failed"); });
 }

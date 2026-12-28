@@ -21,7 +21,7 @@ export interface PreparedCall {
   opening: string;
   known: string[];
   plan?: CheckedPlan;
-  tasks: { id: string; title: string; updated?: string }[];
+  tasks: { id: string; title: string; updated?: string; startNote?: string }[];
 }
 export interface CallSession extends PreparedCall {
   userId: string;
@@ -118,13 +118,16 @@ export function prepareCall(input: CallContextInput, args: {
   const brief = buildCallBrief(material);
   const memories = custom && !short && known ? [...known.way, ...known.fact] : [];
   const approved = memories.filter(row => row.confirmed_at && activeMemory(row) && safe(row.body) && row.body.length <= 400).map(row => row.body);
+  if (custom && material.progressNote) approved.unshift(material.progressNote);
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
+  const starts = new Map(material.tasks.map(task => [task.id, task.startNote]));
   const prepared: PreparedCall = {
     kind, short, consultation, topic, summary, opening: brief.opening, known: [...new Set(approved)].slice(0, 64), plan,
     consentVersion: custom ? grantedAIVersion(input.profile) : undefined,
     tasks: plan?.engine.tasks.map(({ id }) => {
       const task = tasks.get(id);
-      return { id, title: task && (!target || id === plan.focus) ? title(task.title) : "作業", updated: task?.updated_at };
+      const startNote = plan.verified && !short ? starts.get(id) : undefined;
+      return { id, title: task && (!target || id === plan.focus) ? title(task.title) : "作業", updated: task?.updated_at, startNote };
     }) ?? [],
   };
   return { prepared, brief, material };
@@ -152,7 +155,7 @@ function modelContext(call: CallContext) {
   const candidates = plan?.candidates.map(({ id, taskId, kind }) => ({ candidateId: id, task: taskRefs.get(taskId), kind })) ?? [];
   return {
     kind, summary, focus: plan?.focus && taskRefs.get(plan.focus),
-    tasks: tasks.flatMap(({ id, title }, i) => relevant.has(id) || i < 20 ? [{ task: taskRefs.get(id), title }] : []),
+    tasks: tasks.flatMap(({ id, title, startNote }, i) => relevant.has(id) || i < 20 ? [{ task: taskRefs.get(id), title, startNote }] : []),
     candidates, もう知っていること: known.slice(0, 8),
   };
 }

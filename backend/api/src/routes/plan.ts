@@ -2,6 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
+import { syncTaskContact } from "../calls/scheduling/task-contact";
 import { HttpError } from "../http";
 import { indexAfterSave } from "../memory/memory-background";
 import { syncAgreedStarts } from "../planning/agreed-starts";
@@ -31,9 +32,11 @@ export const plan = new Hono<AppEnv>()
     if (prior) {
       const structured = await replayTime(db, id, optionId, prior);
       const today = await assembleDay(input, structured);
+      if (today.selection?.progress || today.selection?.question.topic === "shortage") await recordPlacements(db, today, day.now);
       await syncContact(c.env, user.userId, today, checkedAt);
       return c.json({ plan: today.plan, changed: "回答は反映済み。", structured });
     }
+    if (id.startsWith("progress-") || id.startsWith("shortage-")) input.questions.answering = id;
     const before = await assembleDay(input);
     const selected = before.selection;
     const choice = selected?.question.id === id && selected.choices.find(item => item.id === optionId);
@@ -43,11 +46,19 @@ export const plan = new Hono<AppEnv>()
     const appliedAt = Date.now();
     const after = await assembleDay(await loadDay(db, c.env, user.userId, day), structured);
     await syncContact(c.env, user.userId, after, appliedAt);
-    if (result === "applied") {
+    if (result === "applied" || after.selection?.progress || after.selection?.question.topic === "shortage") {
       await recordPlacements(db, after, day.now);
-      if (choice.effect.task?.planned_at === null) await syncAgreedStarts(db, c.env, user.userId);
+    }
+    if (result === "applied") {
+      const completed = choice.progress?.answer === "done" && selected.question.taskId;
+      if (completed) await syncTaskContact(db, c.env, user.userId, { checkedAt: appliedAt, tasks: after.tasks });
+      if (choice.effect.task?.planned_at === null || (completed && input.tasks.some(t => t.id === completed && t.planned_at))) {
+        await syncAgreedStarts(db, c.env, user.userId);
+      }
       if (choice.time && "preference" in choice.time) indexAfterSave(c);
     }
-    const changed = planChange(before.plan.decision, after.plan.decision, input).outcome;
+    const changed = choice.progress?.answer === "done" ? "この一歩を完了にしました。"
+      : choice.progress?.answer === "breakdown" ? "分け直す候補にしました。"
+      : planChange(before.plan.decision, after.plan.decision, input).outcome;
     return c.json({ plan: after.plan, changed, structured });
   });

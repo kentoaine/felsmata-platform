@@ -5,10 +5,25 @@ import { knownForCall } from "../../../src/calls/call-memories";
 import type { MemoryRow } from "../../../src/models";
 import { exampleCallDay, exampleSession } from "./call-brain-fixture";
 import { instant } from "../../planning/student-day";
+import { consented } from "../../tasks/task-tree-api";
 
 const metrics = { cachedTokens: 0, tools: [], checkMs: 0, replaced: 0, codes: [] };
 const speech = (content: string) => ({ role: "assistant" as const, content });
 const reply = (content: string) => ({ role: "user" as const, content });
+
+it("直近の進捗だけを同意と通話の範囲に合わせて伝え、予定の題名は除く", async () => {
+  const { context, projection, task } = await exampleCallDay();
+  Object.assign(context.profile, consented);
+  context.progressAnswer = { title: "図表", taskId: task.id, answer: "done", at: instant("08:45") };
+  const prepare = () => preparedContext(prepareCall(context, { custom: true, source: projection }).prepared);
+  expect(prepare()).toContain("図表は12/7にできたと確認済み");
+  expect(prepareCall(context, { custom: true, source: projection, short: "before_event" }).prepared.known).toEqual([]);
+  context.progressAnswer.title = "非公開の用件";
+  expect(prepare()).not.toContain("確認済み");
+  context.progressAnswer.title = "図表";
+  context.profile.ai_consent_at = null;
+  expect(prepare()).not.toContain("確認済み");
+});
 
 it("通話に必要なものだけを保持し、予定名・個人名・未承認・健康の情報を上流の文脈から外す", async () => {
   const { context, projection, task } = await exampleCallDay();
@@ -34,6 +49,7 @@ it("通話に必要なものだけを保持し、予定名・個人名・未承�
   expect(payload).not.toContain(task.id);
   expect(payload).not.toMatch(/basis|fatigue|cognitive|physical|uncertainty/u);
   expect(payload).toContain(safe);
+  expect(payload).toContain("今日が始める日");
   expect(prepareCall(context, { custom: true, source: projection, short: "before_event" }).prepared.known).toEqual([]);
 });
 

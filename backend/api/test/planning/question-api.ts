@@ -8,6 +8,7 @@ import { fakeDb, request, userId } from "../groups/group-request";
 import { fakeNode } from "../tasks/fake-task-tree";
 import { instant, studentDay } from "./student-day";
 import { taskRow } from "../tasks/task-tree-api";
+import { planHistory } from "./plan-history";
 
 export const day = { now: instant("09:00"), events: [], sleep: [], rest: "usual", dayStart: instant("07:30") };
 export const context = (kind: string, structured: object) => ({
@@ -28,6 +29,7 @@ export function server(items: ReturnType<typeof context>[] = []) {
   const task = taskRow({ title: "原稿", load: "light", due_at: instant("21:00") });
   const node = fakeNode(task, "下書き", { minutes: 20, minutes_source: "stated", splittable: false });
   const tasks = [task];
+  const history = planHistory(tasks);
   const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
   const memories: object[] = [];
   const grants: object[] = [];
@@ -103,19 +105,27 @@ export function server(items: ReturnType<typeof context>[] = []) {
         return Response.json(p_item_ids.length);
       }
       case "fm_profiles": return Response.json([profile]);
-      case "fm_tasks": return Response.json(url.searchParams.get("select") === "planned_at" ? tasks.filter(t => t.planned_at) : tasks);
+      case "fm_tasks":
+        if (url.searchParams.get("select")?.includes("fm_day_outlooks(")) return Response.json(history.rows());
+        return Response.json(url.searchParams.get("select") === "planned_at" ? tasks.filter(t => t.planned_at) : tasks);
+      case "fm_placements": return Response.json(history.placements);
+      case "fm_day_assignments": return Response.json(history.assignments);
+      case "fm_action_history": return Response.json(history.samples);
+      case "rpc/fm_record_day_decision": return history.save(JSON.parse(z.string().parse(init.body)));
       case "fm_mcp_grants": return Response.json(grants);
       case "fm_memories": return Response.json(memories);
       case "fm_context_items": return Response.json(items);
       case "fm_day_answers": return Response.json(answers);
       case "rpc/fm_answer_day_question": {
-        const { p_id, p_hash, p_effect } = rpc.parse(JSON.parse(z.string().parse(init.body)));
+        const body: unknown = JSON.parse(z.string().parse(init.body));
+        if (z.object({ p_progress_answer: z.string() }).safeParse(body).success) return history.respond(body);
+        const { p_id, p_hash, p_effect } = rpc.parse(body);
         return reflect(p_id, p_hash, p_effect);
       }
       default: return Response.json([]);
     }
   });
-  return { db, answers, effects, task, tasks, node, profile, grants, reviews, calls };
+  return { db, answers, effects, task, tasks, node, profile, grants, reviews, calls, history };
 }
 
 export async function readPlan(input: object = day) {

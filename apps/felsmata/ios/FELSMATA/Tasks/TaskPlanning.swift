@@ -1,5 +1,27 @@
 import Foundation
 
+extension DayPlanDTO {
+    func startDay(for task: TaskItem) -> DayDecision.StartBy? {
+        guard task.state == .notStarted, let due = task.dueAt,
+              let decision, let outlook = decision.outlooks.first(where: { $0.taskId == task.id }),
+              outlook.dueDate == due, outlook.outlook == .ok || outlook.outlook == .tight,
+              let start = decision.startBy.first(where: { $0.taskId == task.id }),
+              let day = start.day, day <= Timestamp.planDay(due),
+              (start.state == .today && day == date) || (start.state == .ahead && day > date) else { return nil }
+        return start
+    }
+}
+
+extension DayDecision.StartBy {
+    var text: String? {
+        if state == .today { return "今日が始める日" }
+        let calendar = Timestamp.planCalendar
+        guard state == .ahead, let day, let date = Timestamp.date(day: day, calendar: calendar),
+              Timestamp.day(date, calendar: calendar) == day else { return nil }
+        return "\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date)) に始める"
+    }
+}
+
 extension SpreadDTO {
     func matches(_ task: TaskItem) -> Bool {
         taskId == task.id && dueAt == task.dueAt &&

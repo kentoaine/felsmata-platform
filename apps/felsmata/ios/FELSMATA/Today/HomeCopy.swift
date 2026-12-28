@@ -53,6 +53,7 @@ enum HomeCopy {
         case .dueSoon: return reason.dueAt.map { due(Date(timeIntervalSince1970: $0 / 1000), now: now) }
         case .fitsGap: return reason.minutes.map { "空き\($0)分に収まる" }
         case .mustToday: return "今日のうちに進めたい分"
+        case .startToday: return "今日が始める日"
         case .agreed: return "自分で決めた時間"
         // 睡眠が短い日だけ睡眠の話をする。ほかの理由で抑えた日は、理由を言わない。
         case .shortRest: return sleep == .short || sleep == .veryShort ? "睡眠が短めなので小さめに" : "今日は控えめに"

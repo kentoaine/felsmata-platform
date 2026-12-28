@@ -264,7 +264,7 @@ it("夜は初回の対話で進み具合が分かった作業も、漠然とし�
   expect(latest.unknowns.join(" ")).not.toContain("進んだ");
 });
 
-it("夜に進み具合を聞くのは今日の予定で記録のない行動だけ。分割や取り下げは件数に足さない", async () => {
+it("夜は記録がないだけで進み具合を聞かず、分割や取り下げは件数に足さない", async () => {
   const { input, work } = await scene("18:00");
   const recorded = work.actions[0];
   assert(recorded);
@@ -277,7 +277,8 @@ it("夜に進み具合を聞くのは今日の予定で記録のない行動だ�
   const brief = buildCallBrief({ ...input, kind: "evening", history: [
     ...history, { task_id: work.id, step_id: crypto.randomUUID(), outcome: "dropped", done_at: null },
   ] });
-  expect(brief.opening).toMatch(/予定2件.*案内を印刷する.*どこまで進んだ/u);
+  expect(brief.opening).toContain("予定2件");
+  expect([brief.opening, ...brief.unknowns].join(" ")).not.toMatch(/進んだ|遅れ/u);
   expect(brief.unknowns.join(" ")).not.toContain(recorded.title);
   expect(brief.background.join(" ")).toContain("記録50%");
 });

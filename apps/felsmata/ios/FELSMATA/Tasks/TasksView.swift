@@ -20,8 +20,9 @@ struct TasksView<CardContent: View>: View {
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
     var body: some View {
-        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: store.sources.now(),
-                                  completedPageIsFull: store.completedPageIsFull, retained: retained)
+        let now = store.sources.now()
+        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: now,
+                                  completedPageIsFull: store.completedPageIsFull, retained: retained, plan: store.currentPlan(at: now))
         let displayedCompletion = store.focus == nil ? listing.displayedCompletion : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {

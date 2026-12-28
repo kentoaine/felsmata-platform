@@ -153,7 +153,10 @@ it("日付だけの締切には便宜上の23時59分を読み上げず、期限
 });
 
 it("締切の相談は、選ばれた計画の不足だけを見込みとして一度伝える", async () => {
-  const input = await context({ tasks: [draft(instant("09:10"))], questions: { pending: [], answered: new Map() } });
+  const task = draft(instant("09:10"));
+  const input = await context({ tasks: [task], questions: {
+    pending: [], answered: new Map(), previous: new Map([[task.id, { outlook: "tight" }]]),
+  } });
   expect(input.plan.decision.question).toMatchObject({ topic: "shortage", contact: true });
   const call = buildCallVariables(input);
   expect(call.opening_line).toContain(String(input.plan.decision.outlooks[0]?.shortageMinutes) + "分");

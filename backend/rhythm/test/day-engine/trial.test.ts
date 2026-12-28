@@ -18,10 +18,13 @@ it("1日延ばしても空きのない日は不足を残し、2日延ばすと�
   expect(trial.decision.outlooks[0]?.dueAt).toBe(at(16, 0, 2));
   expect(verifyDecision(trial.input, trial)).toEqual([]);
   expect(trial.decision.alternatives).toEqual([]);
+  expect(trial.decision.startBy).toEqual([{ taskId: "a", state: "ahead", day: "2026-12-09" }]);
+  expect(trial.decision.startBy).toEqual(decideDay(trial.input).startBy);
   expect(engine).toEqual(original);
 });
 
 it("未確認の先、過大な前倒し、チーム未連携、必須行動の取り下げは試算の成功にしない", () => {
+  const original = decideDay(engine);
   const changes: PlanChange[] = [
     { taskId: "a", kind: "deadline", extendDays: 3 }, { taskId: "a", kind: "earlier", minutesToday: 45 },
     { taskId: "a", kind: "team" }, { taskId: "a", kind: "scope", dropIds: ["a0"] },
@@ -30,6 +33,8 @@ it("未確認の先、過大な前倒し、チーム未連携、必須行動の�
     const result = tryChange(engine, change);
     expect(result.resolves).toBe(false);
     expect(result.violations).toContainEqual({ kind: "invalid_change", date: engine.date, taskId: "a" });
+    expect(result.decision.startBy).toEqual(original.startBy);
+    expect(result.decision.milestones).toEqual(original.milestones);
   }
   expect(tryChange({ ...engine, calendarChecked: false }, { taskId: "a", kind: "deadline", extendDays: 2 }).resolves).toBe(false);
 });

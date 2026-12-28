@@ -33,6 +33,7 @@ struct TaskDetails: View {
     @State private var editor: TaskNodeDraft?
     @State private var deleting: TaskNode?
     @State private var preparing: TaskNode?
+    @State private var splitting: TaskNode?
     @State private var error: String?
     @State private var adjustment: String?
 
@@ -71,6 +72,7 @@ struct TaskDetails: View {
                 Text(error).font(.footnote).foregroundStyle(Theme.text2)
             }
             let next = nextID
+            let suggestions = store.currentPlan(at: store.sources.now())?.decision?.breakdownSuggestions ?? []
             ForEach(tree.visibleRows(expanded: openGoals)) { row in
                 HStack(alignment: .center, spacing: 0) {
                     if row.node.isAction { actionRow(row.node, isNext: row.id == next) }
@@ -79,6 +81,16 @@ struct TaskDetails: View {
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
                 if row.node.isAction {
+                    if !task.isDone, !row.node.done, tree.canAddAction(atParentDepth: row.ancestors.count),
+                       suggestions.contains(where: { $0.taskId == task.id && $0.actionId == row.id }) {
+                        Button { splitting = row.node } label: {
+                            Label("分け直す", systemImage: "square.split.2x1")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityHint(row.node.title)
+                        .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)
+                    }
                     ActionNeeds(actions: [row.node])
                         .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)
                 }
@@ -129,6 +141,9 @@ struct TaskDetails: View {
         }
         .sheet(item: $preparing) { node in
             AgentPreparationSheet(taskID: task.id, actionID: node.id)
+        }
+        .sheet(item: $splitting) { node in
+            TaskNodeEditor.splitting(node, in: task)
         }
         .confirmationDialog("この項目を削除しますか？", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }

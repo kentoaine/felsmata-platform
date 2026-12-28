@@ -7,6 +7,7 @@ import { duration } from "./budget.js";
 import { cutoff, dueSoon } from "./deadlines.js";
 import { BREAK, roomInGap } from "./pacing.js";
 import { minimumPiece, needOf, pieceFor, RUN_MINUTES, SHORT_ACTION } from "./piece.js";
+import { partKey, type Merit, type Ranking } from "./stability.js";
 import type { Band, EngineInput, EngineTask, Placed, Reason } from "./types.js";
 
 const MINUTES_PER_POINT = 60 / 0.05;
@@ -25,10 +26,9 @@ export interface Request {
   lighterThan?: Placed;
 }
 
-interface Choice extends FreeWindow {
+interface Choice extends FreeWindow, Merit {
   score: number;
   starter: boolean;
-  avoided: boolean;
   suits?: "time" | "place";
   gap?: number;
 }
@@ -100,22 +100,22 @@ export function freeAtPlace(input: EngineInput, day: Workday, action: ActionWork
     ? input.places.filter(span => span.kind !== action.place).reduce<FreeWindow[]>(withoutInterval, day.free) : day.free;
 }
 
-export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], request: Request): Placed | undefined {
+export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], request: Request, ranking?: Ranking): Placed | undefined {
   const { task, action, fixed, must, budget, harder } = request;
   const need = needOf(action);
   const times = input.times[need];
-  const previous = request.latestFit ? [] : blocks.filter(b => b.taskId === task.id
+  const previous = request.latestFit || !blocks.length ? [] : blocks.filter(b => b.taskId === task.id
     && (!action.after || b.actionId === action.id || action.after.includes(b.actionId)));
-  const parts = previous.filter(b => b.actionId === action.id);
+  const parts = previous.length ? previous.filter(b => b.actionId === action.id) : previous;
+  const tie = ranking?.ties?.get(partKey(action.id, parts.length + 1));
   const remaining = action.minutes - parts.reduce((sum, b) => sum + duration(b), 0);
   const minimum = minimumPiece(action, remaining);
   const allowStarter = !blocks.some(b => b.starter);
   const urgent = dueSoon(task, input.now);
-  const declined = input.declined.filter(d => d.actionId === action.id);
-  const from = Math.max(previous.at(-1)?.end ?? -Infinity, task.notBefore ?? -Infinity,
-    ...declined.map(d => d.until), fixed?.start ?? workFrom(input));
+  let from = Math.max(previous.at(-1)?.end ?? -Infinity, task.notBefore ?? -Infinity, fixed?.start ?? workFrom(input));
+  for (const wait of input.declined) if (wait.actionId === action.id) from = Math.max(from, wait.until);
   const until = Math.min(cutoff(task), request.until ?? Infinity);
-  if (remaining <= 0 || budget < minimum || from >= until || (fixed && fixed.start < from)) return;
+  if (remaining <= 0 || budget < minimum || from >= Math.min(until, day.windDown) || (fixed && fixed.start < from)) return;
   const available = freeAtPlace(input, day, action);
   const busy = blocks.map<Interval>(b => [b.start, b.end]);
   const open = busy.length
@@ -134,11 +134,12 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
     if (first < gap.start || last - first < minimum * MINUTE) continue;
     const gapMinutes = (gap.end - Math.max(input.now, gap.start)) / MINUTE;
     const maxScore = Math.round((1 + (gapMinutes <= SHORT_ACTION ? 0.3 : 0) + preferenceBonus) * MINUTES_PER_POINT);
-    const roomAt = roomInGap(day, blocks, gap, need);
+    const roomAt = blocks.length ? roomInGap(day, blocks, gap, need) : undefined;
     for (let start = first; start + minimum * MINUTE <= last; start += 5 * MINUTE) {
       if (fixed && start !== fixed.start) break;
-      if (best && start > latest) break;
-      if (!request.latestFit && best && (!keepWhole || duration(best) === target)
+      if ((best || tie) && start > latest) break;
+      if (tie && best && start >= tie.start && start - tie.start >= Math.abs(best.start - tie.start)) break;
+      if (!tie && !request.latestFit && best && (!keepWhole || duration(best) === target)
         && best.score >= maxScore - (start - input.now) / MINUTE) break;
       const max = Math.min(budget, remaining, fixed?.minutes ?? Infinity, start < lighterUntil ? light : Infinity);
       if (max <= 0) continue;
@@ -148,7 +149,7 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         if (segment.end <= start) continue;
         if (segment.start >= last || segment.start >= start + max * MINUTE) break;
         if (segment.band < band) band = segment.band;
-        const room = Math.min(max, (Math.min(segment.end, last) - start) / MINUTE, roomAt(start, band));
+        const room = Math.min(max, (Math.min(segment.end, last) - start) / MINUTE, roomAt?.(start, band) ?? Infinity);
         const piece = pieceFor(action, {
           remaining, room, band, short: day.short, must, allowStarter, lastChance, fromEnd: request.latestFit,
         });
@@ -157,7 +158,7 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         if (end <= segment.start || (fixed && end <= input.now)) continue;
         if (request.latestFit) {
           if (!best || end > best.end || (end === best.end && start < best.start)) {
-            best = { start, end, score: 0, starter: piece.starter, avoided: false };
+            best = { start, end, score: 0, points: 0, starter: piece.starter, stretch: piece.stretch, avoided: false };
           }
           continue;
         }
@@ -168,14 +169,15 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         const preference = suits ? 1 : Math.max(-1, Math.min(1, weight));
         const fills = gapMinutes <= SHORT_ACTION && piece.minutes >= gapMinutes / 2;
         const fit = piece.starter || piece.stretch ? 0.4 : need === 1 && band === 3 && harder ? 0.8 : 1;
-        const points = fit + (fills ? 0.3 : 0) + preference * 0.3 - (avoided ? 0.6 : 0);
-        const score = Math.round(points * MINUTES_PER_POINT) - (start - input.now) / MINUTE;
+        const points = Math.round((fit + (fills ? 0.3 : 0) + preference * 0.3 - (avoided ? 0.6 : 0)) * MINUTES_PER_POINT);
+        if (tie && (points !== tie.points || piece.minutes !== tie.minutes || piece.stretch !== tie.stretch || avoided !== tie.avoided)) continue;
+        const score = points - (tie ? Math.abs(start - tie.start) : start - input.now) / MINUTE;
         const completes = keepWhole && piece.minutes === target;
         const bestCompletes = keepWhole && best && duration(best) === target;
         if (bestCompletes && !completes) continue;
         if (!best || (completes && !bestCompletes) || score > best.score
           || (score === best.score && start === best.start && end > best.end)) {
-          best = { start, end, score, starter: piece.starter, avoided, gap: fills ? Math.floor(gapMinutes) : undefined,
+          best = { start, end, score, points, starter: piece.starter, stretch: piece.stretch, avoided, gap: fills ? Math.floor(gapMinutes) : undefined,
             suits: suits ? suits.source ?? "time" : weight > 0 ? learned?.find(w => w.weight > 0)?.source : undefined };
           if (request.firstFit) break windows;
         }
@@ -183,9 +185,11 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
     }
   }
   if (!best) return;
-  return {
+  const block: Placed = {
     actionId: action.id, taskId: task.id, title: action.title, need, start: best.start, end: best.end,
     part: { index: parts.length + 1, more: duration(best) < remaining },
     reasons: reasons(best, day, request, input.now), agreed: !!fixed, starter: best.starter,
   };
+  ranking?.choices.set(block, best);
+  return block;
 }

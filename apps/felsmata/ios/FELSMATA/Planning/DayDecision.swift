@@ -7,6 +7,8 @@ struct DayDecision: Codable, Equatable {
     var bands: [Span] = []
     var restKnown = true
     var outlooks: [Outlook] = []
+    var startBy: [StartBy] = []
+    var breakdownSuggestions: [BreakdownSuggestion] = []
     var alternatives: [Alternative] = []
     var milestones: [Milestone] = []
     var limitMinutes: Int?
@@ -42,6 +44,7 @@ struct DayDecision: Codable, Equatable {
             case dueSoon = "due_soon"
             case fitsGap = "fits_gap"
             case mustToday = "must_today"
+            case startToday = "start_today"
             case agreed
             case shortRest = "short_rest"
             case unknownRest = "unknown_rest"
@@ -84,6 +87,18 @@ struct DayDecision: Codable, Equatable {
         var dueDate: Date { Date(timeIntervalSince1970: dueAt / 1000) }
     }
 
+    struct StartBy: Codable, Equatable {
+        enum State: String, Codable { case today, ahead, started, unknown }
+        let taskId: UUID
+        let day: String?
+        let state: State
+    }
+
+    struct BreakdownSuggestion: Codable, Equatable {
+        let taskId: UUID
+        let actionId: UUID
+    }
+
     struct Milestone: Codable, Equatable {
         let taskId: UUID
         let goalId: UUID
@@ -99,7 +114,7 @@ struct DayDecision: Codable, Equatable {
             var outcome: String
         }
 
-        enum Topic: String, Codable { case shortage, context, task, evening }
+        enum Topic: String, Codable { case shortage, context, task, evening, progress }
 
         var id: String
         var text: String
@@ -124,6 +139,8 @@ extension DayDecision {
         bands = try fields.decodeReadable(forKey: .bands)
         restKnown = try fields.decodeIfPresent(Bool.self, forKey: .restKnown) ?? true
         outlooks = try fields.decodeReadable(forKey: .outlooks)
+        startBy = try fields.decodeReadable(forKey: .startBy)
+        breakdownSuggestions = try fields.decodeReadable(forKey: .breakdownSuggestions)
         alternatives = (try? fields.decodeReadable(forKey: .alternatives)) ?? []
         milestones = try fields.decodeReadable(forKey: .milestones)
         limitMinutes = try fields.decodeIfPresent(Double.self, forKey: .limitMinutes).map { Int($0) }
@@ -182,7 +199,7 @@ extension DayDecision.Question {
         topic = try? fields.decode(Topic.self, forKey: .topic)
         taskId = try fields.decodeIfPresent(UUID.self, forKey: .taskId)
         contextId = try fields.decodeIfPresent(UUID.self, forKey: .contextId)
-        contact = try fields.decodeIfPresent(Bool.self, forKey: .contact) ?? false
+        contact = topic == .progress ? false : try fields.decodeIfPresent(Bool.self, forKey: .contact) ?? false
         expiresAt = try fields.decodeIfPresent(Double.self, forKey: .expiresAt)
     }
 }

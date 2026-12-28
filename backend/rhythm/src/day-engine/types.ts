@@ -5,6 +5,12 @@ import type { PlacementHabit } from "../placement-habit.js";
 
 export type Band = 0 | Demand;
 
+export interface TentativeStart {
+  actionId: string;
+  partIndex: number;
+  start: number;
+}
+
 export interface DayWindow {
   date: string;
   free: FreeWindow[];
@@ -14,6 +20,7 @@ export interface DayWindow {
   dayStart: number;
   capacity: Capacity;
   agreed?: EngineInput["agreed"];
+  previous?: TentativeStart[];
   times?: EngineInput["times"];
 }
 
@@ -24,6 +31,7 @@ export interface EngineTask {
   dueAt: number | null;
   workUntil?: number;
   notBefore?: number;
+  started?: boolean;
   horizonComplete?: boolean;
   teamLinked?: boolean;
   actions: PendingAction[];
@@ -56,7 +64,7 @@ export interface EngineInput {
 export type Reason =
   | { kind: "due_soon"; dueAt: number }
   | { kind: "fits_gap"; minutes: number }
-  | { kind: "must_today" | "agreed" | "short_rest" | "unknown_rest" | "suits_time" | "suits_place" | "over_avoid" | "starter" };
+  | { kind: "start_today" | "must_today" | "agreed" | "short_rest" | "unknown_rest" | "suits_time" | "suits_place" | "over_avoid" | "starter" };
 
 export interface Placed extends FreeWindow {
   actionId: string;
@@ -75,6 +83,11 @@ export type Next =
   | { kind: "wind_down" | "clear" };
 
 export type Remedy = "prep" | "move" | "split" | "ask";
+
+export type StartBy = { taskId: string } & (
+  | { state: "today" | "ahead"; day: string }
+  | { state: "started" | "unknown"; day: null }
+);
 
 export interface Outlook {
   taskId: string;
@@ -109,6 +122,9 @@ export type PlanChange = { taskId: string } & (Adjustment | { kind: "decline"; a
 
 export interface DayDecision {
   capacity: Capacity;
+  movedTentativeBlocks: number;
+  startBy: StartBy[];
+  incompleteStartByTaskIds?: string[];
   milestones: Milestone[];
   alternatives: Alternative[];
   /** 探索の上限に達したときだけ、途中のタスクと未探索のタスクを締切順・同点は入力順で返す。 */

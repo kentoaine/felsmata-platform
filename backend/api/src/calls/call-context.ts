@@ -166,6 +166,7 @@ function spokenQuestion(q: Question, { plan, tasks, subjects, timeZone, now }: C
   const name = text.subject(task.title);
   if (q.topic === "shortage") {
     const row = plan.decision.outlooks.find(item => item.taskId === task.id);
+    if (row?.outlook === "tight") return `${name}、締切までの余白が少なくなったよ。どうしよか？`;
     if (row?.outlook === "overdue") return `${name}、締切を過ぎとるよ。どうしよか？`;
     if (row?.outlook !== "short" || row.shortageMinutes <= 0) return;
     const timing = row.shortageMinutes >= row.remainingMinutes && deadlineWindow(row, Date.parse(now));
@@ -281,6 +282,7 @@ export function buildCallVariables(input: CallContextInput, prepared?: { brief: 
   else if (next.kind === "wind_down") nextAction = "寝る準備";
   const today = localDate(now, timeZone);
   const spread = new Map(plan.spread?.map(item => [item.taskId, item]));
+  const starts = new Map(material.tasks.map(task => [task.id, task.startNote]));
   const formatDate = (date: string) => monthDay.format(planDayStart(date, timeZone));
   return {
     call_kind: input.kind,
@@ -311,7 +313,8 @@ export function buildCallVariables(input: CallContextInput, prepared?: { brief: 
         const noTime = task.due_at && localMinuteOfDay(Date.parse(task.due_at), timeZone) === DATE_ONLY_MINUTE;
         const due = task.due_at ? `締切 ${deadline(Date.parse(task.due_at))}` + (noTime ? "、締切時刻は未確認" : "") : "締切なし";
         const current = spread.get(task.id);
-        const forecast = futureNote(current, plan.date, formatDate)
+        const startNote = starts.get(task.id);
+        const forecast = (startNote ? "、" + startNote : "") + futureNote(current, plan.date, formatDate)
           + restingNote(input.ifResting?.get(task.id), current, risk?.level === "on_track" || risk?.level === "tight");
         if (pause) return `${title}（${due}、${pause}${forecast}）`;
         const start = task.planned_at ? Date.parse(task.planned_at) : NaN;

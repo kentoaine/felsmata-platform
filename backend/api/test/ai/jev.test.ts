@@ -74,13 +74,14 @@ async function start(options: {
   return { sent, history, events, ...variables };
 }
 
-it.each(["morning", "evening", "manual", "checkin", "nudge"] as const)("%s は外部の進行選択を使わず、手元の計画から事実と問いを作る", async kind => {
+it.each(["morning", "evening", "manual", "checkin", "nudge"] as const)("%s は外部の進行選択を使わず、手元の計画から冒頭を作る", async kind => {
   const result = await start({ kind });
   expect(result.sent).toEqual([]);
   expect(result.history).toEqual([]);
   expect(result.events).toEqual(["record"]);
   expect(result.call_goal).toContain("分かっていることは聞き返さない");
-  expect(result.opening_line).toMatch(/^[^？?]*[\d「][^？?]*？$/u);
+  if (kind === "evening") expect(result.opening_line).toBe("いま残っとる作業は1件やよ。");
+  else expect(result.opening_line).toMatch(/^[^？?]*[\d「][^？?]*？$/u);
   expect(result.opening_line).not.toMatch(/聞いとるよ|架空の課題|相談/u);
 });
 

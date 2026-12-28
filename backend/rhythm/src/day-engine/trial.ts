@@ -2,6 +2,7 @@ import { spent } from "./budget.js";
 import { revisions, type Revision } from "./changes.js";
 import { forwardPlan, projectWork, replayDelay } from "./decide.js";
 import { milestonesFor } from "./milestones.js";
+import { setStartDays } from "./start-by.js";
 import type { EngineInput, PlanChange, Projection } from "./types.js";
 import { displaced, shortage } from "./verification-projection.js";
 import { verifyDecision, type Violation } from "./verify.js";
@@ -64,10 +65,16 @@ export function evaluateChange(input: EngineInput, before: ReturnType<typeof pro
 }
 
 export function tryChange(input: EngineInput, change: PlanChange): Trial {
-  const before = projectWork(input);
+  const before = projectWork(input, "trial");
+  const trial = evaluateChange(input, before, change);
+  if (trial) {
+    setStartDays(trial.input, before.calendar, trial, replayDelay);
+    return trial;
+  }
+  const { decision, futureDecisions } = projectWork(input);
   const { taskId } = change;
-  return evaluateChange(input, before, change) ?? {
-    input, decision: before.decision, futureDecisions: before.futureDecisions,
+  return {
+    input, decision, futureDecisions,
     violations: [{ date: input.date, kind: "invalid_change", taskId }], shortageAfter: shortage(before, taskId), resolves: false,
   };
 }
