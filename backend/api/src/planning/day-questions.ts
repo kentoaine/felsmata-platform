@@ -74,7 +74,7 @@ export function chooseQuestion(input: DayPlanInput, day: PreparedDay, decision: 
       const engine = trial === input ? day.engine : prepareDay(trial, trial.events === input.events ? day : undefined).engine;
       return { id: choice.id, input: engine, applicable: choice.applicable };
     }),
-  })));
+  })), "trial");
   const candidate = candidates.find(q => q.id === card?.id);
   if (!card || !candidate) return;
   const { text, id, topic, taskId, contextId, expiresAt } = candidate;

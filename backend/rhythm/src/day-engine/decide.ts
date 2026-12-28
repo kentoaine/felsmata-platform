@@ -82,11 +82,13 @@ export function forwardPlan(input: EngineInput, days: PlanningDays, purpose: Pur
   return { ...(short(preferred) ? expected : preferred), expectedDecision: expected.decision };
 }
 
-export function projectWork(input: EngineInput) {
+export function projectWork(input: EngineInput, purpose: "plan" | "trial" = "plan") {
   const calendar = planningDays(input);
   const { days, due, decision, expectedDecision, futureDecisions, forecast } = forwardPlan(input, calendar);
-  setStartDays(input, calendar, { decision, futureDecisions }, replayDelay);
-  const { milestones, reservations, replans } = milestonesFor(input, days, { decision, futureDecisions }, replayDelay);
+  if (purpose === "plan") setStartDays(input, calendar, { decision, futureDecisions }, replayDelay);
+  const { milestones, reservations, replans } = purpose === "plan"
+    ? milestonesFor(input, days, { decision, futureDecisions }, replayDelay)
+    : { milestones: [], reservations: [], replans: 0 };
   decision.milestones = milestones;
   const canAdvance = new Set(due.filter(d => !d.summary.shortageMinutes).map(d => d.task.id));
   const free = days.today.free.reduce((sum, w) => sum + Math.max(0, w.end - Math.max(workFrom(input), w.start)), 0);

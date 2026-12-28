@@ -52,7 +52,6 @@ export function evaluateChange(input: EngineInput, before: ReturnType<typeof pro
     if (search && !fits && shortageAfter >= improveOn) continue;
     const displacedTasks = displaced(input, before, result, taskId);
     if (search && displacedTasks.length) continue;
-    if (!search) setStartDays(revision.input, before.calendar, result, replayDelay);
     decision.milestones = milestonesFor(revision.input, days, result, search ? undefined : replayDelay).milestones;
     const violations = [...verifyDecision(revision.input, result), ...displacedTasks];
     if (search && violations.length) continue;
@@ -66,10 +65,16 @@ export function evaluateChange(input: EngineInput, before: ReturnType<typeof pro
 }
 
 export function tryChange(input: EngineInput, change: PlanChange): Trial {
-  const before = projectWork(input);
+  const before = projectWork(input, "trial");
+  const trial = evaluateChange(input, before, change);
+  if (trial) {
+    setStartDays(trial.input, before.calendar, trial, replayDelay);
+    return trial;
+  }
+  const { decision, futureDecisions } = projectWork(input);
   const { taskId } = change;
-  return evaluateChange(input, before, change) ?? {
-    input, decision: before.decision, futureDecisions: before.futureDecisions,
+  return {
+    input, decision, futureDecisions,
     violations: [{ date: input.date, kind: "invalid_change", taskId }], shortageAfter: shortage(before, taskId), resolves: false,
   };
 }

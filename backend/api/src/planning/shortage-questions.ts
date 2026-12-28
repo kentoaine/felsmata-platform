@@ -44,7 +44,7 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
             if (!after.blocks.some(b => b.actionId === action.id)) return false;
             if (prep) return prep.shortageMinutes < shortageMinutes;
             const tasks = day.engine.tasks.map(t => t === work ? { ...t, actions: t.actions.map(a => a === action ? review : a) } : t);
-            return improves(projectWork({ ...day.engine, tasks }).decision);
+            return improves(projectWork({ ...day.engine, tasks }, "trial").decision);
           },
         });
       }

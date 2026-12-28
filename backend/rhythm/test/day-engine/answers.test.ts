@@ -11,6 +11,28 @@ function evening(delay = 0): EngineInput {
   });
 }
 
+it("1問を選ぶ試算では着手日を出さず、同点の進捗確認も優先度の高い予定も全件の比較と同じ結果にする", () => {
+  const plan = evening();
+  const progress = (id: string, dueAt: number, allowed = true) => ({
+    id, dueAt, progress: "b" as const,
+    answers: [{ id: "done", input: { ...plan, tasks: [] }, applicable: () => allowed }, { id: "keep", input: plan }],
+  });
+  const checks = [progress("z", at(19)), progress("a", at(19)), progress("early", at(17), false), progress("later", at(20))];
+  const event = (delay: number) => ({ id: "event", answers: [{ id: "yes", input: evening(delay) }] });
+  for (const questions of [checks, [...checks, event(10)], [...checks, event(60)]]) {
+    const full = compareAnswers(plan, questions);
+    const trial = compareAnswers(plan, questions, "trial");
+    expect(trial.card?.id).toBe(full.card?.id);
+    expect(trial.card?.score).toBe(full.card?.score);
+    expect(trial.contact?.id).toBe(full.contact?.id);
+    expect(trial.card?.answers.map(a => a.id)).toEqual(full.card?.answers.map(a => a.id));
+    expect(trial.card?.answers.every(a => !a.decision.startBy.length)).toBe(true);
+  }
+  expect(compareAnswers(plan, checks, "trial").card?.id).toBe("a");
+  expect(compareAnswers(plan, [...checks, event(60)], "trial").contact?.id).toBe("event");
+  expect(decideDay(plan).startBy[0]?.state).toBe("today");
+});
+
 it("前倒しで下準備の行動が今日に入っても、推定の幅だけでは質問を出さない", () => {
   for (const uncertainty of [0.06, 0.25]) {
     const capacity = { ...estimateCapacity({ version: 1 }), uncertainty };
