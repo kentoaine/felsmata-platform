@@ -267,10 +267,14 @@ describe("OAuth の入口", () => {
     expect(html).toContain("「接続を確認」");
     expect(html).toContain('aria-describedby="code-help"');
     expect(html).not.toContain("autofocus");
-    expect(html).toContain(scope.includes("context")
-      ? "初回の対話は1回5問まで。1問につき最大3件の答えを受け取り、iPhoneで反映するものを選べます"
-      : "この許可では初回の対話や下準備はできません");
-    expect(html.includes("伏せ字処理後の答えをElevenLabsに送ります")).toBe(scope.includes("context"));
+    expect(html).not.toMatch(/1回5問|最大3件|それ以外は端末に残ります/u);
+    expect(html.includes("この許可では初回の対話や下準備はできません")).toBe(!scope.includes("context"));
+    for (const copy of [
+      "初回の対話は8問と深掘り最大3問", "1問につき最大12件",
+      "「AI の利用」に同意すると、自由文の答えをOpenAIに送って読み取ります",
+      "回答が終わると、用件は候補としてサーバーに保存", "iPhoneで見送れます",
+      "問いと伏せ字処理後の答えをElevenLabsに送ります", "通話時は同意がある場合だけ、反映した「あなたのこと」も送ります",
+    ]) expect(html.includes(copy)).toBe(scope.includes("context"));
     expect(html.includes("作業を再開するURLやコマンド")).toBe(scope.includes("context"));
     expect(html.includes("下準備の要約")).toBe(scope.includes("context"));
     expect(html.indexOf("読み取れるもの")).toBeLessThan(html.indexOf('<form method="post"'));
@@ -284,6 +288,7 @@ describe("OAuth の入口", () => {
     const html = await page.text();
     expect(html).toContain("今後の作業予定とタスク");
     expect(html).toContain("下準備の要約");
+    expect(html).toContain("自由文の答えをOpenAIに送って読み取ります");
     expect(db.grants.size).toBe(0);
     const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? "";
     db.offerPairing(PAIRING);
