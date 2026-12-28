@@ -11,19 +11,27 @@ private actor DeclineServer {
     /// 届いた順の「止める」と「戻す」。
     private(set) var order: [String] = []
     private var status = 200
-    private var pause: Duration?
+    private var holds = false
+    private var held: CheckedContinuation<Void, Never>?
 
     init(_ sample: SampleServer) { self.sample = sample }
 
     func answer(with status: Int) { self.status = status }
-    func delayDeclines(by pause: Duration) { self.pause = pause }
+    /// 次の見送りを、`release` を呼ぶまで届く前で止める。
+    func hold() { holds = true }
+    var isHolding: Bool { held != nil }
+    func release() {
+        holds = false
+        held?.resume()
+        held = nil
+    }
 
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, url.path.hasPrefix("/v1/calls/not-started") else { return try await sample.respond(to: request) }
         if request.httpMethod == "DELETE" {
             order.append("戻す \(url.lastPathComponent)")
         } else {
-            if let pause { try await Task.sleep(for: pause) }
+            if holds { await withCheckedContinuation { held = $0 } }
             let body = try JSONDecoder().decode(Decline.self, from: request.httpBody ?? Data())
             declined.append(body.actionId)
             limits.append(body.until)
@@ -87,11 +95,15 @@ struct WithdrawnStartTests {
     @Test func returningToTodayWaitsForTheWithdrawalStillOnItsWay() async throws {
         let day = try await day()
         let start = day.agree(0, in: -2)
-        await day.server.delayDeclines(by: .milliseconds(300))
-        async let stopped = day.store.withdrawAgreedStart(of: start.taskID, at: day.now)
-        await Task.yield()
-        #expect(await day.store.restoreAgreedStart(of: start.taskID, at: day.now) == nil)
-        #expect(await stopped == nil)
+        await day.server.hold()
+        let stopped = Task { await day.store.withdrawAgreedStart(of: start.taskID, at: day.now) }
+        while await !day.server.isHolding { await Task.yield() }
+        let returned = Task { await day.store.restoreAgreedStart(of: start.taskID, at: day.now) }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(await day.server.order.isEmpty)
+        await day.server.release()
+        #expect(await stopped.value == nil)
+        #expect(await returned.value == nil)
         let action = start.nodeID.uuidString.lowercased()
         #expect(await day.server.order == ["止める \(action)", "戻す \(action)"])
     }
