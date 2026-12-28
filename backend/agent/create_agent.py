@@ -169,7 +169,7 @@ def webhook(name: str, description: str, fields: dict, *required: str) -> dict:
 
 INSTANT = "現在のオフセットを付けた ISO 8601 の日時。"
 BUSY = {
-    "type": "array", "description": "本人が新たに伝えた予定の開始と終了。題名と場所は入れない。12件まで。",
+    "type": "array", "description": "本人が通話で伝えた予定、食事、移動の開始と終了。伝えられたら必ず入れる。題名と場所は入れない。12件まで。",
     "items": {"type": "object", "required": ["start", "end"], "properties": {
         "start": {"type": "string", "description": "予定の開始。" + INSTANT},
         "end": {"type": "string", "description": "予定の終了。" + INSTANT},

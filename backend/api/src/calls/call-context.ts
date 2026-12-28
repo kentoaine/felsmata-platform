@@ -286,7 +286,7 @@ export function buildCallVariables(input: CallContextInput, prepared?: { brief: 
     call_kind: input.kind,
     call_brief: serializeBrief(brief, material.tasks),
     call_goal: (questionText ? "1つだけ確かめる。答えが一つに決まったら、承認後にどう変わるかを伝える。"
-      : brief.doneWhen + "本人が頭の中を話すときは段取りを止め、本人の話を聞く。")
+      : brief.doneWhen + "本人が頭の中を話すときは段取りを止め、本人の話を聞く。区切りで今できる一歩を一つ返す。")
       + "分かっていることは聞き返さない。時刻を尋ねない。休むなら該当する不足か期限超過だけ一言添える。勝手に予定を変えない。"
       + "下準備の提案は今回の選択肢にある場合だけ。"
       + (input.calendarUnconfirmed ? "先の予定は未確認。明日の空きや間に合うかは分からない。" : "")

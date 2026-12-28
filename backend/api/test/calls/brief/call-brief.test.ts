@@ -57,6 +57,13 @@ it.each(cases)("%s はひとつの事実と問いで始め、確認する点と�
   expect(source).toEqual(original);
 });
 
+it("締切に間に合わないときは二択を聞き、選べない人には範囲を作らず期限の相談を一歩として出す", async () => {
+  const { input } = await scene("09:00", instant("09:10"));
+  const { steps } = buildCallBrief({ ...input, kind: "checkin", short: "at_risk" });
+  expect(steps.map(step => step.ask)).toEqual(["範囲を絞るか、期限を相談するか、どっちがええ？", "期限の相談を一言だけ送っとく？"]);
+  expect(steps[1]?.say).toBe("選べないときは範囲を作らず、期限の相談を一歩として出す。");
+});
+
 it("締切のない作業と締切の近い候補だけを確かめ、既知のゴールや締切、内部 ID は質問にしない", async () => {
   const { input, work, candidate } = await scene();
   candidate.dueAt = instant("17:00");
@@ -107,7 +114,7 @@ it("候補が多いときは今日か明日が締切の2件までを確かめ、
   expect(brief.steps.at(-1)?.say).toBe("残りの3件は、電話のあと確認画面で仕分けられるよ。");
   expect(brief.unknowns.join(" ")).not.toMatch(/候補[125]/u);
   expect(brief.background.join(" ")).toMatch(/候補1.*候補2.*候補5/u);
-  expect(brief.doneWhen).toMatch(/steps の候補.*切り上げたら終える/u);
+  expect(brief.doneWhen).toMatch(/steps の候補.*切り上げたら、引き受けた候補と締切を一言で復唱して終える。.*確認画面/u);
 });
 
 it("締切の近い候補が分からないときは、一件ずつ読み上げず一問で絞る", async () => {
@@ -116,6 +123,7 @@ it("締切の近い候補が分からないときは、一件ずつ読み上げ�
   expect(brief.opening).toBe("1件のプロジェクトから、候補が3件あるよ。この中に、今日か明日が締切のもんはある？");
   expect(brief.unknowns).toEqual(["この中に、今日か明日が締切のもんはある？", "それは自分の用件で合うとる？"]);
   expect(brief.steps.at(-1)?.say).toBe("残りは、電話のあと確認画面で仕分けられるよ。");
+  expect(brief.steps[1]?.say).toMatch(/2件まで確かめる。.*範囲を絞ったら、その範囲をまとめて一度聞く。.*締切は聞き直さない/u);
   const dated = buildCallBrief({ ...input, kind: "intake", tasks: candidates(candidate, Array.from({ length: 3 }, () => "2026-12-12T10:00:00+09:00")) });
   expect(dated.unknowns).toEqual(["今日か明日が締切で、まだ入っとらんもんはある？"]);
 });
@@ -142,8 +150,8 @@ it("声かけは責めずに始め、理由ではなく今やるか別の時間�
   expect(steps.map(step => step.ask)).toEqual([
     "「宛名を整える」、手つけられそう？", "今から20分やるか、別の時間に回すか、どっちがええ？", "これでいけそう？",
   ]);
-  expect(steps[1]?.say).toContain("理由を聞かず");
-  expect(steps[2]?.say).toMatch(/find_times.*残りはあとで置き直す/u);
+  expect(steps[1]?.say).toMatch(/理由を聞かず.*一度聞く/u);
+  expect(steps[2]?.say).toMatch(/選ばない返事なら聞き直さず短い方を find_times.*残りはあとで置き直す/u);
   expect((await ask(60, true))[1]?.ask).toBe("今から15分だけやるか、別の時間に回すか、どっちがええ？");
   expect((await ask(60, false))[1]?.ask).toBe("今から始めるか、別の時間に回すか、どっちがええ？");
   expect(JSON.stringify(steps)).not.toMatch(/予定やったね|もう始めとる|どれが近い|引っかかり/u);

@@ -337,6 +337,7 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertNotIn("secret__", json.dumps(body))
             if "busy" in optional:
                 self.assertEqual(set(body["properties"]["busy"]["items"]["properties"]), {"start", "end"})
+                self.assertRegex(body["properties"]["busy"]["description"], r"予定、食事、移動.*必ず入れる.*題名と場所は入れない")
 
     def test_update_preserves_the_current_voice_unless_overridden(self):
         for override, expected in [({}, "current"), ({"FELSMATA_VOICE_ID": "selected"}, "selected")]:
@@ -401,7 +402,7 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertRegex(prompt, r"予定の変更.*終えずに.*find_times.*一案")
         self.assertRegex(prompt, r"steps に残る問いのない段.*終える前に伝える")
         self.assertRegex(prompt, r"本人が言った予定は終わりまでの時間帯をすべて busy に渡し.*空く時間帯を本人に聞かない")
-        self.assertRegex(prompt, r"決めたことの復唱.*note_item に新しい用件や締切を残したときだけ.*確認画面.*"
+        self.assertRegex(prompt, r"決めたことの復唱.*新しい用件や締切を残したときだけ.*確認画面.*"
                                  r"何も決まっていなければ「またね」.*途中で切り上げたら「ええよ、またね」")
         self.assertRegex(prompt, r"「今は話せん」「切って」には締めの一言だけですぐ end_call")
 
@@ -437,10 +438,14 @@ class AgentSettingsTests(unittest.TestCase):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
         for phrase in ("何を、いつ、何分だけを言う。場所は言わない", "「今から20分」は時刻に直さない",
                        "添えるのは始めやすくなる事実を一つまで", "プロジェクトや一歩の目的は、聞かれたら",
-                       "別の話をはさんだら、案を時刻ごと言い直す", "本人の問いにはまず一言で答える",
+                       "案への問いに答えたら、同じ番で案を時刻ごと言い直す", "本人の問いにはまず一言で答える",
+                       "焦りや不満は一言で受け、今できる一歩を一つ出す", "済んだら steps の案に戻る",
+                       "予定の変更や先にやる用件を聞いたら", "選ばない返事なら聞き直さず短い方を一案出す",
+                       "先にやる用件は分数を一度聞き、終わりを after に渡す",
+                       "本人が決めた新しい用件（「先方に期限を相談する」）は必ず渡す",
                        "本人が言った量や事情は次の一言に使う", "「できたら」「〜しかないかな」は保留。決定にも note_item にもしない"):
             self.assertIn(phrase, prompt)
-        self.assertRegex(prompt, r"候補は steps の分だけ（2件まで）.*範囲を絞ったら.*その範囲を確かめる")
+        self.assertRegex(prompt, r"候補は steps の分だけ（2件まで）.*範囲を絞ったら.*その範囲を挙げ、自分の用件かをまとめて一度聞く")
         self.assertNotIn("場所の種類", prompt)
 
     def test_listening_does_not_pressure_or_diagnose(self):

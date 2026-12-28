@@ -71,7 +71,7 @@ function purposeOf({ kind, short }: BriefInput): CallPurpose {
 }
 
 const ending: Record<CallPurpose, string> = {
-  intake: "steps の候補を確かめ終えるか、本人が切り上げたら終える。",
+  intake: "steps の候補を確かめ終えるか、本人が切り上げたら、引き受けた候補と締切を一言で復唱して終える。引き受けた候補があれば、確認画面で見られると添える。",
   morning_plan: "今日やる作業と開始に同意したか、今日は決めないと言ったら終える。",
   evening_review: "残りの置き先に同意したか、今日は保留にしたら終える。今夜は作業を足さない。",
   open: "切り出した用件が片づいたら終える。本人が別の話を始めたらそちらを優先する。ほかの用件は尋ねない。",
@@ -248,8 +248,8 @@ export function buildCallBrief(input: BriefInput): CallBrief {
       : "今から" + String(small) + "分" + (small < ready.minutes ? "だけ" : "") + "やるか";
     return [
       { say: "", ask: subject(title) + "、手つけられそう？" },
-      { say: "まだなら理由を聞かず、どちらにするかだけ聞く。", ask: startNow + "、別の時間に回すか、どっちがええ？" },
-      { say: "選んだ方を find_times で確かめて一案だけ伝える。短くしたら、残りはあとで置き直すと添える。", ask: "これでいけそう？" },
+      { say: "まだなら理由を聞かず、どちらにするかだけ一度聞く。", ask: startNow + "、別の時間に回すか、どっちがええ？" },
+      { say: "選んだ方、選ばない返事なら聞き直さず短い方を find_times で確かめて一案だけ伝える。短くしたら、残りはあとで置き直すと添える。", ask: "これでいけそう？" },
     ];
   };
   function stepsForCall(): BriefStep[] {
@@ -277,7 +277,7 @@ export function buildCallBrief(input: BriefInput): CallBrief {
           const screen = inbox.some(unknownDeadline);
           return [
             { say: count, ask: screen ? "この中に、今日か明日が締切のもんはある？" : uncaptured },
-            ...(screen ? [{ say: "挙がった候補だけ、2件まで確かめる。", ask: "それは自分の用件で合うとる？" }] : []),
+            ...(screen ? [{ say: "挙がった候補だけ、2件まで確かめる。本人が範囲を絞ったら、その範囲をまとめて一度聞く。分からんと言われた締切は聞き直さない。", ask: "それは自分の用件で合うとる？" }] : []),
             ...(rest ? [{ say: "残り" + sorting }] : []),
           ];
         }
@@ -343,7 +343,9 @@ export function buildCallBrief(input: BriefInput): CallBrief {
         if (!active.length) return [{ say }];
         return [{ say, ask: event ? "まだ延びとる？" : "このあと予定の変更ある？" }, ...(first ? [suggestion(first, input, unknowns)] : [])];
       }
-      case "deadline_risk": return [shortage ?? fallback];
+      case "deadline_risk": return shortage
+        ? [shortage, { say: "選べないときは範囲を作らず、期限の相談を一歩として出す。", ask: "期限の相談を一言だけ送っとく？" }]
+        : [fallback];
     }
   }
   const steps = stepsForCall();

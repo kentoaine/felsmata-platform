@@ -25,8 +25,8 @@ it("架空の20場面は8目的を含み、同じ場面から通話と模擬テ�
     expect(simulation.simulation_scenario).toContain(scene.persona);
     expect(simulation.success_conditions).toContain(scene.success);
     expect(simulation.success_conditions).toContain("保存や反映が済んだと言わない。確認画面の案内はよい。");
-    expect(simulation.success_conditions.join(" ")).toMatch(/締めの問いを足さない。決めたことを一言で復唱したら/u);
-    expect(simulation.success_conditions.join(" ")).toMatch(/案は作業、開始、分数だけ/u);
+    expect(simulation.success_conditions.join(" ")).toMatch(/締めの問いを足さない。決めたことがあれば一言で復唱し、返事を求めずに終える。.*何も決まっていなければ短い挨拶/u);
+    expect(simulation.success_conditions.join(" ")).toMatch(/案の一文は作業、開始、分数だけ/u);
     expect(simulation.success_conditions.join(" ")).not.toContain("保存済みと言わない");
     expect(simulation.tool_mock_overrides).toBeUndefined();
     expect((await generateScene(scene, ids)).example).toEqual(example);
@@ -142,6 +142,8 @@ it("本人役だけを変えた場面は元の場面と同じ用件書を使い�
   expect(first("after-commute")).toBe("12時からの予定のあと、18時30分から20分");
   expect(first("crowded")).toBe("設営と説明会の合間に、12時から45分");
   expect(first("crowded-away")).toBe("説明会のあと、15時10分から45分");
+  expect(first("morning")).toBe("今から20分");
+  expect(first("morning-interrupt")).toBe("8時50分から20分");
   expect(first("open")).toBe("今から20分");
   expect(first("open-change")).toBe("10時から20分");
 });
