@@ -185,6 +185,25 @@ it("構造化できない場合も進捗が不明な用件を残す", async () =
   expect(writes[0]?.p_items).toEqual([{ ...user, text: "図面を整える", due_on: "2028-03-04", masked: false }]);
 });
 
+it("箇条書きの2文の進捗は別の用件にせず、後の締切を元の用件に結び付ける", async () => {
+  const { answer, writes } = conversation(prepared);
+  const reply = await answer("tasks", [
+    "## 星図", "- 原稿を直す", "  - **進捗**：下書き済み。確認待ち。", "  - **期限**：2028-03-04",
+    "- 表紙を描く", "  - 進捗：着手済み。締切：2028-03-05。",
+  ].join("\n"), user);
+  expect(reply).toMatchObject({ received: 2, dropped: zero });
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "原稿を直す", project: "星図", due_on: "2028-03-04", masked: false },
+    { ...user, text: "表紙を描く", project: "星図", evidence: "着手済み", due_on: "2028-03-05", masked: false },
+  ]);
+});
+
+it("プロジェクトの複数文の属性はその欄だけ外す", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("projects", "## 星図\n- 目的：教材制作。配布も予定。\n- 役割：作図", user);
+  expect(writes[0]?.p_items).toEqual([{ ...user, text: "星図、役割：作図", project: "星図", masked: false }]);
+});
+
 it("長いプロジェクトの説明を呼び名から120字までに収め、不明や複数文の属性だけを除く", async () => {
   const row = { ...user, sourceLine: 0, project: "星図", purpose: "教材制作", role: "作図", stage: "試作中" };
   const { answer, writes } = conversation({ ...prepared, ...consent }, [
@@ -382,6 +401,19 @@ it("太字や見出しの次の行にある締切を用件に結び、推測の�
     { text: "図面を整える", ...user, due_on: "2028-03-04", masked: false },
     { text: "原稿を直す", ...user, due_on: "2028-03-05", masked: false },
     { text: "見本を出す", basis: "inferred", masked: false },
+  ]);
+});
+
+it("箇条書きの先頭の根拠を所属と取り違えず、行ごとに推測を分ける", async () => {
+  const { answer, writes } = conversation(prepared);
+  await answer("tasks", [
+    "## 星図", "- **本人明言**：図面を整える、期限は2028-03-04",
+    "- 【推測】原稿を見直す、期限は2028-03-05", "- 見本を出す、期限は2028-03-06",
+  ].join("\n"));
+  expect(writes[0]?.p_items).toEqual([
+    { ...user, text: "図面を整える", project: "星図", due_on: "2028-03-04", masked: false },
+    { basis: "inferred", text: "原稿を見直す", project: "星図", masked: false },
+    { basis: "inferred", text: "見本を出す", project: "星図", masked: false },
   ]);
 });
 

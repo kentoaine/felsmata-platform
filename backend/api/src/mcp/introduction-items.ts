@@ -131,26 +131,41 @@ function checkedItem(value: unknown, key: Question, info: ReadingContext): Saved
 
 const taskDetail = /^(?:締め?切り?|期限|納期|進捗|進み具合)(?:日)?(?=\s*[はが:：]|$)/u;
 const projectDetail = /^(?:目的|概要|本人の?役割|役割|担当|進捗|進み具合|現状|段階|フェーズ|次の区切り|次の一歩|次の目標)(?=\s*[はが:：]|$)/u;
+const basisLabel = /^(?:本人の?明言|本人談|明言済み?|会話で確認済み?|推測|推定|user_said|inferred)(?:】\s*[:：]?|\s*[:：]|$)\s*/u;
 const projectPrefix = /^プロジェクト(?:名)?\s*[:：]\s*/u;
 const genericHeading = /^(?:(?:本人が)?抱えている|現在の|参加(?:中の)?|関わっている|未完了の)?(?:用件|作業|タスク|プロジェクト)(?:一覧|なし|外)?$|^(?:その他|所属なし|どこにも属さない用件)$/u;
 type AnswerLine = { text: string; masked: boolean; basis?: Basis; project?: string };
 
+function answerParts(raw: string, detail?: RegExp) {
+  const line = raw.trim().replace(/^(#{1,6}\s*)?\d+[.)、]\s*/u, "$1").replace(/^[-*・•]\s*/u, "");
+  if (/^#{1,6}\s/u.test(line)) return [line];
+  const parts = line.split(/[。！!；;]+|(?<=[?？])|\.(?=\s|$)/u)
+    .map(part => part.trim().replace(/^[-*・•]\s*/u, "")).filter(Boolean);
+  if (!detail?.test(line) || /^(?:締め?切り?|期限|納期)/u.test(line)) return parts;
+  const fields: string[] = [];
+  for (const part of parts) {
+    const previous = fields.at(-1);
+    if (previous && !detail.test(part)) fields[fields.length - 1] = previous + "。" + part;
+    else fields.push(part);
+  }
+  return fields;
+}
+
 function answerLines(answer: string, key: Question, info: ReadingContext) {
-  const lines = maskAnswer(answer).text
-    .replace(/^([ \t]*(?:#{1,6}[ \t]*)?)\d+[.)、][ \t]*/gmu, "$1")
-    .split(/[。！!\r\n\u2028\u2029；;]+|(?<=[?？])|\.(?=\s|$)/u)
-    .map(line => line.trim().replace(/^[-*・•]\s*/u, "")).filter(Boolean);
+  const detailPattern = key === "tasks" ? taskDetail : key === "projects" ? projectDetail : undefined;
+  const lines = maskAnswer(answer).text.split(/[\r\n\u2028\u2029]+/u).flatMap(line => answerParts(line, detailPattern));
   const safe: AnswerLine[] = [];
   let invalid = 0;
   let previous: AnswerLine | undefined;
   let project: ReturnType<typeof safeField>;
   let section: Basis | undefined;
-  const detailPattern = key === "tasks" ? taskDetail : key === "projects" ? projectDetail : undefined;
   let pendingLabel: string | undefined;
   for (const line of lines) {
     const heading = line.replace(/^#{1,6}\s*/u, "").replace(/^【|[】:：]$/gu, "").trim();
-    if (key === "tasks" && /^(?:本人の?明言|本人談|明言済み?|会話で確認済み?|推測|推定|user_said|inferred)$/u.test(heading)) {
-      section = tentative.test(heading) ? "inferred" : "user_said";
+    const marker = key === "tasks" ? basisLabel.exec(heading)?.[0] : undefined;
+    const basis = marker ? tentative.test(marker) ? "inferred" : "user_said" : section;
+    if (marker && marker === heading) {
+      section = basis;
       previous = undefined;
       pendingLabel = undefined;
       continue;
@@ -160,7 +175,7 @@ function answerLines(answer: string, key: Question, info: ReadingContext) {
       continue;
     }
     const isHeading = /^#{1,6}\s|^【[^】]+】$|[:：]$/u.test(line);
-    let source = isHeading ? heading : line;
+    let source = marker ? heading.slice(marker.length) : isHeading ? heading : line;
     if (pendingLabel && !isHeading && !detailPattern?.test(line)
       && (key === "projects" || /^進/u.test(pendingLabel) || line.search(dateWords) !== -1)) {
       source = pendingLabel + "：" + line;
@@ -179,16 +194,17 @@ function answerLines(answer: string, key: Question, info: ReadingContext) {
     }
     const value = safeField(key === "projects" ? source.replace(projectPrefix, "") : source, info.display_name, 2000);
     if (!value) {
+      if (detail && !info.task) continue;
       invalid++;
       previous = undefined;
     } else if (detail && !info.task) {
       if (!previous) invalid++;
-      else {
+      else if (!marker || basis !== "inferred") {
         previous.text += "、" + value.text;
         previous.masked ||= value.masked;
       }
     } else {
-      previous = { ...value, masked: value.masked || !!project?.masked, basis: section, project: project?.text };
+      previous = { ...value, masked: value.masked || !!project?.masked, basis, project: project?.text };
       safe.push(previous);
     }
   }
