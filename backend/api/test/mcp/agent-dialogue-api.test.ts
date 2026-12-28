@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { app } from "../../src/index";
 import * as ai from "../../src/ai/openai";
+import { env as ringEnv, rules, scheduler, start } from "../calls/scheduling/ring-support";
+import { fakeScheduler } from "../calls/scheduling/fake-scheduler";
 import { env, fakeDb, request, userId } from "../groups/group-request";
 
 const id = crypto.randomUUID();
@@ -21,7 +23,7 @@ const asked = { question: "rhythm", ask: "集中しやすい時間帯は？", st
 const turn = { question: "tasks", ask: "やることは？", state: "answered", items: [pending] };
 const talking = { ...waiting, phase: "talking", turns: [turn, asked] };
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function sent(db: ReturnType<typeof fakeDb>, rpc: string) {
   return db.mock.calls.filter(([u]) => u.pathname.endsWith("/" + rpc))
@@ -191,6 +193,60 @@ it.each([true, false])("用件の判断でタスクを作成・分解せず、�
     "/rest/v1/rpc/fm_read_introduction", "/rest/v1/rpc/fm_decide_introduction",
   ]);
   expect(generation).not.toHaveBeenCalled();
+});
+
+it.each([null, "open", "inbox"] as const)("見送り後の残件に朝夜の予約を合わせる %s", async remaining => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const { object } = scheduler({ ...await ringEnv("INTRODUCTION"), TIME_ZONE: env.TIME_ZONE });
+  const bindings = { CALL_SCHEDULER: { idFromName: (name: string) => name, get: (name: string) => {
+    expect(name).toBe(userId);
+    return object;
+  } } };
+  const scheduled = async () => (await object.scheduled()).map(call => call.kind);
+  await object.setRules(rules({ morningMinutes: 481, eveningMinutes: 1320 }));
+  await object.setTaskContact(true, start);
+  expect(await scheduled()).toEqual(["morning", "evening"]);
+  const candidate = { ...pending, created_task: crypto.randomUUID() };
+  const before = { ...waiting, phase: "review", turns: [{ ...turn, items: [candidate] }] };
+  const after = { ...waiting, phase: "done", turns: [{ ...turn, items: [{ ...pending, answer: "declined" }] }] };
+  const db = fakeDb(new Map<string, unknown>([
+    ["rpc/fm_read_introduction", before], ["rpc/fm_decide_introduction", after],
+    ["fm_tasks", remaining ? [{ status: remaining }] : []],
+  ]));
+  vi.setSystemTime(start + 1);
+  expect((await request("PATCH", url, { item, accept: false }, { bindings })).status).toBe(200);
+  expect(await scheduled()).toEqual(remaining ? ["morning", "evening"] : []);
+  expect(db.mock.calls.map(([address]) => address.pathname)).toEqual([
+    "/rest/v1/rpc/fm_read_introduction", "/rest/v1/rpc/fm_decide_introduction", "/rest/v1/fm_tasks",
+  ]);
+  expect(db.mock.calls.at(-1)?.[0].searchParams.get("status")).toBe("in.(open,inbox)");
+});
+
+it.each(["people", "accepted", "open", "limit", "conflict"])("候補が消えなかった判断で朝夜の予約を動かさない %s", async state => {
+  const question = state === "people" ? "people" : "tasks";
+  const accept = state === "accepted";
+  const candidate = { ...pending, created_task: state === "limit" || question === "people" ? null : crypto.randomUUID() };
+  const before = { ...waiting, phase: "review", turns: [{ ...turn, question, items: [candidate] }] };
+  const saved = { ...candidate, answer: accept ? "accepted" : "declined" };
+  const after = { ...waiting, phase: "done", turns: [{ ...turn, question, items: [saved] }] };
+  const db = fakeDb(new Map<string, unknown>([
+    ["rpc/fm_read_introduction", before], ["rpc/fm_decide_introduction", state === "conflict" ? { error: "conflict" } : after],
+  ]));
+  const { bindings } = fakeScheduler();
+  const response = await request("PATCH", url, { item, accept }, { bindings });
+  expect(response.status).toBe(state === "conflict" ? 409 : 200);
+  expect(sent(db, "fm_tasks")).toHaveLength(0);
+});
+
+it("見送り済みの用件の再送時は、削除済みIDを必要とせずに残件を読み直す", async () => {
+  const done = { ...waiting, phase: "done", turns: [{ ...turn, items: [{ ...pending, answer: "declined" }] }] };
+  fakeDb(new Map<string, unknown>([
+    ["rpc/fm_read_introduction", done], ["rpc/fm_decide_introduction", done], ["fm_tasks", []],
+  ]));
+  const { CALL_SCHEDULER, bindings } = fakeScheduler();
+  const sync = vi.spyOn(CALL_SCHEDULER.get(), "setTaskContact");
+  expect((await request("PATCH", url, { item, accept: false }, { bindings })).status).toBe(200);
+  expect(sync).toHaveBeenCalledWith(false, expect.any(Number), undefined);
 });
 
 const speechPath = url + "/speech";

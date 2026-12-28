@@ -3,6 +3,7 @@ import { z } from "zod";
 import { hasStoredAIConsent } from "../ai/ai-consent";
 import { isMaskedText } from "../ai/personal-data";
 import type { AppEnv } from "../auth";
+import { syncTaskContact } from "../calls/scheduling/task-contact";
 import { contextBasis, routine } from "../memory/context-items";
 import { noStore, validate } from "../groups/group-http";
 import { HttpError } from "../http";
@@ -129,6 +130,10 @@ async function decide(c: Context<AppEnv>, id: string, input: z.infer<typeof deci
   const changed = selected(data, input).item;
   if (changed.text !== value || changed.answer === "pending" || (changed.answer === "declined") === input.accept) {
     throw new HttpError(409, "introduction_changed");
+  }
+  const declinedTask = question === "tasks" && changed.answer === "declined" && changed.created_task === null;
+  if (declinedTask && (item.created_task || item.answer === "declined")) {
+    await syncTaskContact(c.var.db, c.env, c.var.user.userId, { changed: item.created_task ?? undefined });
   }
   return showConversation(c, data);
 }
