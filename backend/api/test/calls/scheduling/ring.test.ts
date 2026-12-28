@@ -119,7 +119,7 @@ it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻�
     busy: [{ start: at(205), end: at(250) }],
   }, { bindings });
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ calls: [{ at: at(20), kind: "nudge" }, { at: at(70), kind: "checkin" }] });
+  expect(await response.json()).toEqual({ calls: [{ at: at(30), kind: "nudge" }, { at: at(70), kind: "checkin" }] });
 });
 
 describe("PUT /v1/devices/voip の環境", () => {
@@ -234,7 +234,7 @@ describe("CallScheduler", () => {
     vi.setSystemTime(start + 60_000);
     await object.alarm();
     await object.setAgreed([start + 12 * 60_000]);
-    expect((await object.scheduled()).slice(0, 2)).toEqual([{ kind: "morning", at: at(11) }, { kind: "nudge", at: at(17) }]);
+    expect((await object.scheduled()).slice(0, 2)).toEqual([{ kind: "morning", at: at(11) }, { kind: "nudge", at: at(27) }]);
     await object.setRules(rules({ avoidCalls: [{ start: at(10), end: at(30) }] }));
     expect(await object.scheduled()).toEqual([{ at: at(1441), kind: "morning" }]);
   });
@@ -244,10 +244,10 @@ describe("CallScheduler", () => {
     const { object } = await schedulerWithQuestion(await env("DELAY"));
     const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
     await object.setDevice(token, "production");
-    await object.setRules(rules({ morningMinutes: null, avoidCalls: [{ start: at(10), end: at(60) }] }));
+    await object.setRules(rules({ morningMinutes: null, avoidCalls: [{ start: at(20), end: at(60) }] }));
     await object.setAgreed([start]);
-    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: at(5) }]);
-    vi.setSystemTime(start + 10 * 60_000);
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: at(15) }]);
+    vi.setSystemTime(start + 20 * 60_000);
     await object.alarm();
     expect(push).not.toHaveBeenCalled();
   });
@@ -640,12 +640,12 @@ describe("CallScheduler の取りかかりの電話", () => {
   it("遅れたアラームが予定の余白に入ったら送信せず、同日の次の合意を残す", async () => {
     const fetchMock = apns(200);
     const { object, alarmAt } = await schedulerWithQuestion(await env("KEYNUDGE04"));
-    const busy = [{ start: "2026-12-08T08:20:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
+    const busy = [{ start: "2026-12-08T08:28:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
     await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes: null, busy }));
     await object.setAgreed([start, later]);
     expect(alarmAt()).toBe(first);
-    vi.setSystemTime(first + 6 * minute);
+    vi.setSystemTime(first + minute);
     await object.alarm();
     expect(fetchMock).not.toHaveBeenCalled();
     expect((await object.status()).last).toBeNull();

@@ -141,11 +141,6 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
     if (record?.consultedStart !== undefined && record.consultedStart === subject.start) return true;
     if (record?.wait && record.wait.start === subject.start && now < record.wait.until) return true;
   }
-  if (subject?.type === "at_risk" && call.notifyOnly) {
-    const needed = plan?.outlooks.some(row => isAtRisk(row) && row.dueAt > now && row.todayMinutes > 0
-      && !plan.blocks.some(block => block.taskId === row.taskId && startFor(starts, block.actionId, plan.date, rules.timeZone)?.started));
-    if (!needed) return true;
-  }
   const key = subjectKey(call, date);
   return contacts.some(item => {
     if (item.state === "failed") return false;
@@ -298,6 +293,12 @@ export function decideRing(
   }
   if (nextLadderTime(rules, now, kind) !== now) return "skip";
   if (handled(rules, call, contacts, starts, now)) return "skip";
+  if (subject?.type === "at_risk" && call.notifyOnly) {
+    const plan = ladder.plan;
+    const needed = plan?.outlooks.some(row => isAtRisk(row) && row.dueAt > now && row.todayMinutes > 0
+      && !plan.blocks.some(block => block.taskId === row.taskId && startFor(starts, block.actionId, plan.date, timeZone)?.started));
+    if (!needed) return "skip";
+  }
   const periods = focusPeriods(starts, focus);
   const today = todaysContacts(contacts, planDate, timeZone);
   const notify = () => notification(subject, ladder.plan, today, starts, now, focus);

@@ -116,10 +116,10 @@ it("旧形式の着信許可があれば、合意した開始を予約する", a
   const { object } = await schedulerWithQuestion({ ...await env("OLD"), TIME_ZONE: "Asia/Tokyo" });
   await object.setRingForCalls(true, start);
   await object.setAgreed([start]);
-  expect(await object.scheduled()).toEqual([{ at: at(5), kind: "nudge" }]);
+  expect(await object.scheduled()).toEqual([{ at: at(15), kind: "nudge" }]);
   await object.setDevice(token, "production");
   apns(200);
-  vi.setSystemTime(start + 5 * minute);
+  vi.setSystemTime(start + 15 * minute);
   await object.alarm();
   expect((await object.status()).last).toMatchObject({ kind: "nudge", outcome: "sent" });
 });

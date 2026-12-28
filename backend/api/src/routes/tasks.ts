@@ -43,7 +43,7 @@ const taskPatch = z.object({
   goal: z.string().max(200).optional(),
   load: z.enum(["light", "normal", "heavy"]).optional(),
   status: z.enum(["inbox", "open", "done"]).optional(),
-  /** その作業を始めると決めた時刻。通知と、取りかかっていなければ5分後の電話に使う。 */
+  /** その作業を始めると決めた時刻。通知と、取りかかっていなければ15分後の電話に使う。 */
   plannedAt: timestamp.nullable().optional(),
 });
 

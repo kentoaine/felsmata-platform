@@ -329,7 +329,7 @@ describe.sequential("金曜17時締切のレポートを相談して進める一
     const deviceId = crypto.randomUUID();
     await api.send("PUT", "/devices/voip", { token, deviceId }, 204);
     await api.send("PUT", "/devices/push", { token: "cd".repeat(32) }, 204);
-    const wait = 5 * 60_000;
+    const wait = 15 * 60_000;
     const rings = () => api.sent.filter(r => r.push === "voip");
     const scheduled = await api.sync(plan, deviceId);
     expect(scheduled).toEqual([first.at + wait, second.at + wait, last.at + wait]);

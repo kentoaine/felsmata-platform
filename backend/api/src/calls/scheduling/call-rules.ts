@@ -14,16 +14,16 @@ const CHECKIN_NEAR_ANCHOR_MS = 45 * MINUTE;
 const CHECKIN_SPACING_MS = 90 * MINUTE;
 const MAX_CHECKINS = 4;
 /** 合意した開始時刻から、取りかかっていなければ電話するまでの長さ。 */
-export const NUDGE_AFTER_MS = 5 * MINUTE;
+export const NUDGE_AFTER_MS = 15 * MINUTE;
 /** 合意した時刻のこれだけ前からの集中は、その合意どおりに始めたとみなす。 */
 export const NUDGE_EARLY_START_MS = 30 * MINUTE;
 /** 経験則による初期値。強さを上げても就寝・予定・着信間隔と1日3回の上限は守る。 */
 export const ringPolicy = {
   unansweredNoticeLimit: 3,
   intensity: {
-    proactive: { limit: 3, today: 5 * MINUTE, tight: 5 * MINUTE },
-    normal: { limit: 3, today: 5 * MINUTE, tight: 10 * MINUTE },
-    gentle: { limit: 1, today: 10 * MINUTE, tight: 10 * MINUTE },
+    proactive: { limit: 3, today: 15 * MINUTE, tight: 15 * MINUTE },
+    normal: { limit: 3, today: 15 * MINUTE, tight: 20 * MINUTE },
+    gentle: { limit: 1, today: 20 * MINUTE, tight: 20 * MINUTE },
   },
   spacing: 45 * MINUTE, eventBuffer: 5 * MINUTE, ringSpan: MINUTE, lowSlackDays: 1,
   eventLead: 30 * MINUTE, maxEventLead: HOUR, windDown: DEFAULT_PROFILE.windDownMinutes * MINUTE,

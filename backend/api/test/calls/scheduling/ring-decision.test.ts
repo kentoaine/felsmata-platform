@@ -291,7 +291,7 @@ describe("判断に使えない応答と送信中の変更", () => {
       await object.focusStarted(start + 59 * minute);
       return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
     });
-    await alarm(64);
+    await alarm(74);
     expect(apple).toHaveBeenCalledOnce();
     expect((await object.status()).last).toBeNull();
   });
@@ -299,7 +299,7 @@ describe("判断に使えない応答と送信中の変更", () => {
   it("旧端末の合意の電話を送り終えた後、同時刻の無音同期中に同じ予約を復活させない", async () => {
     const { object, alarm, apple, kinds } = await setup();
     await object.setRules(rules({ morningMinutes: 540 }));
-    const starts = [start + 30 * minute];
+    const starts = [start + 20 * minute];
     await object.setAgreed(starts);
     apple.mockImplementation(async (_, init) => {
       if (new Headers(init.headers).get("apns-push-type") === "background") await object.setAgreed(starts);
@@ -330,7 +330,7 @@ describe("判断に使えない応答と送信中の変更", () => {
         }
         return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
       });
-      const offset = kind === "nudge" ? 64 : 69;
+      const offset = kind === "nudge" ? 74 : 69;
       await alarm(offset);
       await alarm(offset + 1);
       if (change === "取り消し" || change === "着信停止") {
@@ -539,7 +539,7 @@ describe("判断に使えない応答と送信中の変更", () => {
     await object.setAgreed([morning]);
     await object.ringTest(60);
     await alarm();
-    await alarm(5);
+    await alarm(15);
     await alarm(80);
     expect(jev).not.toHaveBeenCalled();
     expect(kinds()).toEqual(["voip", "voip", "voip"]);

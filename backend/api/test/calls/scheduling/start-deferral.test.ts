@@ -5,7 +5,7 @@ import { apns, DAY, env, rules, scheduler, start, token } from "./ring-support";
 const at = (minutes: number) => start + minutes * 60_000;
 const iso = (minutes: number) => new Date(at(minutes)).toISOString();
 const actionId = crypto.randomUUID();
-const block = { actionId, taskId: crypto.randomUUID(), start: at(30), agreed: true };
+const block = { actionId, taskId: crypto.randomUUID(), start: at(20), agreed: true };
 const plan = { date: "2026-12-08", blocks: [block], outlooks: [] };
 const path = "/v1/calls/not-started";
 const pushTypes = (sends: ReturnType<typeof apns>) =>
@@ -36,7 +36,7 @@ async function setup(ringForCalls = true, detailed = true) {
 it.each([[true, true], [true, false], [false, true], [false, false]])(
   "電話 %s、詳細計画 %s で、休憩中の開始を再同期しても休憩の終わりに一度だけ届ける", async (ring, detailed) => {
     const { object, settings, post, wake } = await setup(ring, detailed);
-    vi.setSystemTime(at(30));
+    vi.setSystemTime(block.start);
     for (const until of ["2026-12-08T08:45:00+09:00", iso(45)]) {
       const response = await post({ until });
       expect(response.status).toBe(200);
@@ -116,14 +116,14 @@ it("別の行動の集中で待っていた声かけは、集中後の休憩が�
   const other = crypto.randomUUID();
   vi.setSystemTime(at(10));
   await object.focusStarted(at(10), other, 30);
-  expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(45) }]);
+  expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(55) }]);
   vi.setSystemTime(at(40));
-  expect((await post({ until: iso(55) })).status).toBe(200);
+  expect((await post({ until: iso(65) })).status).toBe(200);
   await object.focusEnded(at(10), other, at(40));
   const sends = apns(200);
-  await wake(45);
-  expect(sends).not.toHaveBeenCalled();
   await wake(55);
+  expect(sends).not.toHaveBeenCalled();
+  await wake(65);
   expect(sends).toHaveBeenCalledOnce();
 });
 
@@ -133,8 +133,8 @@ it("休憩で元の声かけを早めず、延長しても新たに合意した�
   expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(35) }]);
   expect((await post({ until: iso(55) })).status).toBe(200);
   expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(55) }]);
-  await object.setRules({ ...settings, ladder: { plan: { ...plan, blocks: [{ ...block, start: at(40) }] } } });
-  await object.setAgreed([at(40)]);
+  await object.setRules({ ...settings, ladder: { plan: { ...plan, blocks: [{ ...block, start: at(30) }] } } });
+  await object.setAgreed([at(30)]);
   expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(45) }]);
   const sends = apns(200);
   await wake(45);
@@ -174,19 +174,19 @@ it("休憩明けも配信の保留中は待ち、解除後に通知を一度だ�
   expect(pushTypes(sends)).toEqual(["alert"]);
 });
 
-it.each([["normal", 1, 45], ["gentle", 1, 60], ["normal", 3, 185]] as const)(
+it.each([["normal", 1, 45], ["gentle", 1, 70], ["normal", 3, 185]] as const)(
   "休憩明けにも電話の間隔と上限を守る。%s で先に %i 回応答し、%i 分後は通知", async (intensity, count, until) => {
     const { object, settings, post, wake } = await setup();
     const prior = Array.from({ length: count }, (_, i) => ({
       ...block, actionId: crypto.randomUUID(), taskId: crypto.randomUUID(), start: at(i * 60),
     }));
-    const blocks = [...prior, { ...block, start: at(until - 12) }];
+    const blocks = [...prior, { ...block, start: at(until - 22) }];
     await object.setRules({ ...settings, ladder: { intensity, plan: { ...plan, blocks } } });
     await object.setAgreed(blocks.map(row => row.start));
     expect((await post({ until: iso(until) })).status).toBe(200);
     const sends = apns(200);
     for (let i = 0; i < count; i++) {
-      await wake(i * 60 + (intensity === "gentle" ? 10 : 5));
+      await wake(i * 60 + (intensity === "gentle" ? 20 : 15));
       await object.answered("nudge");
     }
     await wake(until);

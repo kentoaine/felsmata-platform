@@ -26,7 +26,7 @@ describe("同じ場所での電話の応答", () => {
       await object.setDevice(token, "production", "push");
       const first = start + minute;
       const when = first + gap * minute;
-      const block = { actionId: crypto.randomUUID(), taskId: crypto.randomUUID(), start: when - 5 * minute, agreed: true };
+      const block = { actionId: crypto.randomUUID(), taskId: crypto.randomUUID(), start: when - 15 * minute, agreed: true };
       const place = state === "場所なし" ? undefined : { ...home, observedAt: iso(state === "1時間超" ? start - 60 * minute : start) };
       await object.setRules({
         ...rules({ aiConsent: state !== "同意なし", place }),

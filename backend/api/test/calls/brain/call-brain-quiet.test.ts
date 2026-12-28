@@ -203,7 +203,7 @@ it.each(["本人が電話を再開したら", "計画日が替わったら"])("�
   expect(await response.json()).not.toHaveProperty("quietPlanDate");
 });
 
-it.each([["電話せんといて", "alert"], ["はい", "voip"]])("8:25 の電話で「%s」と返した日の 10:05、13:05、21:00 の声かけ", async (reply, mode) => {
+it.each([["電話せんといて", "alert"], ["はい", "voip"]])("8:25 の電話で「%s」と返した日の 10:15、13:15、21:00 の声かけ", async (reply, mode) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const at = (offset: number) => start + offset * 60_000;
   const { object, alarmAt } = await schedulerWithQuestion(await env("QUIET"));
@@ -239,7 +239,7 @@ it.each([["電話せんといて", "alert"], ["はい", "voip"]])("8:25 の電�
   vi.setSystemTime(at(28));
   expect((await finish("本人: " + reply, object)).status).toBe(200);
   await advance(840);
-  expect(sent.slice(1)).toEqual([[125, mode], [305, mode], [780, mode]]);
+  expect(sent.slice(1)).toEqual([[135, mode], [315, mode], [780, mode]]);
 });
 
 it.each(["電話はもういいかな？", "コールはちょっと…"])("静音かどうか迷う「%s」は一度確認する", async line => {
