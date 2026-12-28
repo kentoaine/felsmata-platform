@@ -78,8 +78,8 @@ struct APIClient: Sendable {
         _ = try await perform(method, path, body: try Self.encoder.encode(body))
     }
 
-    func delete(_ path: String) async throws {
-        _ = try await perform("DELETE", path, body: nil)
+    func delete(_ path: String, timeout: TimeInterval = 30) async throws {
+        _ = try await perform("DELETE", path, body: nil, timeout: timeout)
     }
 
     func audio<Body: Encodable>(_ path: String, _ body: Body) async throws -> Data {

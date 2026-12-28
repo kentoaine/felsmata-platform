@@ -4,18 +4,31 @@ import Testing
 
 private actor DeclineServer {
     private let sample: SampleServer
+    private struct Decline: Decodable { let actionId: UUID; let until: String? }
+
     private(set) var declined: [UUID] = []
+    private(set) var limits: [String?] = []
+    /// 届いた順の「止める」と「戻す」。
+    private(set) var order: [String] = []
     private var status = 200
+    private var pause: Duration?
 
     init(_ sample: SampleServer) { self.sample = sample }
 
     func answer(with status: Int) { self.status = status }
+    func delayDeclines(by pause: Duration) { self.pause = pause }
 
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard let url = request.url, url.path == "/v1/calls/not-started" else { return try await sample.respond(to: request) }
-        let body = try JSONDecoder().decode([String: UUID].self, from: request.httpBody ?? Data())
-        #expect(Set(body.keys) == ["actionId"])
-        declined += body.values
+        guard let url = request.url, url.path.hasPrefix("/v1/calls/not-started") else { return try await sample.respond(to: request) }
+        if request.httpMethod == "DELETE" {
+            order.append("戻す \(url.lastPathComponent)")
+        } else {
+            if let pause { try await Task.sleep(for: pause) }
+            let body = try JSONDecoder().decode(Decline.self, from: request.httpBody ?? Data())
+            declined.append(body.actionId)
+            limits.append(body.until)
+            order.append("止める \(body.actionId.uuidString.lowercased())")
+        }
         let reply = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
         return (Data(#"{"next":"keep"}"#.utf8), reply)
     }
@@ -65,8 +78,47 @@ struct WithdrawnStartTests {
         await day.store.pauseForToday(start.taskID, paused: true)
         #expect(day.store.replies.pausedTaskIDs(at: day.now) == [start.taskID])
         #expect(await day.server.declined == [start.nodeID])
+        #expect(await day.server.limits == [nil])
         await day.store.pauseForToday(start.taskID, paused: false)
-        #expect(await day.server.declined == [start.nodeID])
+        let action = start.nodeID.uuidString.lowercased()
+        #expect(await day.server.order == ["止める \(action)", "戻す \(action)"])
+    }
+
+    @Test func returningToTodayWaitsForTheWithdrawalStillOnItsWay() async throws {
+        let day = try await day()
+        let start = day.agree(0, in: -2)
+        await day.server.delayDeclines(by: .milliseconds(300))
+        async let stopped = day.store.withdrawAgreedStart(of: start.taskID, at: day.now)
+        await Task.yield()
+        #expect(await day.store.restoreAgreedStart(of: start.taskID, at: day.now) == nil)
+        #expect(await stopped == nil)
+        let action = start.nodeID.uuidString.lowercased()
+        #expect(await day.server.order == ["止める \(action)", "戻す \(action)"])
+    }
+
+    @Test func theSameStartIsReturnedAfterTheAppRestartsOrThePlanChanges() async throws {
+        let day = try await day()
+        let start = day.agree(0, in: -2)
+        _ = await day.store.withdrawAgreedStart(of: start.taskID, at: day.now)
+        let saved = try JSONEncoder().encode(day.store.replies.today)
+        #expect(try JSONDecoder().decode(DayReplies.Today.self, from: saved) == day.store.replies.today)
+        day.store.tasks[0].plannedAt = nil
+        day.store.plan = nil
+        _ = await day.store.restoreAgreedStart(of: start.taskID, at: day.now)
+        #expect(await day.server.order.last == "戻す \(start.nodeID.uuidString.lowercased())")
+        #expect(day.store.replies.withdrawnStart(of: start.taskID, at: day.now.addingTimeInterval(86_400)) == nil)
+    }
+
+    @Test(arguments: [(404, false), (500, true)])
+    func aFailedReturnIsShownWithTheNewPlan(status: Int, warns: Bool) async throws {
+        let day = try await day()
+        let start = day.agree(0, in: -2)
+        await day.store.pauseForToday(start.taskID, paused: true)
+        await day.server.answer(with: status)
+        await day.store.pauseForToday(start.taskID, paused: false)
+        let note = try #require(day.store.replies.note)
+        #expect(note.hasSuffix("元に戻したことを送れませんでした。通知が届かないことがあります。") == warns)
+        #expect(day.store.replies.pausedTaskIDs(at: day.now).isEmpty)
     }
 
     @Test func stoppingATaskWithoutAnAgreedStartStaysOnThePhone() async throws {
@@ -74,7 +126,8 @@ struct WithdrawnStartTests {
         let start = day.agree(0, in: nil)
         await day.store.pauseForToday(start.taskID, paused: true)
         #expect(day.store.replies.pausedTaskIDs(at: day.now) == [start.taskID])
-        #expect(await day.server.declined.isEmpty)
+        await day.store.pauseForToday(start.taskID, paused: false)
+        #expect(await day.server.order.isEmpty)
     }
 
     @Test(arguments: [(404, false), (500, true)])
@@ -89,14 +142,25 @@ struct WithdrawnStartTests {
     }
 
     @Test(arguments: [true, false])
-    func aRestWithdrawsTheStartsWhosePromptWouldInterruptIt(calls: Bool) async throws {
+    func aRestHoldsTheStartsWhosePromptWouldInterruptItUntilItEnds(calls: Bool) async throws {
         let day = try await day(calls: calls)
         let interrupted = day.agree(0, in: 8)
         _ = day.agree(1, in: 12)
         _ = day.agree(2, in: -30)
         await day.store.feel(.tired(at: day.now))
-        #expect(day.store.replies.restUntil(at: day.now) == day.now.addingTimeInterval(15 * 60))
+        let end = day.now.addingTimeInterval(15 * 60)
+        #expect(day.store.replies.restUntil(at: day.now) == end)
         #expect(await day.server.declined == [interrupted.nodeID])
+        let limit = try #require(await day.server.limits.first ?? nil)
+        #expect(limit.hasSuffix("Z") && Timestamp.parse(limit) == Timestamp.parse(Timestamp.format(end)))
+    }
+
+    /// 控えめのときの声かけは、合意した開始の 10 分後に来る。
+    @Test func aRestAlsoHoldsAStartWhosePromptComesLate() async throws {
+        let day = try await day(calls: true)
+        let late = day.agree(0, in: -7)
+        await day.store.feel(.tired(at: day.now))
+        #expect(await day.server.declined == [late.nodeID])
     }
 
     @Test func feelingBetterWithdrawsNothing() async throws {
@@ -119,6 +183,8 @@ struct WithdrawnStartTests {
         await day.store.handleFocus(.takeBreak, at: ended.addingTimeInterval(10))?.value
         #expect(day.store.focusTracker.session?.phase == .resting)
         #expect(await day.server.declined == [waited.nodeID])
+        let end = try #require(day.store.focusTracker.session?.restUntil)
+        #expect(await day.server.limits == [Timestamp.format(end)])
         day.store.handleFocus(.stop, at: ended.addingTimeInterval(20))
         await day.store.focusTracker.flush()?.value
     }

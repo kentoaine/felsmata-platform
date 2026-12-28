@@ -66,7 +66,7 @@ extension Store {
             if database.owner != nil { FocusReminders.withdraw(taskID, actions: task.actions.map(\.id)) }
         }
         replies.note = nil
-        async let unsent = paused ? withdrawAgreedStart(of: taskID, at: now) : nil
+        async let unsent = paused ? withdrawAgreedStart(of: taskID, at: now) : restoreAgreedStart(of: taskID, at: now)
         let accepted = await replan(holding: card, now: now)
         let failure = await unsent
         guard Timestamp.planDay(sources.now()) == Timestamp.planDay(now) else { return nil }

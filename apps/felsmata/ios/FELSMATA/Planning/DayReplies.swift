@@ -26,6 +26,8 @@ final class DayReplies {
         var day = ""
         var declined: [Declined] = []
         var pausedTasks: Set<UUID>?
+        /// 「今日はここまで」で声かけを止めた、タスクごとの行動。
+        var withdrawnStarts: [UUID: UUID]?
         var deferredTeamOffers: Set<UUID>?
         var askedAboutStarts: Set<UUID>?
         var lighterUntil: Date?
@@ -51,6 +53,7 @@ final class DayReplies {
     var answering: String?
     var answerFailed = false
     @ObservationIgnored var sending: Task<Void, Never>?
+    @ObservationIgnored var withdrawing: Task<String?, Never>?
     private let key: String?
     private let defaults: UserDefaults
 
@@ -137,6 +140,16 @@ final class DayReplies {
         if paused { ids.insert(taskID) } else { ids.remove(taskID) }
         today.pausedTasks = ids.isEmpty ? nil : ids
         save()
+    }
+
+    func setWithdrawnStart(_ actionID: UUID, of taskID: UUID, at now: Date) {
+        enter(now)
+        today.withdrawnStarts = (today.withdrawnStarts ?? [:]).merging([taskID: actionID]) { $1 }
+        save()
+    }
+
+    func withdrawnStart(of taskID: UUID, at now: Date) -> UUID? {
+        today.day == Timestamp.planDay(now) ? today.withdrawnStarts?[taskID] : nil
     }
 
     func exclusions(for tasks: [TaskItem], at now: Date) -> [Declined] {

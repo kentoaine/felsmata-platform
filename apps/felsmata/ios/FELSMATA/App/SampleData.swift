@@ -260,6 +260,8 @@ actor SampleServer {
             return try reply(["calls": [String]()])
         case ("POST", "calls", 3) where parts.last == "not-started":
             return try reply(["next": SampleCalls.next(for: body)])
+        case ("DELETE", "calls", 4) where parts[2] == "not-started":
+            return try reply([String: String](), status: 204)
         case ("GET", "calls", 3) where parts.last == "pending":
             return try reply(PendingReviewsResponse(calls: [review].compactMap { $0 }))
         case ("POST", "calls", 4) where parts.last == "apply":
