@@ -77,7 +77,7 @@ struct TaskStartHint: View {
     let start: Date
 
     var body: some View {
-        let reminder = start.addingTimeInterval(5 * 60)
+        let reminder = start.addingTimeInterval(NotStarted.promptDelay.lowerBound)
         let time = TaskMapping.dueText(reminder, now: .now, includingTime: true)
         Label("始めていなければ\(time)ごろに電話が来ることがあります", systemImage: "phone")
             .font(.caption)

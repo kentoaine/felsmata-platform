@@ -45,7 +45,7 @@ struct NotStarted: Encodable, Equatable {
     }
 
     /// 合意した開始の時刻から、サーバーが声をかけるまでの長さ。ふつうは短い方、控えめは長い方。
-    static let promptDelay: ClosedRange<TimeInterval> = 5 * 60 ... 10 * 60
+    static let promptDelay: ClosedRange<TimeInterval> = 15 * 60 ... 20 * 60
 
     let actionId: UUID
     var reason: Reason?

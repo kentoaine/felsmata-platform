@@ -156,8 +156,8 @@ struct WithdrawnStartTests {
     @Test(arguments: [true, false])
     func aRestHoldsTheStartsWhosePromptWouldInterruptItUntilItEnds(calls: Bool) async throws {
         let day = try await day(calls: calls)
-        let interrupted = day.agree(0, in: 8)
-        _ = day.agree(1, in: 12)
+        let interrupted = day.agree(0, in: -8)
+        _ = day.agree(1, in: 2)
         _ = day.agree(2, in: -30)
         await day.store.feel(.tired(at: day.now))
         let end = day.now.addingTimeInterval(15 * 60)
@@ -167,10 +167,10 @@ struct WithdrawnStartTests {
         #expect(limit.hasSuffix("Z") && Timestamp.parse(limit) == Timestamp.parse(Timestamp.format(end)))
     }
 
-    /// 控えめのときの声かけは、合意した開始の 10 分後に来る。
+    /// 控えめのときの声かけは、合意した開始の 20 分後に来る。
     @Test func aRestAlsoHoldsAStartWhosePromptComesLate() async throws {
         let day = try await day(calls: true)
-        let late = day.agree(0, in: -7)
+        let late = day.agree(0, in: -17)
         await day.store.feel(.tired(at: day.now))
         #expect(await day.server.declined == [late.nodeID])
     }
