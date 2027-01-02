@@ -40,12 +40,12 @@ enum ReviewGroup: String, CaseIterable {
 struct ReviewItem: Identifiable, Equatable {
     let id: UUID
     let group: ReviewGroup
-    let title: String
+    var title: String
     let note: String
     /// 「進め方」の変更。持つ項目は記憶とは分けて出し、端末の記憶には入れない。
     let weight: WeightChangeDTO?
     let callRule: CallPreference?
-    let localBlock: LifeBlock?
+    var localBlock: LifeBlock?
     let isRest: Bool
     private(set) var plannedStart: Date?
     let memoryChange: MemoryChangeDTO?
@@ -269,6 +269,7 @@ struct CallProgressPause: Equatable {
 
 extension Store {
     func reviewItems(_ rows: [CallItemDTO], for call: CallDTO?) -> [ReviewItem] {
+        let rows = CallRemember.enabled ? CallRemember.rows(rows, callID: call?.id).filter { $0.accepted == nil } : rows
         let unique = rows.count { $0.detail.actionProgress != nil } == 1
         return rows.compactMap { row in
             guard row.detail.candidateId == nil || row.callId == call?.id else { return nil }
