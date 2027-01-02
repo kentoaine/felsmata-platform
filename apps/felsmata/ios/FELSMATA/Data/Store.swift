@@ -99,8 +99,8 @@ final class Store {
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live,
-         morningTimeline: MorningTimelineModel = MorningTimelineModel()) {
-        self.morningTimeline = morningTimeline
+         morningTimeline: MorningTimelineModel? = nil) {
+        self.morningTimeline = morningTimeline ?? MorningTimelineModel()
         self.api = api
         callPrompts = CallPrompts(owner: database.owner)
         focusTracker = FocusTracker(api: api, owner: database.owner)
