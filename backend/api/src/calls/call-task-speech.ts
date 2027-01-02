@@ -10,6 +10,8 @@ interface Decision {
   cancelled: boolean;
   startAt?: number | null;
   dueAt?: number | null;
+  /** 同名の新規タスクが複数あるときだけ、メモごとに照合する締切。 */
+  deadlines: Set<number>;
   last?: Field;
 }
 
@@ -86,14 +88,20 @@ function alternatives(text: string, moments: RegExpExecArray[]) {
 function rejectTime(task: Decision, field: Field | undefined, reference: RegExpExecArray | undefined, today: string, zone: string) {
   const date = reference?.[1] && dateFor(reference[1], today);
   const clock = reference?.[2] ?? reference?.[3];
+  const rejected = (at: number) => {
+    const previous = localDate(at, zone);
+    return (!date || previous === date) && (!clock || clockOn(previous, clock, zone) === at);
+  };
   let day: string | undefined;
   for (const key of fields) {
+    if ((field && key !== field) || (!field && !reference && task.last !== key)) continue;
+    if (key === "dueAt") {
+      for (const at of task.deadlines) if (rejected(at)) task.deadlines.delete(at);
+    }
     const at = task[key];
-    if (at == null || (field && key !== field) || (!field && !reference && task.last !== key)) continue;
-    const previous = localDate(at, zone);
-    if ((date && previous !== date) || (clock && clockOn(previous, clock, zone) !== at)) continue;
+    if (at == null || !rejected(at)) continue;
     task[key] = null;
-    day = previous;
+    day = localDate(at, zone);
   }
   return day;
 }
@@ -116,7 +124,7 @@ function otherSubject(text: string, first: RegExpExecArray | undefined) {
 
 export function taskSpeech(replies: string[], titles: string[], today: string, zone: string) {
   const names = [...new Set(titles.map(compact).filter(Boolean))];
-  const decisions = new Map<string, Decision>(names.map(name => [name, { cancelled: false }]));
+  const decisions = new Map<string, Decision>(names.map(name => [name, { cancelled: false, deadlines: new Set() }]));
   let current = names.length === 1 ? names[0] : undefined;
   const pending = new Set<string>();
   for (const reply of replies) {
@@ -170,11 +178,15 @@ export function taskSpeech(replies: string[], titles: string[], today: string, z
         if (!role) continue;
         const previous = task[role];
         if (!day && corrected && previous) day = localDate(previous, zone);
-        if (corrected) task[role] = null;
+        if (corrected) {
+          task[role] = null;
+          if (role === "dueAt") task.deadlines.clear();
+        }
         if (!day || !z.iso.date().safeParse(day).success) continue;
         if (!hour && (role !== "dueAt" || /^(?:の)?(?:午前|午後|朝|昼|夕|夜|時)/u.test(after))) continue;
         const at = hour ? clockOn(day, hour, zone) : atLocal(day, endOfDay, zone);
         if (at === undefined) continue;
+        if (role === "dueAt") task.deadlines.add(at);
         task[role] = !corrected && previous != null && previous !== at ? null : at;
         task.last = role;
         pending.clear();

@@ -738,7 +738,89 @@ describe("AI が背景として口にしたこと", () => {
   });
 });
 
+describe.each([false, true])("同じ題名の通話メモ（文字起こしあり = %s）", withTranscript => {
+  const title = "図版を作る";
+  const dueAt = "2026-12-15T09:00:00.000Z";
+  const correction = "本人: 図版を作る。締切は12月14日。やっぱり締切は12月15日18時";
+  const deadlines = [{ group: "task", title, dueAt: "2026-12-14" }, { group: "task", title, dueAt: "2026-12-15 18:00" }];
+
+  async function review(noted: object[], speech: string, openTasks: FakeOptions["openTasks"] = [], item?: object) {
+    if (!item) vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const model = item ? Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items: [item] }) } }] })
+      : new Response(null, { status: 429 });
+    stubUpstreams({ model });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks });
+    const response = await finish(db, { noted, transcript: withTranscript ? speech : "" });
+    expect(response.status).toBe(200);
+    const { items, degraded } = z.object({ items: callItemRow.array(), degraded: z.boolean().default(false) }).parse(await response.json());
+    expect(degraded).toBe(!item);
+    return { items, db, sent };
+  }
+
+  it.each(["訂正", "訂正後の再送"])("言い直した締切を残し、同じ締切の再送で行を増やさない（%s）", async mode => {
+    const noted = mode === "訂正" ? deadlines : [...deadlines, { group: "task", title, dueAt }];
+    const { items } = await review(noted, correction);
+    expect(items.map(row => row.detail.dueAt)).toEqual(withTranscript ? [dueAt] : ["2026-12-14T14:59:00.000Z", dueAt]);
+  });
+
+  it("開始と後から伝えた締切を同じ作業に残す", async () => {
+    const { items } = await review([
+      { group: "task", title, startAt: "2026-12-12 18:00" }, { group: "task", title, dueAt: "2026-12-15" },
+    ], "本人: 図版を作る。12月12日18時から始める。締切は12月15日");
+    expect(items).toMatchObject([{ item_group: "task", title,
+      detail: { startAt: "2026-12-12T09:00:00.000Z", dueAt: "2026-12-15T14:59:00.000Z" } }]);
+  });
+
+  it("同名の月次報告書をそれぞれの締切で残す", async () => {
+    const report = "月次報告書を提出する";
+    const { items } = await review(["2026-12-31", "2027-01-31"].map(date => ({ group: "task", title: report, dueAt: date })),
+      "本人: 月次報告書を提出する。締切は12月31日。\n本人: 月次報告書を提出する。締切は1月31日");
+    expect(items).toMatchObject(["2026-12-31", "2027-01-31"].map(date =>
+      ({ item_group: "task", title: report, detail: { dueAt: date + "T14:59:00.000Z" } })));
+  });
+
+  it.each(["plan", "task"])("既存の作業の締切を1件の変更として承認できる（%s）", async group => {
+    const task = openTask(title);
+    const { items, db, sent } = await review(deadlines.map(note => ({ ...note, group })), correction, [task]);
+    expect(items).toMatchObject([{ item_group: "plan", title, detail: { taskId: task.id, taskTitle: title, dueAt } }]);
+    const applied = await postCall(db, "apply", { acceptedIds: items.map(row => row.id) });
+    expect(applied.status).toBe(200);
+    expect(await applied.json()).toMatchObject({ applied: 1 });
+    expect(applyCalls(sent)).toMatchObject([{ p_tasks: [], p_plans: [{ task_id: task.id, due_at: dueAt }] }]);
+  });
+
+  it("番号の付かなかった古いメモで抽出済みの締切を上書きしない", async () => {
+    const { items } = await review(deadlines, correction, [], { ...extracted.items[0], title, notedIndex: 1, dueAt });
+    expect(items).toMatchObject([{ title, detail: { dueAt } }]);
+  });
+
+  it.each(["新規", "既存", "古いメモのみ"])("番号の付かなかった古いメモで抽出済みの開始を上書きしない（%s）", async mode => {
+    const task = mode === "既存" ? openTask(title) : undefined;
+    const startAt = "2026-12-12T14:00:00+09:00";
+    const group = task ? "plan" : "task";
+    const noted = [{ group, title, startAt: "2026-12-12 10:00" }];
+    if (mode !== "古いメモのみ") noted.push({ group, title, startAt });
+    const { items } = await review(noted, "本人: 図版を作る。12月12日10時から。いや、14時から始める", task ? [task] : [],
+      { ...extracted.items[0], group, title, taskId: task?.id ?? null, notedIndex: noted.length === 1 ? null : 1, startAt });
+    expect(items).toMatchObject([{ title, detail: { taskId: task?.id ?? null, startAt } }]);
+  });
+});
+
 describe("通話の終了処理", () => {
+  it.each([
+    ["図版を作る。締切は12月14日。やっぱり12月15日18時", "2026-12-15T18:00:00+09:00"],
+    ["図版を作る。締切は12月14日。締切は12月15日。12月14日の締切は取り消して", "2026-12-15T14:59:00.000Z"],
+    ["図版を作る。締切は12月14日か12月15日", null],
+    ["図版を作る。締切は12月14日。締切は12月15日。締切は未定", null],
+  ])("日付だけのメモが複数あるとき、本人が最後に確定した締切だけを残す %#", async (speech, dueAt) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubUpstreams({ model: new Response(null, { status: 429 }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const noted = ["2026-12-14", "2026-12-15"].map(date => ({ group: "task", title: "図版を作る", dueAt: date }));
+    const response = await finish(db, { noted, transcript: "本人: " + speech });
+    expect(await response.json()).toMatchObject({ degraded: true, items: [{ title: "図版を作る", detail: { dueAt } }] });
+  });
+
   it.each(["今は話せない", "いや、やっぱり", "やっぱりやめる", "今のは取り消して", "…", ""])("中断・沈黙だけの通話は抽出やメモの登録をせず閉じる %#", async speech => {
     const asked = stubUpstreams();
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
