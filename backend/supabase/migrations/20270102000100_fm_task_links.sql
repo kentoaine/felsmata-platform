@@ -59,8 +59,8 @@ revoke all on public.fm_current_task_links from public, anon, authenticated;
 grant select on public.fm_current_task_links to authenticated;
 
 -- 同値辺は開始同士・終了同士を双方向に移動できる。縮約後の閉路には必ず有向辺がある。
--- 新しい辺の両端からだけ探索し、同値辺だけの往復は循環と数えない。
-create function fm_private.task_link_cycle(p_user uuid, p_id uuid) returns boolean
+-- 追加した辺または編集した木を通る辺を起点にし、同値辺だけの往復は循環と数えない。
+create function fm_private.task_link_cycle(p_user uuid, p_id uuid, p_task uuid default null) returns boolean
 language sql stable set search_path = '' as $$
   with recursive links as (
     select id, kind, from_task, to_task,
@@ -91,13 +91,13 @@ language sql stable set search_path = '' as $$
       cross join lateral (values (a,b),(b,a)) pairs(x,y) cross join (values ('s'),('f')) phases(phase)
       where kind = 'same'
   ), walk (root, pos, directed) as (
-    select phase || a, phase || a, false from links cross join (values ('s'),('f')) phases(phase) where id = p_id
+    select phase || a, phase || a, false from links cross join (values ('s'),('f')) phases(phase) where id = p_id or from_task = p_task or to_task = p_task
     union
     select w.root, e.dst, w.directed or e.directed from walk w join edges e on e.src = w.pos
   )
   select exists (select from walk where root = pos and directed)
 $$;
-revoke all on function fm_private.task_link_cycle(uuid, uuid) from public, anon, authenticated;
+revoke all on function fm_private.task_link_cycle(uuid, uuid, uuid) from public, anon, authenticated;
 
 -- 本人がこの操作で両端それぞれに明言した項目だけを記録する。題名や推定値は受け付けない。
 create function fm_private.valid_link_claim(claim jsonb, is_node boolean) returns boolean

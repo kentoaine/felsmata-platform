@@ -46,7 +46,7 @@ interface Options {
   weights?: { kind: string; phase_key: string; source: string; skip: boolean; multiplier: number; updated_at: string }[];
   answer?: object;
   beforePlan?: (task: TaskWithTree) => void;
-  failPlan?: "network" | "database" | "read";
+  failPlan?: "network" | "database" | "read" | "link_cycle";
   failFirstAction?: boolean;
   context?: {
     consent?: boolean;
@@ -139,6 +139,7 @@ export function setup(options: Options = {}) {
         && (!searchParams.has("skip") || row.skip) && (!filter("source") || row.source === filter("source"))));
     }
     if (table === "rpc/fm_save_task_tree" || table === "rpc/fm_edit_task_node") {
+      if (options.failPlan === "link_cycle") return Promise.resolve(Response.json({ code: "FML01" }, { status: 400 }));
       const { p_task_id } = z.object({ p_task_id: z.uuid() }).parse(body);
       const task = rows.find(row => row.id === p_task_id);
       if (table === "rpc/fm_edit_task_node") {

@@ -84,7 +84,7 @@ begin
   assert not exists (select from public.fm_tasks where status = 'done');
 end $$;
 insert into public.fm_tasks (id,title)
-  select md5('link-' || i)::uuid, '架空のタスク' from generate_series(10,24) i;
+  select md5('link-' || i)::uuid, '架空のタスク' from generate_series(10,31) i;
 
 -- 木の版が変わっても、タスク全体の完了と一工程の完了を区別する。
 do $$
@@ -179,9 +179,93 @@ begin
   assert pg_temp.link(41,22,23,'before') = 'confirmed';
 end $$;
 
+-- 移動後の通し番号で「一 → 別の木 → 二」を検査し、循環する操作だけを戻す。
+do $$
+declare
+  task uuid := md5('link-25')::uuid;
+  steps uuid[];
+  stamp timestamptz;
+begin
+  perform public.fm_replace_task_tree(task, '[
+    {"key":"a","title":"一","is_action":true},
+    {"key":"b","title":"二","is_action":true},
+    {"key":"c","title":"三","is_action":true}]');
+  select array_agg(id order by position) into steps from public.fm_task_steps where task_id = task;
+  select updated_at into stamp from public.fm_tasks where id = task;
+  assert pg_temp.link(50,25,26,'before',src => steps[1]) = 'confirmed';
+  assert pg_temp.link(51,26,25,'before',dst => steps[2]) = 'confirmed';
+  begin
+    perform public.fm_edit_task_node(task,steps[2],stamp,'{"position":0}');
+    raise exception '循環する並べ替えが保存された';
+  exception when sqlstate 'FML01' then null;
+  end;
+  assert (select array_agg(id order by position) from public.fm_task_steps where task_id = task) = steps;
+  assert public.fm_edit_task_node(task,steps[3],stamp,'{"position":1}');
+  assert (select array_agg(id order by position) from public.fm_task_steps where task_id = task)
+    = array[steps[1],steps[3],steps[2]];
+end $$;
+
+-- 先行工程 → 目標 → 別の木 → 先行工程。新しい子は明示順・既定順のどちらでも検査する。
+do $$
+declare
+  task uuid := md5('link-27')::uuid;
+  goal uuid;
+  earlier uuid;
+  stamp timestamptz;
+begin
+  perform public.fm_replace_task_tree(task, '[
+    {"key":"a","title":"先行","is_action":true,"after":[]},
+    {"key":"g","title":"目標","is_action":false,"done_criteria":"提出済み"},
+    {"key":"b","title":"原稿","parent_key":"g","is_action":true,"after":[]}]');
+  select id into strict goal from public.fm_task_nodes where task_id = task and not is_action;
+  select id into strict earlier from public.fm_task_nodes where task_id = task and title = '先行';
+  select updated_at into stamp from public.fm_tasks where id = task;
+  assert pg_temp.link(52,27,28,'before',src => goal) = 'confirmed';
+  assert pg_temp.link(53,28,27,'before',dst => earlier) = 'confirmed';
+  begin
+    perform public.fm_replace_task_tree(task,jsonb_build_array(jsonb_build_object(
+      'key','x','title','差替え','is_action',true,'parent_id',goal,'after',jsonb_build_array(earlier))));
+    raise exception '循環する再分解が保存された';
+  exception when sqlstate 'FML01' then null;
+  end;
+  begin
+    perform public.fm_edit_task_node(task,null,stamp,jsonb_build_object('parent_id',goal,'title','追加','is_action',true));
+    raise exception '循環する本人の追加が保存された';
+  exception when sqlstate 'FML01' then null;
+  end;
+  assert (select count(*) from public.fm_task_nodes where task_id = task and archived_at is null) = 3;
+  assert exists (select from public.fm_task_nodes where task_id = task and title = '原稿');
+  assert (select updated_at from public.fm_tasks where id = task) = stamp;
+end $$;
+
+-- 本人の明言の競合中に再分解しても、競合解除時の再評価に必要な元の ID が残る。
+do $$
+declare
+  task uuid := md5('link-29')::uuid;
+  a uuid;
+  b uuid;
+  c uuid;
+  claim jsonb := '{"occurrence":"1","outcomeId":"report","acceptance":"sent","scope":"cover"}';
+  proof jsonb := jsonb_build_object('source','owner','from',claim,'to',claim);
+begin
+  for i in 29..31 loop
+    perform public.fm_replace_task_tree(md5('link-' || i)::uuid, '[{"key":"x","title":"表紙","is_action":true}]');
+  end loop;
+  select id into strict a from public.fm_task_nodes where task_id = task;
+  select id into strict b from public.fm_task_nodes where task_id = md5('link-30')::uuid;
+  select id into strict c from public.fm_task_nodes where task_id = md5('link-31')::uuid;
+  assert pg_temp.link(54,29,30,'same',proof,a,b) = 'confirmed';
+  assert pg_temp.link(55,30,31,'same',replace(proof::text,'report','other')::jsonb,b,c) = 'candidate';
+  assert not exists (select from public.fm_current_task_links where from_node = a);
+  perform public.fm_replace_task_tree(task,'[{"key":"y","title":"目次","is_action":true}]');
+  assert public.fm_remove_task_link(md5('op-55')::uuid);
+  assert exists (select from public.fm_current_task_links where from_node = a and to_node = b and state = 'confirmed');
+end $$;
+
 select set_config('request.jwt.claim.sub', md5('links-b')::uuid::text, true);
 do $$ begin
   assert not exists (select id from public.fm_task_links);
+  assert not exists (select from public.fm_protected_link_nodes);
   assert not public.fm_remove_task_link(md5('op-7')::uuid);
 end $$;
 rollback;

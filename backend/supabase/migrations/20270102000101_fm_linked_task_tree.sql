@@ -2,14 +2,23 @@ begin;
 set local lock_timeout = '2s';
 set local statement_timeout = '10s';
 
--- 再分解で残す端点と、その木の先行・後続の工程を取得する。祖先は既存の木の処理で残す。
+-- 本人の明言が競合し、同一対応を一時的に候補へ戻した間も、再評価に必要な端点を守る。
+-- 候補の根拠や関係を公開せず、本人に保護対象の ID だけを返す。
+create function fm_private.protected_link_endpoints() returns table(task_id uuid, id uuid)
+language sql stable security definer set search_path = '' as $$
+  select distinct e.task, e.node from public.fm_task_links l
+    cross join lateral (values (l.live_from,l.from_node),(l.live_to,l.to_node)) e(task,node)
+  where l.user_id = (select auth.uid()) and l.expired_at is null and e.task is not null and e.node is not null
+    and (l.state in ('confirmed','unknown') or (l.state = 'candidate' and l.kind = 'same'
+      and l.evidence->>'source' = 'owner' and not l.from_missing and not l.to_missing))
+$$;
+revoke all on function fm_private.protected_link_endpoints() from public, anon, authenticated;
+grant execute on function fm_private.protected_link_endpoints() to authenticated;
+
+-- 先行・後続の工程も残す。祖先は既存の木の処理で残す。
 create view public.fm_protected_link_nodes with (security_invoker = true) as
-with recursive endpoints(task_id,id) as (
-  select from_task,from_node from public.fm_task_links where not from_missing and from_node is not null
-  union
-  select to_task,to_node from public.fm_task_links where not to_missing and to_node is not null
-), linked(task_id,id) as (
-  select task_id,id from endpoints
+with recursive linked(task_id,id) as (
+  select task_id,id from fm_private.protected_link_endpoints()
   union
   select n.task_id,n.id from linked l
     join public.fm_task_nodes a on a.task_id = l.task_id and a.id = l.id
@@ -20,24 +29,33 @@ select task_id,id from linked;
 revoke all on public.fm_protected_link_nodes from public, anon, authenticated;
 grant select on public.fm_protected_link_nodes to authenticated;
 
--- 木の中で既存の参照を動かした場合にも、別の木を経由する循環を防ぐ。
+-- fm_insert_task_nodes / fm_update_task_nodes が旧工程表へ新しい順番を反映した後、
+-- 一括で動いた兄弟の数によらず、変更した木ごとに一度だけ検査する。
 create function fm_private.guard_linked_dependencies() returns trigger
 language plpgsql security definer set search_path = '' as $$
+declare
+  tree record;
 begin
-  if not exists (select from public.fm_task_links where user_id = new.user_id and state = 'confirmed'
-    and expired_at is null and (from_task = new.task_id or to_task = new.task_id)) then return null; end if;
-  perform pg_advisory_xact_lock(hashtextextended('fm_task_links:' || new.user_id, 0));
-  if exists (select from public.fm_task_links where user_id = new.user_id and state = 'confirmed'
-    and expired_at is null and (from_task = new.task_id or to_task = new.task_id)
-    and fm_private.task_link_cycle(new.user_id, id)) then
-    raise check_violation using message = 'task link cycle';
+  if tg_op = 'UPDATE' then
+    if not exists (select from changed n join previous o using (id)
+      where (n.parent_id,n.after_ids,n.position,n.archived_at,n.is_action)
+        is distinct from (o.parent_id,o.after_ids,o.position,o.archived_at,o.is_action)) then return null; end if;
   end if;
+  for tree in select distinct user_id, task_id from changed order by user_id, task_id loop
+    if not exists (select from public.fm_task_links where user_id = tree.user_id and state = 'confirmed'
+      and expired_at is null and (from_task = tree.task_id or to_task = tree.task_id)) then continue; end if;
+    perform pg_advisory_xact_lock(hashtextextended('fm_task_links:' || tree.user_id, 0));
+    if fm_private.task_link_cycle(tree.user_id, null, tree.task_id) then
+      raise sqlstate 'FML01' using message = 'task link cycle';
+    end if;
+  end loop;
   return null;
 end $$;
 revoke all on function fm_private.guard_linked_dependencies() from public, anon, authenticated;
-create trigger fm_guard_linked_dependencies after update of parent_id, after_ids, position on public.fm_task_nodes
-  for each row when ((old.parent_id,old.after_ids,old.position) is distinct from (new.parent_id,new.after_ids,new.position))
-  execute function fm_private.guard_linked_dependencies();
+create trigger fm_validate_inserted_links after insert on public.fm_task_nodes
+  referencing new table as changed for each statement execute function fm_private.guard_linked_dependencies();
+create trigger fm_validate_updated_links after update on public.fm_task_nodes
+  referencing old table as previous new table as changed for each statement execute function fm_private.guard_linked_dependencies();
 
 -- 20261226030101 の置換処理に linked_ids を追加。旧端末の引数と検査、元の origin は維持する。
 create or replace function public.fm_replace_task_tree(

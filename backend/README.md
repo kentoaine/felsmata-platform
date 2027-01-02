@@ -384,4 +384,5 @@ Slack の本人連携は、ブッチングのチーム設定で連携コード�
 - 本人が両端と関係を明言する場合は `evidence.source` を `owner` にします。`same` の場合は、本人が明言した `occurrence`、`outcomeId`、`acceptance` と工程の場合の `scope` を `evidence.from` と `evidence.to` にそれぞれ入れます。任意の `recipient`、`owner`、`edition` は片側だけにあれば候補に留めます。根拠の記録 ID は操作 ID と共通です。
 - 題名や推定に基づく提案は `{"source":"suggestion"}` で候補に限ります。応答は `id` と `state`（`confirmed`、`candidate`、`rejected`）、棄却時は `reason` を含みます。循環や版の競合は 409 です。
 - `GET /v1/tasks/:id/links` は本人の関係と現在の版を返します。題名や期限の変更では関係を保ちます。前提の状態は `prerequisite` が `pending`（未達）、`satisfied`（対象の完了を確認済み）、`unknown`（参照先が欠損）です。同一対応の有効時は null です。いずれの状態も後続のタスクを自動で完了しません。
-- 再分解では参照中の工程とその先行・後続、祖先を残します。削除・退避後は関係の `state` を `unknown`、欠けた側の `missing` を true とし、元の ID を残します。`DELETE /v1/task-links/:id` は関係を解除し、矛盾が解消した同一対応を再評価します。
+- 工程の追加・並べ替え・再分解で別の木を経由する循環ができる場合は、変更を取り消して 409 `link_cycle` を返します。
+- 再分解では参照中の工程とその先行・後続、祖先を残します。本人の根拠が競合して同一対応が候補に戻った間も対象の工程を残します。削除・退避後は関係の `state` を `unknown`、欠けた側の `missing` を true とし、元の ID を残します。`DELETE /v1/task-links/:id` は関係を解除し、矛盾が解消した同一対応を再評価します。
