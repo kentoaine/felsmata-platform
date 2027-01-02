@@ -104,7 +104,8 @@ extension Store {
             var note = ProgressNote(task: task, action: action, percent: percent)
             if let previous = try database.progressNotes()[action], previous.task == task {
                 note.waiting = previous.waiting
-                note.remaining = previous.remaining
+                // 訂正はその進捗時点の残り分数。同じ記録の再送時だけ引き継ぐ。
+                if previous.percent == percent { note.remaining = previous.remaining }
             }
             note.reportedAt = percent > 0 ? date : nil
             try database.recordProgress(note)
@@ -125,7 +126,7 @@ extension Store {
     }
 
     func waitingActions() -> Set<UUID> {
-        guard let notes = try? database.progressNotes() else { return [] }
+        guard ProgressDestination.enabled, let notes = try? database.progressNotes() else { return [] }
         return Set(notes.values.compactMap { note in
             guard note.waiting != nil, let node = task(note.task)?.pendingAction(note.id),
                   note.matches(node, in: note.task) else { return nil }

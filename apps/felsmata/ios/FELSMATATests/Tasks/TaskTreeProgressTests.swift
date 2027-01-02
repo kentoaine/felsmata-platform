@@ -106,15 +106,56 @@ struct ProgressDeliveryTests {
         var note = ProgressNote(task: task, node: node)
         note.waiting = "返事待ち"
         try store.database.recordProgress(note)
-        #expect(store.progressStart(screen, at: now) == nil)
-        let rows = store.reminderRows([row], at: now)
-        #expect(FocusReminders.reminders(plan: nil, tasks: rows, now: now).isEmpty)
+        ProgressDestination.$enabled.withValue(true) {
+            #expect(store.progressStart(screen, at: now) == nil)
+            let rows = store.reminderRows([row], at: now)
+            #expect(FocusReminders.reminders(plan: nil, tasks: rows, now: now).isEmpty)
+        }
         note.waiting = nil
         try store.database.recordProgress(note)
         #expect(store.progressStart(screen, at: now)?.nodeID == node.id)
         let evening = ProgressDestination(owner: owner, reminder: nil)
         store.progressDestination = evening
         #expect(store.progressStart(evening, at: now) == nil)
+    }
+
+    @Test func correctionSurvivesReplayButExpiresWithNewProgress() throws {
+        try ProgressDestination.$enabled.withValue(true) {
+            let (store, _, now) = try fixture()
+            var step = node
+            step.minutes = 80
+            step.progressPercent = 25
+            var note = ProgressNote(task: task, node: step)
+            note.remaining = 40
+            note.waiting = "返事待ち"
+            try store.database.recordProgress(note)
+            store.recordCheckpoint(task: task, action: step.id, percent: 25, at: now)
+            let replayed = try store.database.progressNotes()[step.id]
+            #expect(step.remainingEstimate(replayed, in: task) == 40)
+            step.progressPercent = 75
+            store.recordCheckpoint(task: task, action: step.id, percent: 75, at: now)
+            let advanced = try #require(try store.database.progressNotes()[step.id])
+            #expect(advanced.remaining == nil)
+            #expect(advanced.waiting == "返事待ち")
+            #expect(step.remainingEstimate(advanced, in: task) == 20)
+        }
+    }
+
+    @Test func disablingProgressRestoresRemindersWithoutDeletingWaitingNote() throws {
+        let (store, row, now) = try fixture()
+        let start = FocusReminders.Start(taskID: task, nodeID: node.id)
+        var note = ProgressNote(task: task, node: node)
+        note.waiting = "返事待ち"
+        try store.database.recordProgress(note)
+        ProgressDestination.$enabled.withValue(true) {
+            #expect(!store.maySuggest(start, at: now))
+        }
+        ProgressDestination.$enabled.withValue(false) {
+            #expect(store.maySuggest(start, at: now))
+            let rows = store.reminderRows([row], at: now)
+            #expect(FocusReminders.reminders(plan: nil, tasks: rows, now: now).map(\.taskID) == [task])
+        }
+        #expect(try store.database.progressNotes()[node.id]?.waiting == "返事待ち")
     }
 
     @Test func offlineReadKeepsTimestampAndFailedEditForOwnerOnly() async throws {
