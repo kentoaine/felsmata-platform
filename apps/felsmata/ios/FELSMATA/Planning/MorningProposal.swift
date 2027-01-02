@@ -55,6 +55,7 @@ struct MorningMute: Codable {
     var all = false // 旧版で保存した一日分の停止
     var approved: [MorningProposal.Work]?
     var withdrawal: MorningWithdrawal?
+    var changedDraft: Bool?
     var actions = Set<UUID>()
     var tasks = Set<UUID>()
 
@@ -159,6 +160,7 @@ final class MorningTimelineModel {
             mute.actions.formUnion((mute.approved ?? []).map(\.actionId))
         }
         mute.approved = value?.approvedSlots
+        mute.changedDraft = value.map { $0.state == .draft && !$0.approvedSlots.isEmpty && $0.slots != $0.approvedSlots }
         guard let value else { return }
         if let saved = mute.withdrawal, saved.owner == owner {
             if value.state == .withdrawn || saved.actionId.map(value.withdrawn.contains) == true {

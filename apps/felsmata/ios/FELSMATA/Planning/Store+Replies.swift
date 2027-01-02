@@ -90,7 +90,7 @@ extension Store {
     func feel(_ feeling: DayReplies.Feeling) async {
         let now = sources.now()
         let card = nowCard
-        let before = plan
+        let before = displayedPlan(at: now)
         releaseReaction()
         replies.feel(feeling, now: now)
         replies.note = nil
@@ -98,7 +98,7 @@ extension Store {
         async let unsent = withdrawAgreedStarts(restingUntil: rest, at: now)
         let replanned = await replan(holding: card, now: now)
         if !replanned, let rest { plan?.decision?.next = .rest(until: rest) }
-        if replanned, let before, let after = plan { replies.note = PlanChange.line(from: before, to: after, now: now) }
+        if replanned, let before, let after = displayedPlan(at: now) { replies.note = PlanChange.line(from: before, to: after, now: now) }
         addNote(await unsent)
     }
 
@@ -110,8 +110,8 @@ extension Store {
     /// 足りない締切のために、後に回せる行動を今日の間だけ計画から外す。開始を決めてあった物も含む。
     func setAsideOthers(for outlook: DayDecision.Outlook, actionID: UUID? = nil) async {
         let now = sources.now()
-        let before = plan
-        let others = (plan?.decision?.blocks ?? []).filter { piece in
+        let before = displayedPlan(at: now)
+        let others = (before?.decision?.blocks ?? []).filter { piece in
             (actionID == nil || piece.actionId == actionID) && piece.taskId != outlook.taskId
                 && !piece.reasons.contains { $0.kind == .mustToday || $0.kind == .dueSoon }
                 && (!piece.agreed || task(piece.taskId)?.dueAt.map { $0 > max(outlook.dueDate, now.addingTimeInterval(86_400)) } != false)
@@ -122,7 +122,7 @@ extension Store {
         }
         let card = nowCard
         for piece in others { replies.decline(piece.actionId, now: now, until: endOfDay) }
-        guard await replan(holding: card, now: now), let before, let after = plan else { return }
+        guard await replan(holding: card, now: now), let before, let after = displayedPlan(at: now) else { return }
         replies.note = PlanChange.line(from: before, to: after, now: now)
     }
 

@@ -51,12 +51,7 @@ struct HomeView: View {
                             .accessibilityIdentifier("home-agent-introduction")
                     }
                     if store.morningTimeline.enabledForStore {
-                        if store.morningTimeline.valid(store), let draft = store.morningTimeline.proposal,
-                           draft.state == .draft, !draft.approvedSlots.isEmpty, draft.approvedSlots != draft.slots {
-                            Text("変更した予定が確認を待っています").font(.subheadline)
-                        }
-                        Button("今日の予定を確認・調整", systemImage: "calendar") { showsMorningTimeline = true }
-                            .frame(minHeight: 44)
+                        morningReview(card)
                     }
                     timeline(for: card)
                     UpcomingView()
@@ -87,6 +82,26 @@ struct HomeView: View {
         .sheet(isPresented: $showsMorningTimeline) { MorningTimeline() }
         .sheet(isPresented: $showsIntroduction) { IntroductionSheet() }
         .onChange(of: store.cheerCount) { cheer() }
+    }
+
+    @ViewBuilder private func morningReview(_ card: NowCard) -> some View {
+        let display = store.morningDisplay(at: store.sources.now())
+        if display.withdrawing {
+            Text("取り下げは端末では停止・サーバー未反映です。予定を開いて再送してください。")
+                .font(.subheadline).foregroundStyle(Theme.caution)
+        }
+        if display.missed && card != .missedApproval {
+            Text(HomeCopy.heading(for: .missedApproval, now: store.sources.now())).font(.subheadline)
+        }
+        if display.overlap {
+            Text("確定枠と重なる作業は、次の案を確認するまで保留しています。").font(.subheadline)
+        } else if display.changedDraft && !display.withdrawing {
+            Text("変更した予定が確認を待っています").font(.subheadline)
+        }
+        let title = display.withdrawing ? "取り下げを確認" :
+            (display.missed || display.overlap ? "今日の予定を開いて再計算" : "今日の予定を確認・調整")
+        Button(title, systemImage: "calendar") { showsMorningTimeline = true }
+            .frame(minHeight: 44)
     }
 
     private var header: some View {
@@ -203,7 +218,7 @@ private extension NowCard {
     var character: String {
         switch self {
         case .start: "full_neutral"
-        case .wait, .loading: "full_think"
+        case .wait, .loading, .missedApproval: "full_think"
         case .rest, .windDown: "full_sleep"
         case .clear(let hasOpenTasks): hasOpenTasks ? "full_cheer" : "full_think"
         case .failed: "full_worry"

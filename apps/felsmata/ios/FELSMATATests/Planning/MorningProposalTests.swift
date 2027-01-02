@@ -141,3 +141,75 @@ struct MorningDeliveryTests {
         #expect(!model.valid(store))
     }
 }
+
+@MainActor
+struct ApprovedMorningPlanTests {
+    private let owner = UUID()
+    private let action = TaskNode(id: UUID(), title: "確定した工程", isAction: true, position: 0)
+    private let taskID = UUID()
+
+    private func fixture(at now: Date, automatic: [PlanBlock], extra: [TaskDTO] = []) throws -> Store {
+        let sample = try #require(SampleData.store())
+        var sources = sample.sources
+        sources.now = { now }
+        let store = Store(api: sample.api, database: sample.database, sources: sources,
+                          morningTimeline: MorningTimelineModel(enabled: true))
+        store.profile = ProfileDTO(userId: owner, displayName: "", lifeContext: "", bedtimeMinutes: 1440,
+                                   wakeMinutes: 420, metricSources: MetricSources(), onboardedAt: Timestamp.format(now))
+        let task = TaskDTO(id: taskID, title: "作業", goal: "", load: "normal", status: "open",
+                           source: "manual", createdAt: now, fmTaskNodes: [action])
+        let start = try #require(Timestamp.parse("2026-01-01T10:30:00+09:00")).timeIntervalSince1970 * 1000
+        let slot = MorningProposal.Work(id: "slot", taskId: taskID, actionId: action.id, start: start,
+                                        end: start + 25 * 60_000, fixed: false)
+        MorningMute(date: Timestamp.planDay(now), approved: [slot]).save(owner)
+        var plan = DayPlanDTO(date: Timestamp.planDay(now), level: "steady", blocks: automatic, events: [],
+                              windDownAt: now.addingTimeInterval(36_000), bedtimeAt: now.addingTimeInterval(40_000),
+                              sleepDebtMinutes: 0)
+        plan.decision = DayDecision(legacy: plan)
+        store.plan = plan
+        store.apply(TasksResponse(categories: [], tasks: [task] + extra), now: now)
+        return store
+    }
+
+    @Test func missedApprovalOffersRecalculationWithoutPublishingNewTime() throws {
+        defer { UserDefaults.standard.removeObject(forKey: MorningMute.key(owner)) }
+        let now = try #require(Timestamp.parse("2026-01-01T13:00:00+09:00"))
+        let start = now.timeIntervalSince1970 * 1000
+        let later = PlanBlock(kind: "focus", start: start, end: start + 1500_000,
+                              taskId: taskID, stepId: action.id, title: action.title)
+        let store = try fixture(at: now, automatic: [later])
+        #expect(store.resolvedCard == .missedApproval)
+        #expect(store.morningDisplay(at: now).missed)
+        #expect(store.reminderPlan(at: now)?.blocks.contains(later) == false)
+        #expect(FocusReminders.reminders(plan: store.reminderPlan(at: now), tasks: store.taskRows, now: now).isEmpty)
+        store.replies.setPaused(true, taskID: taskID, at: now)
+        store.rebuild(now: now)
+        #expect(!store.morningDisplay(at: now).missed)
+        #expect(!store.timeline.contains { $0.kind == .task })
+    }
+
+    @Test func addedWorkCannotOverlapApprovalButCanStartAtItsEnd() throws {
+        defer { UserDefaults.standard.removeObject(forKey: MorningMute.key(owner)) }
+        let now = try #require(Timestamp.parse("2026-01-01T09:10:00+09:00"))
+        let other = TaskNode(id: UUID(), title: "追加した工程", isAction: true, position: 0)
+        let extra = TaskDTO(id: UUID(), title: "追加", goal: "", load: "normal", status: "open",
+                            source: "manual", createdAt: now, fmTaskNodes: [other])
+        let start = now.addingTimeInterval(3600).timeIntervalSince1970 * 1000
+        let overlap = PlanBlock(kind: "focus", start: start, end: start + 1500_000,
+                                taskId: extra.id, stepId: other.id, title: other.title)
+        let store = try fixture(at: now, automatic: [overlap], extra: [extra])
+        #expect(store.morningDisplay(at: now).overlap)
+        #expect(store.timeline.compactMap { $0.target?.nodeID } == [action.id])
+        #expect(store.resolvedCard.piece?.actionId == action.id)
+        let plan = try #require(store.reminderPlan(at: now))
+        #expect(plan.decision?.blocks.map(\.actionId) == [action.id])
+        #expect(FocusReminders.reminders(plan: plan, tasks: store.taskRows, now: now).map(\.taskID) == [taskID])
+        let end = try #require(plan.blocks.first?.end)
+        var adjacent = overlap
+        adjacent.start = end
+        adjacent.end = end + 1500_000
+        let next = try fixture(at: now, automatic: [adjacent], extra: [extra])
+        #expect(!next.morningDisplay(at: now).overlap)
+        #expect(next.reminderPlan(at: now)?.blocks.contains(adjacent) == true)
+    }
+}

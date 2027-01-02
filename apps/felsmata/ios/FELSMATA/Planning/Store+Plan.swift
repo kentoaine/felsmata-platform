@@ -24,8 +24,11 @@ extension Store {
 
     var resolvedCard: NowCard {
         let now = sources.now()
-        guard let plan = displayedPlan(at: now), let decision = plan.decision, plan.date == Timestamp.planDay(now) else { return planFailed || failed ? .failed : .loading }
-        return NowCard.resolve(decision, tasks: tasks, declined: Set(replies.exclusions(for: tasks, at: now).map(\.actionId)), now: now)
+        let display = morningDisplay(at: now)
+        guard let plan = display.plan, let decision = plan.decision, plan.date == Timestamp.planDay(now) else { return planFailed || failed ? .failed : .loading }
+        let card = NowCard.resolve(decision, tasks: tasks, declined: Set(replies.exclusions(for: tasks, at: now).map(\.actionId)), now: now)
+        if case .clear = card, display.missed { return .missedApproval }
+        return card
     }
 
     /// 今やること、または次に始まる行動。
@@ -96,11 +99,12 @@ extension Store {
     }
 
     func reminderRows(_ rows: [TaskDTO], at now: Date) -> [TaskDTO] {
+        let hasPlan = currentPlan(at: now) != nil
         let paused = mutedTasks(at: now)
         return rows.filter { row in
             let fixed = row.plannedAt.flatMap { $0 > now ? $0 : nil }
             if paused.contains(row.id) && fixed == nil { return false }
-            if fixed == nil && currentPlan(at: now) != nil { return true }
+            if fixed == nil && hasPlan { return true }
             return !replies.declinedWithin(row.fmTaskNodes ?? task(row.id)?.actions ?? [], at: fixed ?? now)
         }
     }
