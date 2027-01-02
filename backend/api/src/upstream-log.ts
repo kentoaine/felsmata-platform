@@ -15,6 +15,7 @@ const connectorRpcs = [
 
 const tables = [
   ...connectorTables,
+  "fm_task_links",
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_task_questions", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_day_answers", "fm_context_items", "fm_memory_embeddings", "fm_query_embeddings", "fm_task_embeddings", "fm_task_memory_links",
@@ -25,6 +26,7 @@ const tables = [
 ] as const;
 const rpcs = [
   ...connectorRpcs,
+  "fm_add_task_link", "fm_remove_task_link",
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task", "fm_mcp_proposal_context", "fm_mcp_propose_tasks",
   "fm_mcp_share_context", "fm_mcp_context_gaps", "fm_mcp_attach_preparation", "fm_answer_day_question", "fm_reply_context", "fm_save_ingestion",
   "fm_mcp_pairing_offer", "fm_mcp_issue_link", "fm_record_day_decision", "fm_mcp_schedule", "fm_mcp_preparation_target",

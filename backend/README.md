@@ -376,3 +376,11 @@ ElevenLabs は [`POST /v1/call-tools/<名前>`](api/src/routes/call-tools.ts) �
 チームの負荷は週ごとの会議時間、期限のある担当タスク、本人が共有した段階から判定します。負荷が高いときは、本人にだけ会議の辞退・日程変更・非同期参加を提案します。無理ぽの送信に成功すると出欠も更新されます。担当の配分では、今週の会議時間、期限の重なり、未完了の件数、本人が共有した段階を使って候補を提案します。今週の依頼を受けきれない場合は、不足件数と、範囲を絞る・期限を相談する案を表示します。担当は本人が引き受けるまで確定しません。負荷が同じ候補では、直近28日の引き受けが少ない人を先にし、同じ種類のタスクを終えた人の一覧を返します。この並べ方は `fm_group_distribution_history` を使うので、API より先にマイグレーションを適用します。
 
 Slack の本人連携は、ブッチングのチーム設定で連携コードを発行し、接続先の Slack で `/butchingu link コード` を実行します。コードは10分間有効で、一度だけ使えます。再発行すると前のコードは無効になります。連携後は Slack から会議の出欠や担当依頼に回答できます。
+
+## 本人のタスクの木をまたぐ関係
+
+`POST /v1/task-links` に `operationId`（UUID）、`from` と `to`（各 `taskId`、任意の `nodeId`、タスクの `updated_at` をそのまま渡す `version`）、`kind`、`evidence` を送ります。`part` と `requires` は作業から成果の完了へ、`before` は前工程の終了から後工程の開始へ向きます。`before` のみ待ち時間 `waitMinutes` を指定できます。
+
+- 本人が両端と関係を明言する場合は `evidence.source` を `owner` にします。`same` の場合は、本人が明言した `occurrence`、`outcomeId`、`acceptance` と工程の場合の `scope` を `evidence.from` と `evidence.to` にそれぞれ入れます。任意の `recipient`、`owner`、`edition` は片側だけにあれば候補に留めます。根拠の記録 ID は操作 ID と共通です。
+- 題名や推定に基づく提案は `{"source":"suggestion"}` で候補に限ります。応答は `id` と `state`（`confirmed`、`candidate`、`rejected`）、棄却時は `reason` を含みます。循環や版の競合は 409 です。
+- `GET /v1/tasks/:id/links` は現在有効な確定分だけを返します。`DELETE /v1/task-links/:id` で解除できます。木の版が変わると古い関係は失効します。既存のタスク取得、工程の所属、完了状態や計画は変更しません。
