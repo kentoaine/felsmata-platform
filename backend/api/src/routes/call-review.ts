@@ -299,7 +299,9 @@ export const callReview = new Hono<AppEnv>()
       .map((name) => compact(name).toLowerCase()).filter(Boolean);
     const privateText = (value: string | null) => protectedText(value)
       || (value && privateNames.some((name) => compact(value).toLowerCase().includes(name)));
-    const unlinkedPlan = (row: ReviewRow) => !row.detail.taskId && (row.item_group === "plan" || "degradedReason" in result)
+    // 本人が締切を明言したタスクは、開始日時も話していても単発の予定にはしない。
+    const unlinkedPlan = (row: ReviewRow) => !row.detail.taskId && (row.item_group === "plan"
+      || ("degradedReason" in result && !(row.item_group === "task" && row.detail.dueAt)))
       && dated.some((line) => line.includes(compact(row.title)));
     const reasons = result.items.filter((item) => item.reasonLine !== null);
     const reasonTitles = new Set(reasons.flatMap(item => [item.title, noted[item.notedIndex ?? -1]?.title ?? ""])
@@ -347,7 +349,7 @@ export const callReview = new Hono<AppEnv>()
       ? [item.placementRule] : []);
     const placementItems = localPlacements(callId, placements, lines);
     const restItems = regular.filter(isRest);
-    const { existing, linked, linkedByTitle, ruleTitles } = mergeReviewItems({
+    const { existing, linked, linkedByTitle, ruleTitles, repeatedTasks } = mergeReviewItems({
       callId, timeZone: c.env.TIME_ZONE, open, weights, confirmedKeys, noted, result,
       proposals: regular.filter(item => !isRest(item)),
       reserved: [...restItems, ...reasons],
@@ -367,7 +369,9 @@ export const callReview = new Hono<AppEnv>()
         row.detail.needsConfirmation = true;
       }
       if (confirmedKeys.has(itemKey(row.item_group, row.title))) continue;
-      const spoken = linkedByTitle.get(titleKey(row.title)) && decision?.(row.title);
+      const key = titleKey(row.title);
+      const sameTitle = row.item_group === "task" && repeatedTasks.get(key);
+      const spoken = (sameTitle || linkedByTitle.get(key)) && decision?.(row.title);
       if (row.item_group !== "memory" && spoken?.cancelled) {
         revised = true;
         continue;
@@ -376,8 +380,18 @@ export const callReview = new Hono<AppEnv>()
         const { startAt, dueAt } = row.detail;
         const task = row.detail.taskId ? open.find(task => task.id === row.detail.taskId) : undefined;
         row.detail.startAt = confirmedTime(startAt, spoken?.startAt, c.env.TIME_ZONE, "startAt", task?.planned_at);
-        row.detail.dueAt = confirmedTime(dueAt, spoken?.dueAt, c.env.TIME_ZONE, "dueAt", task?.due_at)
-          ?? saidDue(task?.id ?? titleKey(row.title), task?.title ?? row.title, task?.due_at);
+        if (sameTitle) {
+          // 発話と一致する締切だけを残す。完全一致がなければ最後のメモで日付だけの指定を照合する。
+          const matches = (one: ReviewRow) => one.detail.dueAt && spoken?.deadlines.has(Date.parse(one.detail.dueAt));
+          if (!matches(row)) {
+            revised = true;
+            if (sameTitle.some(matches) || row !== sameTitle.at(-1)) continue;
+            row.detail.dueAt = confirmedTime(dueAt, spoken?.dueAt, c.env.TIME_ZONE, "dueAt");
+          }
+        } else {
+          row.detail.dueAt = confirmedTime(dueAt, spoken?.dueAt, c.env.TIME_ZONE, "dueAt", task?.due_at)
+            ?? saidDue(task?.id ?? key, task?.title ?? row.title, task?.due_at);
+        }
         if (row.detail.dueAt) delete row.detail.invalidDue;
         if (startAt !== row.detail.startAt || dueAt !== row.detail.dueAt) {
           revised = true;
