@@ -36,8 +36,13 @@ begin
     and (tg_table_name <> 'fm_placements' or old.plan_date = today or new.plan_date = today)
     and exists (select from public.fm_day_proposals where user_id = auth.uid() and plan_date = today) then
     if tg_table_name = 'fm_placements' and tg_op = 'UPDATE' then
-      if new.outcome = 'done' and new.done_at is not null and new.placed_at = old.placed_at
-        and new.task_id = old.task_id and new.step_id is not distinct from old.step_id then return new; end if;
+      -- 実績だけの変更を許し、完了や取消に便乗した時刻・分数などの上書きを防ぐ。
+      if to_jsonb(new) - array['outcome','done_at'] = to_jsonb(old) - array['outcome','done_at'] then
+        if old.outcome = 'pending' and new.outcome = 'done' and new.done_at is not null then return new; end if;
+        if old.outcome = 'done' and new.outcome = 'pending' and new.done_at is null
+          and exists (select from public.fm_task_steps s where s.id = old.step_id
+            and s.task_id = old.task_id and s.done_at is null) then return new; end if;
+      end if;
     end if;
     return null;
   end if;

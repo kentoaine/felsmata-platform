@@ -54,23 +54,44 @@ begin
   perform public.fm_record_day_decision(d,now(),'[]',null,'[]');
   perform public.fm_record_placements(d,now(),jsonb_set(snapshot->'p_placements','{0,planned_minutes}','5'));
   assert exists (select from public.fm_placements where planned_minutes = 20 and outcome = 'pending');
+  -- 完了を取り消すと、承認済みの同じ枠も未完了に戻り、新しい版を再承認できる。
+  perform public.fm_set_step_done(step,now(),d);
+  assert exists (select from public.fm_placements where step_id = step and outcome = 'done' and done_at is not null);
+  update public.fm_placements set outcome = 'pending', done_at = null where step_id = step;
+  assert exists (select from public.fm_placements where step_id = step and outcome = 'done' and planned_minutes = 20);
+  perform public.fm_set_step_done(step,null,d);
+  assert exists (select from public.fm_task_steps where id = step and done_at is null);
+  assert exists (select from public.fm_placements where step_id = step and outcome = 'pending' and done_at is null
+    and placed_at = at_time and planned_minutes = 20);
+  update public.fm_placements set outcome = 'done', done_at = now(), planned_minutes = 5 where step_id = step;
+  assert exists (select from public.fm_placements where step_id = step and outcome = 'pending' and planned_minutes = 20);
+  select updated_at into stamp from public.fm_tasks where id = task;
+  snapshot := jsonb_set(snapshot,'{versions,0,updated_at}',to_jsonb(stamp));
   expected := expected || '{"version":2}';
+  saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('5',64),'draft',expected,snapshot);
+  assert saved->>'state' = 'draft' and saved->>'version' = '3';
+  expected := expected || '{"version":3}';
+  approved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('6',64),'approve',expected,snapshot);
+  assert approved->>'state' = 'approved' and approved->>'approvedVersion' = '4';
+  assert (select count(*) from public.fm_placements where step_id = step and outcome = 'pending') = 1;
+
+  expected := expected || '{"version":4}';
   saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('c',64),'draft',expected,snapshot);
   assert saved->>'state' = 'draft' and saved->'approvedSlots' = approved->'slots';
-  expected := expected || '{"version":3}';
+  expected := expected || '{"version":5}';
   if not fixed then
     snapshot := jsonb_set(jsonb_set(snapshot,'{slots,0,end}',to_jsonb(ms+600000)),
       '{p_placements,0,planned_minutes}','10') || '{"remainingMinutes":10}';
     saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('1',64),'adjust',expected,snapshot);
     assert saved->>'state' = 'draft' and saved->>'remainingMinutes' = '10' and saved->'approvedSlots' = approved->'slots';
     assert exists (select from public.fm_placements where planned_minutes = 20 and outcome = 'pending');
-    expected := expected || '{"version":4}';
-    approved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('2',64),'approve',expected,snapshot);
-    assert approved->>'approvedVersion' = '5';
-    assert exists (select from public.fm_placements where planned_minutes = 10 and outcome = 'pending');
-    expected := expected || '{"version":5}';
-    saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('3',64),'draft',expected,snapshot);
     expected := expected || '{"version":6}';
+    approved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('2',64),'approve',expected,snapshot);
+    assert approved->>'approvedVersion' = '7';
+    assert exists (select from public.fm_placements where planned_minutes = 10 and outcome = 'pending');
+    expected := expected || '{"version":7}';
+    saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('3',64),'draft',expected,snapshot);
+    expected := expected || '{"version":8}';
   end if;
   update public.fm_tasks set title = '変更' where id = task;
   assert public.fm_save_day_proposal(d,gen_random_uuid(),repeat('d',64),'approve',expected,snapshot) ? 'error';
