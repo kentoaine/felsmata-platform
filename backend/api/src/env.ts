@@ -17,6 +17,7 @@ export interface Env {
   BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;
   MORNING_DRAFT_ENABLED?: string;
+  DAY_HARNESS_MODE?: "off" | "shadow" | "draft";
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
   APNS_VOIP_TOPIC: string;
