@@ -149,7 +149,6 @@
 		5E0D89DAC10D7462CAB0371C /* CallPromptSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF447C2CB34360F046E812BC /* CallPromptSettings.swift */; };
 		6124E6441F4A8CA479967F9F /* QuestionNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDE35CF2049557B60156203F /* QuestionNoticeTests.swift */; };
 		62EBF1BC63583201370FBA83 /* WatchCaptureAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */; };
-		634A4E5C7A9255A107FBC261 /* MorningProposal.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A3A76CC8A42CF2AE13927D /* MorningProposal.swift */; };
 		64AB4E88F5A2080B80170AC5 /* DeviceSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = A594D41E5CD4CFDCC34FCFE3 /* DeviceSources.swift */; };
 		650BAD486B437F79388E98BB /* RecoveryComparisonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA60068A7B69F2EFD15C8256 /* RecoveryComparisonTests.swift */; };
 		653C9AB1753F632C006376BD /* CallInvitationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223908BE17E09F5E383F9A72 /* CallInvitationTests.swift */; };
@@ -320,6 +319,7 @@
 		D093B4E51465FED6C4124EB2 /* SharedInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0585753DFF67F5F9302AECD4 /* SharedInbox.swift */; };
 		D137D9447EAFE190003CA37B /* LifeBlockSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED4422C1BFCBC1422294818 /* LifeBlockSettings.swift */; };
 		D1AF5148DC9C4C280EDBD22E /* TalkPlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20E81F0A7F4EFBE2A7BE1843 /* TalkPlaybackTests.swift */; };
+		D1B99C5128640526333A9339 /* MorningTimelineModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06D9AFA60D99A2D38B5CBA0D /* MorningTimelineModel.swift */; };
 		D2120870A5C0E6DF9B2D976C /* EventEnd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8C7299E677409CB9BDACF7 /* EventEnd.swift */; };
 		D2758F7BFF3998A54E0B25ED /* FocusLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */; };
 		D3053851C50E4489B452DFD4 /* OnboardingChoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AADAE8605691814024BF490 /* OnboardingChoices.swift */; };
@@ -453,6 +453,7 @@
 		051B022E4BE8ECC10D747C52 /* CallSession+Sample.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CallSession+Sample.swift"; sourceTree = "<group>"; };
 		0585753DFF67F5F9302AECD4 /* SharedInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedInbox.swift; sourceTree = "<group>"; };
 		058E6178FBF7A7D220471A18 /* UpcomingDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpcomingDay.swift; sourceTree = "<group>"; };
+		06D9AFA60D99A2D38B5CBA0D /* MorningTimelineModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorningTimelineModel.swift; sourceTree = "<group>"; };
 		070E4221243B1A937C89704F /* PlanModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanModels.swift; sourceTree = "<group>"; };
 		07147C31357827FEB61DA4B4 /* PlanAlternativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanAlternativeTests.swift; sourceTree = "<group>"; };
 		0762769AACFEA392036E5241 /* MemorySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySettings.swift; sourceTree = "<group>"; };
@@ -717,7 +718,6 @@
 		B8DC3899313B90FFFE44BE09 /* SettingsCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCopyTests.swift; sourceTree = "<group>"; };
 		B8E0CF25BD182D93BA5B0222 /* FELSMATAWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAWatchApp.swift; sourceTree = "<group>"; };
 		B917240D713CC66C9D652033 /* StartNotificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartNotificationTests.swift; sourceTree = "<group>"; };
-		B9A3A76CC8A42CF2AE13927D /* MorningProposal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorningProposal.swift; sourceTree = "<group>"; };
 		BA7C0EB8C8016A3509E73F01 /* RingDecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingDecisionTests.swift; sourceTree = "<group>"; };
 		BA9B3C0A4F8822CCC7F996B2 /* HRVSampleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HRVSampleTests.swift; sourceTree = "<group>"; };
 		BAB832F5DA2494BCAAEDD7FE /* PreparationRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationRequestTests.swift; sourceTree = "<group>"; };
@@ -1461,7 +1461,6 @@
 				38E0435093F0CDAE33E86581 /* FutureBusy.swift */,
 				3A864D91B01CA600E5428727 /* LifeBlock.swift */,
 				80B60662E4210CAECDE21AF5 /* LifeBlockSchedule.swift */,
-				B9A3A76CC8A42CF2AE13927D /* MorningProposal.swift */,
 				8137A974C11FB4AD588A583F /* MorningTimeline.swift */,
 				FCD2F7CBBBDD5F390E760AE8 /* PlanAlternative.swift */,
 				070E4221243B1A937C89704F /* PlanModels.swift */,
@@ -1480,6 +1479,7 @@
 		};
 		DDF3E1CCA7E0D179F800A5CA /* FELSMATA */ = {
 			isa = PBXGroup;
+				06D9AFA60D99A2D38B5CBA0D /* MorningTimelineModel.swift */,
 			children = (
 				3B89E7275932063C7327055E /* Agents */,
 				A5699085E2BBEBCC80384137 /* App */,
@@ -1958,8 +1958,8 @@
 				E5F48E57D6950BFDA30579F7 /* MetricBuilder.swift in Sources */,
 				3A6D5953796F01483107691D /* MetricChart.swift in Sources */,
 				4512935C5D253FBCD5803B9D /* MetricDetailView.swift in Sources */,
-				634A4E5C7A9255A107FBC261 /* MorningProposal.swift in Sources */,
 				549DF1429E0F01EDAAD2B6FE /* MorningTimeline.swift in Sources */,
+				D1B99C5128640526333A9339 /* MorningTimelineModel.swift in Sources */,
 				F12298AD2555C71CD9E494C2 /* NameMask.swift in Sources */,
 				292D865B4BBD1DE55CDE6669 /* NameMaskWords.swift in Sources */,
 				BD00A704E79B57805ED9DC9F /* NotificationResponses.swift in Sources */,
