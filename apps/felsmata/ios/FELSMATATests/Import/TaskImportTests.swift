@@ -33,6 +33,22 @@ struct TaskImportTests {
         #expect(input.dueAt == Timestamp.parse("2026-12-15T14:59:00Z"))
     }
 
+    @Test func filterNewKeepsSameTitleWhenExternalIdsDiffer() {
+        let january = ImportCandidate(title: "月次報告書を提出する", externalId: "notion:jan")
+        let february = ImportCandidate(title: "月次報告書を提出する", externalId: "notion:feb")
+        let again = ImportCandidate(title: "月次報告書を提出する", externalId: "notion:jan")
+        let noId = ImportCandidate(title: "月次報告書を提出する")
+        let kept = TaskImport.filterNew([january, february, again, noId], existingExternalIds: ["notion:jan"])
+        #expect(kept.map(\.externalId) == ["notion:feb", nil])
+        #expect(kept.map(\.title) == ["月次報告書を提出する", "月次報告書を提出する"])
+    }
+
+    @Test func filterNewDoesNotHideByTitleAlone() {
+        let candidate = ImportCandidate(title: "資料を読む", externalId: "notion:new")
+        let kept = TaskImport.filterNew([candidate], existingExternalIds: [])
+        #expect(kept == [candidate])
+    }
+
     @Test func notionReplyNeedsCodeAndState() throws {
         func url(_ text: String) throws -> URL { try #require(URL(string: text)) }
         let reply = try TaskImport.notionReply(try url("felsmata://notion?code=c-1&state=s-1"))
