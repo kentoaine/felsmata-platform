@@ -128,5 +128,5 @@ it("WEB の Origin を付けた DELETE の応答に CORS の見出しを付け�
   expect(fromApp.status).toBe(204);
   expect(fromApp.headers.get("Access-Control-Allow-Origin")).toBeNull();
   expect(db.mock.calls.map(([url, init]) => `${String(init.method)} ${url.searchParams.get("select") ?? ""}`))
-    .toEqual(["DELETE ", "GET status", "GET planned_at", "DELETE ", "GET status", "GET planned_at"]);
+    .toEqual(["DELETE ", "GET status", "GET id,planned_at", "DELETE ", "GET status", "GET id,planned_at"]);
 });

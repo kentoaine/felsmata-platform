@@ -63,8 +63,8 @@ describe("POST /v1/tasks の日時", () => {
     vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ choices: [{ message: { content: null } }] })));
     const db = new Db("https://example.invalid", "", "", (url, init) => {
       if (init.method === "GET") {
-        if (new URL(url).searchParams.get("select") !== "planned_at") return Promise.resolve(Response.json([created]));
-        return Promise.resolve(available ? Response.json([{ planned_at: at }]) : new Response(null, { status: 503 }));
+        if (new URL(url).searchParams.get("select") !== "id,planned_at") return Promise.resolve(Response.json([created]));
+        return Promise.resolve(available ? Response.json([{ id: created.id, planned_at: at }]) : new Response(null, { status: 503 }));
       }
       if (new URL(url).pathname.endsWith("/rpc/fm_create_open_task")) {
         writes.push(requestBody(init));
@@ -462,7 +462,7 @@ describe("PATCH /v1/tasks/:id の配置記録", () => {
     const writes: unknown[] = [];
     const db = new Db("https://example.invalid", "", "", (url, init) => {
       const { pathname, searchParams } = new URL(url);
-      if (init.method === "GET" && searchParams.get("select") === "planned_at") return Promise.resolve(Response.json([]));
+      if (init.method === "GET" && searchParams.get("select") === "id,planned_at") return Promise.resolve(Response.json([]));
       if (init.method === "GET" && searchParams.get("select") === "status") {
         expect(searchParams.get("status")).toBe("in.(open,inbox)");
         return Promise.resolve(Response.json([]));
@@ -502,8 +502,8 @@ describe("PATCH /v1/steps/:id の配置記録", () => {
         return Promise.resolve(Response.json(current.fm_task_steps));
       }
       if (init.method === "PATCH") Object.assign(current, requestBody(init));
-      if (searchParams.get("select") === "planned_at" && searchParams.get("status") === "eq.open") {
-        return Promise.resolve(Response.json(current.status === "open" ? [{ planned_at }] : []));
+      if (searchParams.get("select") === "id,planned_at" && searchParams.get("status") === "eq.open") {
+        return Promise.resolve(Response.json(current.status === "open" ? [{ id: current.id, planned_at }] : []));
       }
       if (searchParams.get("status") === "in.(open,inbox)" && current.status === "done") return Promise.resolve(Response.json([]));
       return Promise.resolve(Response.json([current]));

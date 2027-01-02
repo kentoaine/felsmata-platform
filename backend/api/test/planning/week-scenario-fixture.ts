@@ -234,7 +234,7 @@ export async function week() {
         return Response.json(z.uuid().array().parse(body.p_task_ids).some(id => indexed.has(id)) ? memories.filter(m => indexed.has(m.id)) : []);
       case "fm_tasks": {
         const rows = tasks.filter(t => wanted(t) && matches(query.get("status"), t.status) && matches(query.get("updated_at"), t.updated_at));
-        if (query.get("select") === "planned_at") return Response.json(rows.filter(t => t.planned_at));
+        if (query.get("select") === "id,planned_at") return Response.json(rows.filter(t => t.planned_at));
         if (init.method === "PATCH") for (const task of rows) {
           if (task.status === "inbox" && body.status === "open") fakeNode(task, task.title);
           Object.assign(task, body);

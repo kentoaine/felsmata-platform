@@ -125,7 +125,7 @@ function setup(options: {
         const ids = filter("id");
         const matching = tasks.filter(row => (!ids || ids.includes(row.id)) && row.status === "open");
         if (method === "PATCH") for (const row of matching) Object.assign(row, body);
-        return json(filter("select") === "planned_at" ? [] : matching);
+        return json(filter("select") === "id,planned_at" ? [] : matching);
       }
       case "fm_task_questions": {
         const matching = questions.filter(row => (!filter("id") || filter("id") === `eq.${row.id}`)

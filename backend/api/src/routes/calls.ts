@@ -113,7 +113,7 @@ export const calls = new Hono<AppEnv>()
         offers: material.projection ? recordedOffers(brief.offers, material.projection.engine) : [],
         summary_from_approval: material.events.some(event => event.title),
       }, callRow),
-      recordPlacements(db, { plan, tasks, assignments }, input.now),
+      c.env.MORNING_DRAFT_ENABLED === "true" ? undefined : recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
     const scheduler = schedulerFor(c.env, c.var.user.userId);

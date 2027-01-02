@@ -25,6 +25,7 @@ const tables = [
 ] as const;
 const rpcs = [
   ...connectorRpcs,
+  "fm_read_day_proposal", "fm_save_day_proposal",
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task", "fm_mcp_proposal_context", "fm_mcp_propose_tasks",
   "fm_mcp_share_context", "fm_mcp_context_gaps", "fm_mcp_attach_preparation", "fm_answer_day_question", "fm_reply_context", "fm_save_ingestion",
   "fm_mcp_pairing_offer", "fm_mcp_issue_link", "fm_record_day_decision", "fm_mcp_schedule", "fm_mcp_preparation_target",

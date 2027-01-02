@@ -177,7 +177,7 @@ export function setup(options: Options = {}) {
         project(task);
         return json([task]);
       }
-      if (searchParams.get("select") === "planned_at") return json([]);
+      if (searchParams.get("select") === "id,planned_at") return json([]);
       if (options.failPlan === "read" && rpcBodies.length > 0) return Promise.resolve(new Response(null, { status: 503 }));
       if (searchParams.get("status") === "eq.done") return json(matches.filter(t => t.status === "done"));
       if (searchParams.get("status") === "in.(open,inbox)") return json(matches.filter(t => t.status === "open" || t.status === "inbox"));

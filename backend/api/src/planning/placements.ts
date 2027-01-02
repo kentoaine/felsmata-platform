@@ -80,7 +80,7 @@ export interface PlanRecord {
   assignments?: FutureAssignment[];
 }
 
-export async function recordPlacements(db: Db, { plan, tasks, assignments }: PlanRecord, now: string): Promise<void> {
+export function placementValues({ plan, tasks, assignments }: PlanRecord) {
   const open = new Map(tasks.map(task => [task.id, { task, actions: taskActions(task) }]));
   const locations = new Map(plan.blocks.filter(b => b.where).map(b => [b.start, b.where?.kind]));
   const placements = plan.decision.blocks.flatMap(block => {
@@ -105,7 +105,11 @@ export async function recordPlacements(db: Db, { plan, tasks, assignments }: Pla
       outlook: result.outlook, estimated: result.estimated,
     }];
   });
+  return { p_placements: placements, p_assignments: byDay ?? null, p_outlooks: outlooks };
+}
+
+export async function recordPlacements(db: Db, record: PlanRecord, now: string): Promise<void> {
   await db.rpc("fm_record_day_decision", {
-    p_plan_date: plan.date, p_now: now, p_placements: placements, p_assignments: byDay ?? null, p_outlooks: outlooks,
+    p_plan_date: record.plan.date, p_now: now, ...placementValues(record),
   }, z.unknown()).catch(() => { logPlacementFailure("placement_record_failed"); });
 }
