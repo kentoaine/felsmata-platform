@@ -35,6 +35,7 @@ const rpcs = [
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_apply_call_items",
   "fm_replace_task_steps", "fm_replace_task_plan", "fm_apply_call_review",
+  "fm_record_task_correction", "fm_task_correction_state",
   "fm_create_open_task", "fm_replace_task_tree", "fm_save_task_tree", "fm_edit_task_node", "fm_set_node_done",
   "fm_task_time_actuals", "fm_action_actuals", "fm_record_action_reaction", "fm_expire_action_reactions", "fm_finish_focus_session", "fm_set_focus_place",
   "fm_claim_embedding", "fm_finish_embedding", "fm_reserve_query_embeddings", "fm_claim_memory_rank",
