@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum CallRemember {
-    static let enabled = Bundle.main.object(forInfoDictionaryKey: "FELSMATA_CALL_REMEMBER") as? Bool == true
+    @TaskLocal static var enabled: Bool = Bundle.main.object(forInfoDictionaryKey: "FELSMATA_CALL_REMEMBER") as? Bool == true
 
     /// 再送は同じ項目だけを折り畳む。内容や決定が食い違う行を選ばせない。
     static func rows(_ rows: [CallItemDTO], callID: UUID?) -> [CallItemDTO] {
@@ -17,7 +17,7 @@ enum CallRemember {
 
 extension CallSession {
     var reviewIsCurrent: Bool {
-        !CallRemember.enabled || (reviewOwner != nil && store.profile?.userId == reviewOwner
+        !CallRemember.enabled || (reviewOwner != nil && (store.profile?.userId ?? store.database.owner) == reviewOwner
             && (store.database.owner == nil || store.database.owner == reviewOwner) && !store.schedulingStopped)
     }
 
@@ -32,6 +32,11 @@ extension ReviewItem {
         if localBlock != nil { return "このiPhone内" }
         if callRule != nil || (group == .memory && !isWorkStyle) { return "本人アカウント・このiPhone" }
         return "本人アカウント"
+    }
+
+    func savedTitle(in blocks: [LifeBlock]) -> String {
+        guard canRenameBlock else { return title }
+        return blocks.first { $0.id == id }?.name ?? title
     }
 
     var canRenameBlock: Bool { group == .plan && localBlock != nil && !isRest }
@@ -85,10 +90,11 @@ struct CallRememberView: View {
             } else if !hasChanges || (scheduled && !expanded) {
                 VStack(spacing: 20) {
                     if let summary = session.eveningSummary, !summary.isEmpty { Text(verbatim: summary) }
+                    CallTimingFeedback(session: session)
                     if hasChanges { Button("今回覚えたこと") { expanded = true } }
                     Button("閉じる", action: close)
                 }
-                .onAppear { if !hasChanges && session.eveningSummary == nil { close() } }
+                .onAppear { if !hasChanges && session.eveningSummary == nil && store.callFeedback?.sessionID != session.id { close() } }
             } else {
                 contents
             }
@@ -110,6 +116,7 @@ struct CallRememberView: View {
             Text("今回覚えること").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    CallTimingFeedback(session: session)
                     if let notice { UnconfirmedAgreementNotice(notice: notice) }
                     if !session.reflected.isEmpty { receipt }
                     if !session.hasApplied && !session.items.isEmpty {
@@ -150,7 +157,7 @@ struct CallRememberView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("反映済み").font(.headline)
             ForEach(session.reflected) { item in
-                Label(item.title, systemImage: item.group.symbol).font(.body.weight(.semibold))
+                Label(item.savedTitle(in: store.lifeBlocks), systemImage: item.group.symbol).font(.body.weight(.semibold))
                 Text(removed.contains(item.id) ? "取り消しました" : item.reviewDestination)
                     .font(.caption).foregroundStyle(Theme.text2)
                 if item.localBlock != nil, let block = store.lifeBlocks.first(where: { $0.id == item.id }) {

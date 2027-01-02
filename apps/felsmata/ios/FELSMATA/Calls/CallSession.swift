@@ -29,7 +29,7 @@ final class CallSession: Identifiable {
     var seconds = 0
     private(set) var lines: [CallLine] = []
     private(set) var aiTalking = false
-    var caught: [ReviewGroup] = []
+    private(set) var caught: [ReviewGroup] = []
     private(set) var micOn = true
     private(set) var speakerOn = false
     var items: [ReviewItem] = []
@@ -45,7 +45,7 @@ final class CallSession: Identifiable {
     private(set) var reflected: [ReviewItem] = []
     private var acceptedReview: (selection: ReviewSelection, response: CallApplyResponse)?
     var selectionLocked: Bool { acceptedReview != nil }
-    var noted: [NotedItem] = []
+    private(set) var noted: [NotedItem] = []
     private(set) var callID: UUID?
 
     @ObservationIgnored let store: Store
@@ -61,7 +61,7 @@ final class CallSession: Identifiable {
     @ObservationIgnored var slotTools = CallSlotTools()
 
     init(kind: CallKind, store: Store, callKitID: UUID? = nil, invitation: CallInvitation? = nil) {
-        reviewOwner = store.profile?.userId
+        reviewOwner = store.profile?.userId ?? store.database.owner
         self.kind = kind
         self.invitation = invitation
         lastFocusAtAnswer = store.focusTracker.lastStart
@@ -174,6 +174,27 @@ final class CallSession: Identifiable {
         }
     }
 
+    func keepNote(_ item: NotedItem, group: ReviewGroup) -> Bool {
+        if let candidate = item.candidateId, noted.contains(where: { $0.candidateId == candidate }) { return true }
+        let existing = noted.firstIndex { $0.group == item.group && $0.title == item.title && $0.candidateId == nil }
+        guard existing != nil || noted.count < Self.notedLimit else { return false }
+        if group == .plan, let start = item.startAt {
+            slotTools.reserve(start: start, rest: item.title == "休息")
+        }
+        if let existing {
+            if item.candidateId != nil {
+                noted[existing] = item
+                return true
+            }
+            if let due = item.dueAt { noted[existing].dueAt = due }
+            if noted[existing].startAt == nil { noted[existing].startAt = item.startAt }
+            return true
+        }
+        noted.append(item)
+        withAnimation(.easeOut(duration: 0.28)) { caught.append(group) }
+        return true
+    }
+
     func append(_ text: String, fromAI: Bool) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, phase == .talking || phase == .connecting else { return }
@@ -223,7 +244,8 @@ final class CallSession: Identifiable {
 
     /// 通話の記録を送り、拾ったものを受け取る。失敗しても記録は端末に残り、同じ内容でやり直せる。
     func finish() async {
-        guard reviewIsCurrent, let callID, let (record, source) = unfinished,
+        guard reviewIsCurrent else { phase = .review; return }
+        guard let callID, let (record, source) = unfinished,
               store.summarizingCallIDs.insert(record.callId).inserted else { return }
         defer { store.summarizingCallIDs.remove(record.callId) }
         phase = .wrappingUp
@@ -233,7 +255,7 @@ final class CallSession: Identifiable {
             let input = CallFinishInput(conversationId: record.conversationId, noted: noted,
                                         transcript: record.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: marker)
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
-            guard store.summarizingCallIDs.contains(record.callId) else { callBrainToken = nil; return }
+            guard store.summarizingCallIDs.contains(record.callId) else { callBrainToken = nil; phase = .review; return }
             if CallRemember.enabled {
                 guard reviewIsCurrent, finished.call.id == callID else { throw CancellationError() }
                 reflected = CallRemember.rows(finished.items, callID: callID)
@@ -353,18 +375,8 @@ final class CallSession: Identifiable {
         forgetTranscript(callID)
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
-        if let pause = selection.pause, !Task.isCancelled, !store.schedulingStopped {
-            if store.failed, pause.day == Timestamp.planDay(store.sources.now()) {
-                applyFailure = "進み具合は反映しました。タスクを読み込めなかったため、休止はまだです。もう一度保存してください。"
-                return false
-            }
-            if pause.isCurrent(in: store, afterApproval: true) {
-                await store.pauseForToday(pause.taskID, paused: true, on: pause.day)
-            }
-        }
-        if !fromWatch, let start = selection.latestPlannedStart, start > .now {
-            await store.updateReminderAccess(.plannedTask)
-        }
+        applyFailure = await finishPreferences(selection, fromWatch: fromWatch)
+        guard applyFailure == nil, reviewIsCurrent else { return false }
         if CallRemember.enabled { reflected += items.filter { $0.canApply && $0.on } }
         hasApplied = true
         decomposeFailedCount = response.decomposeFailed?.count ?? 0
