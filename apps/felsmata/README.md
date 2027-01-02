@@ -67,3 +67,12 @@ open FELSMATA.xcodeproj
 - **配布順（W3）**　アプリを先に配布します。既存アプリにも影響するため、対象者が全員この画面を使える版へ更新したことを確認するまで、サーバーの `MORNING_DRAFT_ENABLED` は無効のままにします。未更新者が残る環境では一括で有効にできません。
 - **着手の電話（W4）**　案を作る前から画面に停止条件を表示します。仮案だけの日は、別途約束した着手の電話も止まります。確定後も承認枠の作業・工程・開始時刻と一致しない電話は止まります。承認だけで新しい電話は予約されません。閉じても確定・取り下げは行いません。
 - 日本時間の午前4時が計画日の境界です。編集と承認は作成時の基準時刻で再検査します。再起動、競合、開始済みの可動枠がある場合は再計算します。工程または当日の取り下げは当日中に戻せません。端末の通知は先に抑止し、送信結果が不明な間は同じ操作を再送できます。取り下げの識別子と版、承認枠の時刻は本人・計画日別に端末に保存します。再起動後も未反映の取り下げを再送できます。機能を無効にしても取り下げた工程の通知は停止したままです。サーバーが無効な間は「利用準備中」と表示します。
+
+
+### Enablement judgment — W4 (morning draft / Screen B)
+
+`Grok Bot judgment, not owner-approved.`
+
+- **Decision:** Option 1 — keep separately agreed start calls ringing until withdrawn.
+- **Before enable:** #187 follow-up required; Screen B warning is interim only.
+- Flags stay default-off (reversible).
