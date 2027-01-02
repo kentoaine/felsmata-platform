@@ -32,6 +32,7 @@ struct EnabledCallRememberTests {
     @Test func coldLaunchAndAccountSwitch() async throws {
         try await CallRemember.$enabled.withValue(true) {
             let sample = try #require(SampleData.store())
+            await sample.load()
             let owner = try #require(sample.profile?.userId)
             let api = APIClient(baseURL: sample.api.baseURL, accessToken: { "sample" },
                                 transport: { _ in throw URLError(.notConnectedToInternet) })
