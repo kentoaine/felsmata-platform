@@ -36,6 +36,8 @@ import { plan } from "./routes/plan";
 import { reactions } from "./routes/reactions";
 import { profile } from "./routes/profile";
 import { schedule } from "./routes/schedule";
+import { taskLinks } from "./routes/task-links";
+import { taskCorrections } from "./routes/task-corrections";
 import { tasks } from "./routes/tasks";
 import { expireActionReactions } from "./connectors/connector-service";
 import { sweepConversations } from "./calls/voice-cleanup";
@@ -89,6 +91,8 @@ const v1 = new Hono<AppEnv>()
   .route("/groups", groupApi)
   .route("/", profile)
   .route("/", tasks)
+  .route("/", taskLinks)
+  .route("/", taskCorrections)
   .route("/", focusSessions)
   .route("/", plan)
   .route("/", reactions)

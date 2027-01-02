@@ -115,8 +115,10 @@ function commonSteps(task: TaskWithTree, branch: ScopeQuestion, retained: Return
 
 async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, request: Request) {
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
-  const [weights, asked] = await Promise.all([
+  const [weights, asked, linked] = await Promise.all([
     loadCallWeights(db), taskQuestionState(db, task.id, signal),
+    task.fm_task_nodes.some(n => n.origin === "ai") ? db.select("fm_protected_link_nodes",
+      `select=id&task_id=eq.${task.id}&order=id`, z.object({ id: z.uuid() }), signal) : [],
   ]);
   const { assumptions } = request;
   const purpose = assumptions?.length ? { ...task, goal: [task.goal, ...assumptions].filter(Boolean).join("。") } : task;
@@ -125,7 +127,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   const quantity = settings.kind && scope.kind !== settings.kind ? null : settings.quantity;
   const kind = scope.kind && quantity !== null && quantity > taskKindSpec(scope.kind).maxQuantity ? null : scope.kind;
   const answers = asked.answers.length ? asked.answers : undefined;
-  const retained = retainedNodes(task.fm_task_nodes);
+  const retained = retainedNodes(task.fm_task_nodes, new Set(linked.map(row => row.id)));
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;
   if (branch?.confirmFirst) {

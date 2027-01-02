@@ -130,6 +130,10 @@ targets:
     platform: iOS
     sources:
       - FELSMATATests
+      - path: ../../../backend/api/test/calls/scheduling/morning-start.json
+        createIntermediateGroups: false
+        group: FELSMATATests
+        buildPhase: resources
       - path: ../../../backend/rhythm/fixtures/condition-drivers.json
         buildPhase: resources
     settings:

@@ -15,6 +15,7 @@ const connectorRpcs = [
 
 const tables = [
   ...connectorTables,
+  "fm_current_task_links", "fm_protected_link_nodes",
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_task_questions", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_day_answers", "fm_context_items", "fm_memory_embeddings", "fm_query_embeddings", "fm_task_embeddings", "fm_task_memory_links",
@@ -25,6 +26,8 @@ const tables = [
 ] as const;
 const rpcs = [
   ...connectorRpcs,
+  "fm_add_task_link", "fm_remove_task_link",
+  "fm_read_day_proposal", "fm_save_day_proposal",
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task", "fm_mcp_proposal_context", "fm_mcp_propose_tasks",
   "fm_mcp_share_context", "fm_mcp_context_gaps", "fm_mcp_attach_preparation", "fm_answer_day_question", "fm_reply_context", "fm_save_ingestion",
   "fm_mcp_pairing_offer", "fm_mcp_issue_link", "fm_record_day_decision", "fm_mcp_schedule", "fm_mcp_preparation_target",
@@ -35,6 +38,7 @@ const rpcs = [
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_apply_call_items",
   "fm_replace_task_steps", "fm_replace_task_plan", "fm_apply_call_review",
+  "fm_record_task_correction", "fm_task_correction_state",
   "fm_create_open_task", "fm_replace_task_tree", "fm_save_task_tree", "fm_edit_task_node", "fm_set_node_done",
   "fm_task_time_actuals", "fm_action_actuals", "fm_record_action_reaction", "fm_expire_action_reactions", "fm_finish_focus_session", "fm_set_focus_place",
   "fm_claim_embedding", "fm_finish_embedding", "fm_reserve_query_embeddings", "fm_claim_memory_rank",

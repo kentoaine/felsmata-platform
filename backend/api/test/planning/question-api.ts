@@ -103,7 +103,7 @@ export function server(items: ReturnType<typeof context>[] = []) {
         return Response.json(p_item_ids.length);
       }
       case "fm_profiles": return Response.json([profile]);
-      case "fm_tasks": return Response.json(url.searchParams.get("select") === "planned_at" ? tasks.filter(t => t.planned_at) : tasks);
+      case "fm_tasks": return Response.json(url.searchParams.get("select") === "id,planned_at" ? tasks.filter(t => t.planned_at) : tasks);
       case "fm_mcp_grants": return Response.json(grants);
       case "fm_memories": return Response.json(memories);
       case "fm_context_items": return Response.json(items);

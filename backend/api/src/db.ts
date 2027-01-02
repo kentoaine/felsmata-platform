@@ -79,7 +79,11 @@ export class Db {
     });
     if (!response.ok) {
       if (this.failureLog === "upstream") logUpstreamStatus("PostgREST", endpoint.name, response.status);
-      if (endpoint.name === "fm_group_plan_task") {
+      if (response.status === 400 && (endpoint.name === "fm_edit_task_node" || endpoint.name === "fm_save_task_tree"
+        || endpoint.name === "fm_replace_task_tree")) {
+        const cycle = z.object({ code: z.literal("FML01") }).safeParse(await response.json().catch(() => null));
+        if (cycle.success) throw new HttpError(409, "link_cycle");
+      } else if (endpoint.name === "fm_group_plan_task") {
         const failure = z.object({ code: z.string() }).safeParse(await response.json().catch(() => null));
         if (failure.success && failure.data.code === "22023") throw new HttpError(400, "invalid_input");
         if (failure.success && failure.data.code === "54000") throw new HttpError(429, "rate_limited");

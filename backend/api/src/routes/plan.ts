@@ -8,16 +8,18 @@ import { syncAgreedStarts } from "../planning/agreed-starts";
 import { replayTime, saveAnswer } from "../planning/day-answers";
 import { dayInput } from "../planning/day-input";
 import { recordPlacements } from "../planning/placements";
+import { dayProposals } from "./day-proposals";
 import { planChange } from "../planning/question-text";
 import { assembleDay, loadDay, syncContact, todaysPlan } from "../planning/today";
 
 const answer = z.strictObject({ optionId: z.string().min(1).max(120), day: dayInput });
 
 export const plan = new Hono<AppEnv>()
+  .route("/plan/today", dayProposals)
   .post("/plan/today", zValidator("json", dayInput), async (c) => {
     const input = c.req.valid("json");
     const today = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
-    await recordPlacements(c.var.db, today, input.now);
+    if (c.env.MORNING_DRAFT_ENABLED !== "true") await recordPlacements(c.var.db, today, input.now);
     return c.json(today.plan);
   })
   .post("/questions/:id/answer", zValidator("json", answer), async c => {
@@ -31,7 +33,7 @@ export const plan = new Hono<AppEnv>()
     if (prior) {
       const structured = await replayTime(db, id, optionId, prior);
       const today = await assembleDay(input, structured);
-      await syncContact(c.env, user.userId, today, checkedAt);
+      if (c.env.MORNING_DRAFT_ENABLED !== "true") await syncContact(c.env, user.userId, today, checkedAt);
       return c.json({ plan: today.plan, changed: "回答は反映済み。", structured });
     }
     const before = await assembleDay(input);
@@ -42,9 +44,9 @@ export const plan = new Hono<AppEnv>()
     const structured = choice.time && "structured" in choice.time ? choice.time.structured : undefined;
     const appliedAt = Date.now();
     const after = await assembleDay(await loadDay(db, c.env, user.userId, day), structured);
-    await syncContact(c.env, user.userId, after, appliedAt);
+    if (c.env.MORNING_DRAFT_ENABLED !== "true") await syncContact(c.env, user.userId, after, appliedAt);
     if (result === "applied") {
-      await recordPlacements(db, after, day.now);
+      if (c.env.MORNING_DRAFT_ENABLED !== "true") await recordPlacements(db, after, day.now);
       if (choice.effect.task?.planned_at === null) await syncAgreedStarts(db, c.env, user.userId);
       if (choice.time && "preference" in choice.time) indexAfterSave(c);
     }

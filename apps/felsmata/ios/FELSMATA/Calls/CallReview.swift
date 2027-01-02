@@ -40,17 +40,18 @@ enum ReviewGroup: String, CaseIterable {
 struct ReviewItem: Identifiable, Equatable {
     let id: UUID
     let group: ReviewGroup
-    let title: String
+    var title: String
     let note: String
     /// 「進め方」の変更。持つ項目は記憶とは分けて出し、端末の記憶には入れない。
     let weight: WeightChangeDTO?
     let callRule: CallPreference?
-    let localBlock: LifeBlock?
+    var localBlock: LifeBlock?
     let isRest: Bool
     private(set) var plannedStart: Date?
     let memoryChange: MemoryChangeDTO?
     let memoryQuestion: String?
     private(set) var canApply = true
+    private(set) var reportedProgress: ProgressNote?
     private(set) var isProgress = false
     private(set) var candidateID: UUID?
     private(set) var needsConfirmation = false
@@ -101,7 +102,7 @@ struct ReviewItem: Identifiable, Equatable {
         isRest = item.detail.restMinutes != nil
         if let progress = item.detail.actionProgress {
             let action = progress.actionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard group == .plan, !action.isEmpty, item.detail.taskId != nil,
+            guard group == .plan, !action.isEmpty, let taskID = item.detail.taskId,
                   ActionCheckpoint(rawValue: progress.previous) != nil, progress.previous < progress.percent,
                   let checkpoint = ActionCheckpoint(rawValue: progress.percent),
                   count == nil, item.detail.dueAt == nil, item.detail.invalidDue != true, item.detail.startAt == nil,
@@ -109,6 +110,7 @@ struct ReviewItem: Identifiable, Equatable {
                   item.detail.callRule == nil, memoryChange == nil, item.detail.weight == nil else { return nil }
             callRule = nil
             localBlock = nil
+            reportedProgress = ProgressNote(task: taskID, action: progress.actionId, percent: progress.percent)
             isProgress = true
             title = item.title
             let label = "\(checkpoint.title)（\(progress.percent)%）"
@@ -269,6 +271,7 @@ struct CallProgressPause: Equatable {
 
 extension Store {
     func reviewItems(_ rows: [CallItemDTO], for call: CallDTO?) -> [ReviewItem] {
+        let rows = CallRemember.enabled ? CallRemember.rows(rows, callID: call?.id).filter { $0.accepted == nil } : rows
         let unique = rows.count { $0.detail.actionProgress != nil } == 1
         return rows.compactMap { row in
             guard row.detail.candidateId == nil || row.callId == call?.id else { return nil }

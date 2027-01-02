@@ -41,11 +41,12 @@ export const slides = {
 };
 
 interface Options {
+  linkedNodes?: string[];
   rows?: TaskWithTree[];
   weights?: { kind: string; phase_key: string; source: string; skip: boolean; multiplier: number; updated_at: string }[];
   answer?: object;
   beforePlan?: (task: TaskWithTree) => void;
-  failPlan?: "network" | "database" | "read";
+  failPlan?: "network" | "database" | "read" | "link_cycle";
   failFirstAction?: boolean;
   context?: {
     consent?: boolean;
@@ -111,6 +112,7 @@ export function setup(options: Options = {}) {
       searches.push(body);
       return json(context?.related ?? []);
     }
+    if (table === "fm_protected_link_nodes") return json((options.linkedNodes ?? []).map(id => ({ id })));
     if (table === "fm_group_task_links") return json([]);
     if (table === "fm_task_questions") {
       if (init.method === "POST") {
@@ -137,6 +139,7 @@ export function setup(options: Options = {}) {
         && (!searchParams.has("skip") || row.skip) && (!filter("source") || row.source === filter("source"))));
     }
     if (table === "rpc/fm_save_task_tree" || table === "rpc/fm_edit_task_node") {
+      if (options.failPlan === "link_cycle") return Promise.resolve(Response.json({ code: "FML01" }, { status: 400 }));
       const { p_task_id } = z.object({ p_task_id: z.uuid() }).parse(body);
       const task = rows.find(row => row.id === p_task_id);
       if (table === "rpc/fm_edit_task_node") {
@@ -147,7 +150,7 @@ export function setup(options: Options = {}) {
       if (options.failPlan === "database") return Promise.resolve(new Response(null, { status: 503 }));
       if (options.failPlan === "network") return Promise.reject(new TypeError("network unavailable"));
       if (task) options.beforePlan?.(task);
-      return json(fakeReplaceTree(task, body));
+      return json(fakeReplaceTree(task, body, options.linkedNodes));
     }
     if (table === "rpc/fm_create_open_task") {
       const { p_task } = z.strictObject({ p_task: z.record(z.string(), z.unknown()) }).parse(body);
@@ -177,7 +180,7 @@ export function setup(options: Options = {}) {
         project(task);
         return json([task]);
       }
-      if (searchParams.get("select") === "planned_at") return json([]);
+      if (searchParams.get("select") === "id,planned_at") return json([]);
       if (options.failPlan === "read" && rpcBodies.length > 0) return Promise.resolve(new Response(null, { status: 503 }));
       if (searchParams.get("status") === "eq.done") return json(matches.filter(t => t.status === "done"));
       if (searchParams.get("status") === "in.(open,inbox)") return json(matches.filter(t => t.status === "open" || t.status === "inbox"));

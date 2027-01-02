@@ -66,7 +66,7 @@ export async function assembleDay(input: DayPlanInput, structured?: LocalTime, p
   };
 }
 
-type PlanEnv = Pick<Env, "TIME_ZONE"> & Partial<Pick<Env, "CALL_SCHEDULER">>;
+type PlanEnv = Pick<Env, "TIME_ZONE" | "MORNING_DRAFT_ENABLED"> & Partial<Pick<Env, "CALL_SCHEDULER">>;
 
 export async function syncContact(env: PlanEnv, userId: string, today: Awaited<ReturnType<typeof assembleDay>>, checkedAt: number) {
   const { CALL_SCHEDULER, TIME_ZONE } = env;
@@ -82,6 +82,7 @@ export async function syncContact(env: PlanEnv, userId: string, today: Awaited<R
 export async function todaysPlan(db: Db, env: PlanEnv, userId: string, input: DayInput, purpose: "plan" | "call" = "plan") {
   const checkedAt = Date.now();
   const today = await assembleDay(await loadDay(db, env, userId, input), undefined, purpose);
+  if (env.MORNING_DRAFT_ENABLED === "true") return today;
   await syncContact(env, userId, today, checkedAt);
   const { profile, plan, tasks } = today;
   if (profile.onboarded_at && (profile.morning_call_minutes !== null || profile.evening_call_minutes !== null || tasks.some(task => task.planned_at))

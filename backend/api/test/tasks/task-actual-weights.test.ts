@@ -28,7 +28,7 @@ function setup() {
     if (pathname.endsWith("/fm_tasks")) {
       if (searchParams.get("status") === "in.(open,inbox)" && task.status === "done") return Response.json([]);
       if (init.method === "PATCH" && typeof init.body === "string") Object.assign(task, JSON.parse(init.body) as unknown);
-      return Response.json(searchParams.get("select") === "planned_at" ? [] : [task]);
+      return Response.json(searchParams.get("select") === "id,planned_at" ? [] : [task]);
     }
     if (pathname.endsWith("/fm_task_kind_weights")) {
       if (init.method === "DELETE") {

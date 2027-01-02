@@ -117,6 +117,21 @@ function fillMissingTimes(detail: ReviewRow["detail"], other: ReturnType<typeof 
   else if (other.invalidDue) detail.invalidDue = true;
 }
 
+/** メモ同士の訂正は後の指定を採る。新規タスクだけは締切が違えば別件として確認する。 */
+function mergeNoteTimes(rows: ReviewRow[], times: ReturnType<typeof reviewTimes>, separateDeadlines: boolean) {
+  const { dueAt, startAt } = times;
+  const prior = separateDeadlines && dueAt
+    ? rows.find(row => !row.detail.dueAt || Date.parse(row.detail.dueAt) === Date.parse(dueAt))
+    : rows.at(-1);
+  if (!prior) return false;
+  if (dueAt) {
+    prior.detail.dueAt = dueAt;
+    delete prior.detail.invalidDue;
+  } else if (!prior.detail.dueAt && times.invalidDue) prior.detail.invalidDue = true;
+  if (startAt) prior.detail.startAt = startAt;
+  return true;
+}
+
 function uniqueByTitle<T extends { title: string }>(tasks: readonly T[]) {
   const index = new Map<string, T | null>();
   for (const task of tasks) {
@@ -210,6 +225,8 @@ export function mergeReviewItems({
   const modelTitles = new Set([...candidates, ...renamed, ...reserved].map((item) => titleKey(item.title)));
   const unbound = candidates.filter(row => row.item_group === "plan" && !row.detail.taskId);
   const timeNotes: NotedItem[] = [];
+  const noteRows = new Map<string, ReviewRow[]>();
+  const repeatedTasks = new Map<string, ReviewRow[]>();
   for (const [index, item] of noted.entries()) {
     if (coveredNotes.has(index) || isRestNote(item) || hideNote(item)) continue;
     const title = titleKey(item.title);
@@ -220,17 +237,24 @@ export function mergeReviewItems({
       continue;
     }
     if (item.group === "task" && existing.has(title) && "summary" in result && !item.startAt && !item.dueAt) continue;
-    const key = itemKey(item.group, item.title);
-    if (rowKeys.has(key)) continue;
-    candidates.push({
-      call_id: callId, item_group: item.group, title: item.title,
-      detail: itemDetail.parse(item.group === "memory" ? {} : reviewTimes(item, timeZone)),
-    });
+    const group = item.group === "task" && existing.get(title) ? "plan" : item.group;
+    const key = itemKey(group, item.title);
+    if (group === "memory" && rowKeys.has(key)) continue;
+    const rows = noteRows.get(key) ?? [];
+    const times = group === "memory" ? null : reviewTimes(item, timeZone);
+    const separate = group === "task" && !existing.has(title);
+    if (times && mergeNoteTimes(rows, times, separate)) continue;
+    const row = { call_id: callId, item_group: group, title: item.title, detail: itemDetail.parse(times ?? {}) };
+    candidates.push(row);
+    rows.push(row);
+    noteRows.set(key, rows);
+    if (separate && rows.length > 1) repeatedTasks.set(title, rows);
     rowKeys.add(key);
   }
   const linked = linkTaskChanges(candidates, open, existing);
   const linkedByTitle = uniqueByTitle(linked.filter(row => row.item_group !== "memory"));
-  for (const note of timeNotes) {
+  // 抽出済みの時刻は変えず、空欄だけを新しいメモから順に補う。
+  for (const note of timeNotes.reverse()) {
     const key = titleKey(note.title);
     const match = linkedByTitle.get(key);
     const times = reviewTimes(note, timeZone);
@@ -240,5 +264,5 @@ export function mergeReviewItems({
       linked.push({ call_id: callId, item_group: "plan", title: note.title, detail: itemDetail.parse(times) });
     }
   }
-  return { existing, linked, linkedByTitle, ruleTitles };
+  return { existing, linked, linkedByTitle, ruleTitles, repeatedTasks };
 }

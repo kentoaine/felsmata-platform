@@ -10,6 +10,7 @@ final class Store {
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
+    let morningTimeline: MorningTimelineModel
     let reminderAccess = ReminderAccess()
     let callPrompts: CallPrompts
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
@@ -53,6 +54,8 @@ final class Store {
     var unconfirmedAgreements: [UnconfirmedAgreements] = []
     var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
+    var progressRead: (owner: UUID, at: Date)?
+    var progressDestination: ProgressDestination?
     #if DEBUG
     var sampleReminder: FocusReminders.Reminder?
     #endif
@@ -97,7 +100,9 @@ final class Store {
     private(set) var dayReads = 0
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
-    init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
+    init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live,
+         morningTimeline: MorningTimelineModel? = nil) {
+        self.morningTimeline = morningTimeline ?? MorningTimelineModel()
         self.api = api
         callPrompts = CallPrompts(owner: database.owner)
         focusTracker = FocusTracker(api: api, owner: database.owner)
@@ -108,9 +113,7 @@ final class Store {
 
     var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
 
-    func task(_ id: UUID) -> TaskItem? {
-        tasks.first { $0.id == id }
-    }
+    func task(_ id: UUID) -> TaskItem? { tasks.first { $0.id == id } }
 
     func color(for category: String) -> Color {
         categories.first { $0.name == category }?.color ?? Theme.text3
@@ -252,6 +255,7 @@ final class Store {
     }
 
     func apply(_ response: TasksResponse, now: Date) {
+        progressRead = profile.map { ($0.userId, now) }
         categoryRows = response.categories
         taskRows = response.tasks
         completedPageIsFull = response.completedPageIsFull
@@ -270,7 +274,7 @@ final class Store {
                 return task
             }
         inbox = taskRows.compactMap(TaskMapping.inboxItem)
-        guard let plan else { return }
+        guard let plan = displayedPlan(at: now) else { return }
         let slots = Timeline.slots(plan: plan, tasks: taskRows, now: now, sentSchedule: sentSchedule, lifeBlocks: lifeBlocks)
         if replaceEmptyTimeline || Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
             timeline = slots

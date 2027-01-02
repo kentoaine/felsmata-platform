@@ -195,6 +195,17 @@ describe("分解しない経路と失敗時の保持", () => {
     expect(state.model).not.toHaveBeenCalled();
   });
 
+  it("取り込み直後と一覧の再取得時に、同名のタスクを元の ID で区別できる", async () => {
+    const state = setup();
+    for (const externalId of ["google:jan", "google:feb"]) {
+      const response = await state.post("/tasks", { title: "月次報告", source: "import", externalId });
+      expect(await response.json()).toMatchObject({ status: "inbox", external_id: externalId });
+    }
+    const list = await state.send("/tasks", "GET");
+    const { tasks } = await list.json<{ tasks: TaskWithTree[] }>();
+    expect(tasks.map(task => task.external_id).sort()).toEqual(["google:feb", "google:jan"]);
+  });
+
   it.each(["watch", "import", "manual"])("Inbox 登録 %s は受け入れまで分けず、受け入れの再送・完了取り消しでは作り直さない", async source => {
     const state = setup();
     const created = await (await state.post("/tasks", { title: "資料", source, status: source === "manual" ? "inbox" : "open" })).json<TaskWithTree>();

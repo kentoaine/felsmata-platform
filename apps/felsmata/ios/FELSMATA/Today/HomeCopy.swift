@@ -22,6 +22,7 @@ enum HomeCopy {
         case .wait: "次まで、ひと息。"
         case .rest: "少し休もう。"
         case .windDown: "そろそろ、寝る準備。"
+        case .missedApproval: "残りの予定を見直そう。"
         case .clear(true) where deadlineAtRisk: "締切の見通しを確認しよか。"
         case .clear(let hasOpenTasks): hasOpenTasks ? "今日の分は、ここまで。" : "今日は何をしよう？"
         case .failed: "つながらない。あとでもう一度。"
@@ -36,6 +37,7 @@ enum HomeCopy {
         case .rest(let until): "\(max(1, Int((until.timeIntervalSince(now) / 60).rounded(.up))))分休む"
         case .windDown: "寝る準備"
         case .clear(let hasOpenTasks): hasOpenTasks ? "今日の分はここまで" : "やることなし"
+        case .missedApproval: "確定した時間を過ぎた未完了の作業があります"
         case .failed: "計画を読み込めませんでした"
         }
     }

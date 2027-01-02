@@ -7,6 +7,7 @@ enum NowCard: Equatable {
     case rest(until: Date)
     case windDown
     case clear(hasOpenTasks: Bool)
+    case missedApproval
     case failed
     case loading
 

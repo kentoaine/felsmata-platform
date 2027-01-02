@@ -16,6 +16,7 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY?: string;
   BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;
+  MORNING_DRAFT_ENABLED?: string;
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
   APNS_VOIP_TOPIC: string;

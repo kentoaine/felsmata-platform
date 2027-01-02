@@ -220,11 +220,11 @@ function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[], text: 
   return issues;
 }
 
-export function retainedNodes(existing: NodeRow[]) {
+export function retainedNodes(existing: NodeRow[], linked = new Set<string>()) {
   const byId = new Map(existing.map(node => [node.id, node]));
   const retained = new Map<string, NodeRow>();
   for (const node of existing) {
-    if (node.origin !== "user" && !(node.is_action && node.done_at !== null)) continue;
+    if (!linked.has(node.id) && node.origin !== "user" && !(node.is_action && node.done_at !== null)) continue;
     let parent: NodeRow | undefined = node;
     while (parent && !retained.has(parent.id)) {
       retained.set(parent.id, parent);
