@@ -1,5 +1,8 @@
 // 接続先。値を入れて App.xcconfig という名前で同じフォルダに置く（App.xcconfig は Git に入れない）。
 // xcconfig では // がコメントになるため、URL は https:/$()/host の形で書く。
+// GOOGLE_IOS_REVERSED_CLIENT_ID は URL スキームになる。必ず com.googleusercontent.apps. で始め、
+// GOOGLE_IOS_CLIENT_ID（数字で始まる xxx.apps.googleusercontent.com）をそのままコピーしない。
+// 誤ると App Store Connect が 90158（URL schemes not in the correct format）でアップロードを拒否する。
 
 GOOGLE_IOS_CLIENT_ID = REPLACE.apps.googleusercontent.com
 GOOGLE_IOS_REVERSED_CLIENT_ID = com.googleusercontent.apps.REPLACE
