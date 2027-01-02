@@ -15,7 +15,7 @@ on:
       target:
         description: デプロイ対象（省略不可）
         type: choice
-        options: [db, api, web, all]
+        options: [選択してください, db, api, web, all]
         required: true
 
 permissions:
@@ -47,10 +47,13 @@ jobs:
       - run: node --test ops/test/*.test.mjs
       - run: sh backend/supabase/tests/run.sh
 
-  # main への push では検査のみ。本番配備は明示の workflow_dispatch だけ。
   deploy:
     needs: verify
-    if: github.repository == 'kentoaine/felsmata-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: >-
+      github.repository == 'kentoaine/felsmata-platform'
+      && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch'
+      && contains(fromJSON('["db","api","web","all"]'), inputs.target)
     runs-on: ubuntu-latest
     environment: production
     steps:
