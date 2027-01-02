@@ -72,13 +72,25 @@ describe("本人の関係 API", () => {
 
   it("両方向を取得して根拠を端末に返さず、ID で解除する", async () => {
     const db = fakeDb([{ id: operationId, kind: "before", from_task: from.taskId, from_node: from.nodeId,
+      state: "confirmed", prerequisite: "satisfied", from_missing: false, to_missing: false,
       from_version: version, to_task: to.taskId, to_node: null, to_version: version, wait_minutes: 10 }]);
     const response = await request("GET", "/v1/tasks/" + to.taskId + "/links");
-    expect(await response.json()).toEqual({ links: [{ id: operationId, kind: "before", from, to, waitMinutes: 10 }] });
+    expect(await response.json()).toEqual({ links: [{ id: operationId, kind: "before", state: "confirmed", prerequisite: "satisfied",
+      from: { ...from, missing: false }, to: { ...to, missing: false }, waitMinutes: 10 }] });
     expect(db.mock.calls[0]?.[0].searchParams.get("or")).toBe(`(from_task.eq.${to.taskId},to_task.eq.${to.taskId})`);
     fakeDb(true);
     expect((await request("DELETE", path + "/" + operationId)).status).toBe(204);
     fakeDb(false);
     expect((await request("DELETE", path + "/" + operationId)).status).toBe(404);
   });
+});
+
+it("削除された前提は欠損側と元の ID を返し、達成済みの前提と区別する", async () => {
+  const db = fakeDb([{ id: operationId, kind: "requires", from_task: from.taskId, from_node: from.nodeId,
+    state: "unknown", prerequisite: "unknown", from_missing: true, to_missing: false,
+    from_version: version, to_task: to.taskId, to_node: null, to_version: version, wait_minutes: 0 }]);
+  const response = await request("GET", "/v1/tasks/" + to.taskId + "/links");
+  expect(db.mock.calls[0]?.[0].pathname).toBe("/rest/v1/fm_current_task_links");
+  expect(await response.json()).toMatchObject({ links: [{ state: "unknown", prerequisite: "unknown",
+    from: { ...from, missing: true }, to: { ...to, missing: false } }] });
 });

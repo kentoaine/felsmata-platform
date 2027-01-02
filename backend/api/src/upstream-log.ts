@@ -15,7 +15,7 @@ const connectorRpcs = [
 
 const tables = [
   ...connectorTables,
-  "fm_task_links",
+  "fm_current_task_links", "fm_protected_link_nodes",
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_task_questions", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_day_answers", "fm_context_items", "fm_memory_embeddings", "fm_query_embeddings", "fm_task_embeddings", "fm_task_memory_links",

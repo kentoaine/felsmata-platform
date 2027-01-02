@@ -24,6 +24,15 @@ do $$ begin
       and has_function_privilege('anon',oid,'execute')) then raise exception 'unexpected link privileges'; end if;
 end $$;
 
+-- 欠損記録の書き込みが失敗した場合に削除ごと取り消されることを確かめる。
+create function pg_temp.fail_missing_link() returns trigger language plpgsql as $$
+begin
+  raise sqlstate 'FM001' using message = 'missing record failed';
+end $$;
+create trigger fail_missing_link before update on public.fm_task_links
+  for each row when (new.id = md5('op-41')::uuid and new.from_missing)
+  execute function pg_temp.fail_missing_link();
+
 set local role authenticated;
 select set_config('request.jwt.claim.sub', md5('links-a')::uuid::text, true);
 do $$
@@ -67,12 +76,109 @@ begin
   assert pg_temp.link(11,3,6,'same',proof) = 'candidate';
   assert (select count(id) from public.fm_task_links) = 5;
   update public.fm_task_steps set title = '旧版の編集' where id = first_step;
-  assert not exists (select id from public.fm_task_links where from_task = md5('link-5')::uuid
-    or to_task = md5('link-5')::uuid);
+  assert (select count(*) from public.fm_current_task_links where from_task = md5('link-5')::uuid
+    or to_task = md5('link-5')::uuid) = 2;
   delete from public.fm_tasks where id = md5('link-2')::uuid;
-  assert (select count(id) from public.fm_task_links) = 1;
+  assert (select count(id) from public.fm_task_links) = 5;
+  assert (select count(*) from public.fm_current_task_links where state = 'unknown' and prerequisite = 'unknown') = 2;
   assert not exists (select from public.fm_tasks where status = 'done');
 end $$;
+insert into public.fm_tasks (id,title)
+  select md5('link-' || i)::uuid, '架空のタスク' from generate_series(10,24) i;
+
+-- 木の版が変わっても、タスク全体の完了と一工程の完了を区別する。
+do $$
+declare
+  task uuid := md5('link-10')::uuid;
+  step uuid;
+begin
+  perform public.fm_replace_task_tree(task, '[
+    {"key":"a","title":"準備","is_action":true},{"key":"b","title":"提出","is_action":true}]');
+  select id into strict step from public.fm_task_nodes where task_id = task and title = '準備';
+  -- 旧工程の暗黙の順序も、別の木を経由する閉路の一部になる。
+  assert pg_temp.link(18,10,24,'before',src => (select id from public.fm_task_nodes
+    where task_id = task and title = '提出')) = 'confirmed';
+  assert pg_temp.link(19,24,10,'before',dst => step) = 'link_cycle';
+  assert pg_temp.link(20,10,11,'before') = 'confirmed';
+  update public.fm_tasks set title = '変更後' where id = task;
+  update public.fm_tasks set due_at = now() + interval '1 day' where id = md5('link-11')::uuid;
+  assert exists (select from public.fm_current_task_links l
+    join public.fm_tasks a on a.id = l.from_task join public.fm_tasks b on b.id = l.to_task
+    where l.id = md5('op-20')::uuid and l.from_version = a.updated_at and l.to_version = b.updated_at
+      and prerequisite = 'pending');
+  perform public.fm_set_step_done(step,now(),current_date);
+  assert exists (select from public.fm_current_task_links where id = md5('op-20')::uuid and prerequisite = 'pending');
+  perform public.fm_complete_task(task,'{}');
+  assert exists (select from public.fm_current_task_links where id = md5('op-20')::uuid and prerequisite = 'satisfied');
+end $$;
+
+do $$
+declare
+  claim jsonb := '{"occurrence":"1","outcomeId":"report","acceptance":"sent"}';
+  proof jsonb := jsonb_build_object('source','owner','from',claim,'to',claim);
+  other jsonb := replace(proof::text,'report','other')::jsonb;
+begin
+  assert pg_temp.link(21,12,13,'same',jsonb_set(proof,'{to,occurrence}','"2"')) = 'rejected';
+  update public.fm_tasks set title = '変更後' where id = md5('link-12')::uuid;
+  assert pg_temp.link(22,12,13,'same',proof) = 'candidate';
+
+  -- 競合する記録を先に取り消しても、後に取り消しても結論は変わらない。
+  assert pg_temp.link(30,14,15,'same',proof) = 'confirmed';
+  assert pg_temp.link(31,15,16,'same',other) = 'candidate';
+  assert pg_temp.link(30,14,15,'same',proof) = 'candidate';
+  assert public.fm_remove_task_link(md5('op-31')::uuid);
+  assert pg_temp.link(30,14,15,'same',proof) = 'confirmed';
+  assert pg_temp.link(32,18,19,'same',other) = 'confirmed';
+  assert public.fm_remove_task_link(md5('op-32')::uuid);
+  assert pg_temp.link(33,17,18,'same',proof) = 'confirmed';
+
+  -- 競合中に追加した依存で閉路ができる間は復帰させない。
+  assert pg_temp.link(34,15,16,'same',other) = 'candidate';
+  assert pg_temp.link(35,14,15,'before') = 'confirmed';
+  assert public.fm_remove_task_link(md5('op-34')::uuid);
+  assert pg_temp.link(30,14,15,'same',proof) = 'candidate';
+  assert public.fm_remove_task_link(md5('op-35')::uuid);
+  assert pg_temp.link(30,14,15,'same',proof) = 'confirmed';
+  assert pg_temp.link(36,18,19,'same',other) = 'candidate';
+  delete from public.fm_tasks where id = md5('link-19')::uuid;
+  assert pg_temp.link(33,17,18,'same',proof) = 'confirmed';
+end $$;
+
+do $$
+declare
+  task uuid := md5('link-20')::uuid;
+  step uuid;
+  parent uuid;
+  first_step uuid;
+begin
+  perform public.fm_replace_task_tree(task, '[
+    {"key":"g","title":"目標","is_action":false,"done_criteria":"提出済み"},
+    {"key":"a","title":"準備","is_action":true,"after":[]},
+    {"key":"b","title":"提出","parent_key":"g","is_action":true,"after":["a"]}]');
+  select id,parent_id,after_ids[1] into strict step,parent,first_step
+    from public.fm_task_nodes where task_id = task and title = '提出';
+  assert pg_temp.link(40,20,21,'requires',src => step) = 'confirmed';
+  perform public.fm_replace_task_tree(task, '[{"key":"c","title":"確認","is_action":true}]');
+  assert (select count(*) from public.fm_task_nodes where id in (step,parent,first_step)
+    and origin = 'ai' and archived_at is null) = 3;
+  assert exists (select from public.fm_task_nodes where id = step and parent_id = parent and after_ids = array[first_step]);
+  assert exists (select from public.fm_current_task_links where from_node = step and prerequisite = 'pending');
+  assert pg_temp.link(42,20,21,'before',src => first_step) = 'confirmed';
+  update public.fm_task_nodes set archived_at = now() where id = step;
+  assert exists (select from public.fm_current_task_links where from_node = step and from_missing and state = 'unknown');
+  delete from public.fm_tasks where id = task;
+  assert exists (select from public.fm_current_task_links where from_node = first_step and from_task = task
+    and from_missing and not to_missing and prerequisite = 'unknown');
+
+  assert pg_temp.link(41,22,23,'before') = 'confirmed';
+  begin
+    delete from public.fm_tasks where id = md5('link-22')::uuid;
+    raise exception '欠損を記録できないのに削除された';
+  exception when sqlstate 'FM001' then null;
+  end;
+  assert pg_temp.link(41,22,23,'before') = 'confirmed';
+end $$;
+
 select set_config('request.jwt.claim.sub', md5('links-b')::uuid::text, true);
 do $$ begin
   assert not exists (select id from public.fm_task_links);

@@ -50,7 +50,7 @@ export function project(task: TaskWithTree) {
   visit(null);
 }
 
-export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
+export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown, linkedNodes?: string[]) {
   const change = args.parse(body);
   if (!task || task.id !== change.p_task_id) return null;
   const done = task.fm_task_nodes.filter(n => n.is_action && n.done_at).map(n => n.id);
@@ -60,7 +60,7 @@ export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
   }
   const nodes = Array.isArray(change.p_nodes) ? change.p_nodes : change.p_nodes.nodes;
   if (!Array.isArray(change.p_nodes)) task.brief = change.p_nodes.brief;
-  const keep = keptAfterReplacement(task.fm_task_nodes, retainedNodes(task.fm_task_nodes).rows, nodes);
+  const keep = keptAfterReplacement(task.fm_task_nodes, retainedNodes(task.fm_task_nodes, new Set(linkedNodes)).rows, nodes);
   task.fm_task_nodes = task.fm_task_nodes.filter(n => keep.has(n));
   const keptIds = new Set(task.fm_task_nodes.map(n => n.id));
   for (const node of task.fm_task_nodes) if (node.after_ids) node.after_ids = node.after_ids.filter(id => keptIds.has(id));

@@ -41,6 +41,7 @@ export const slides = {
 };
 
 interface Options {
+  linkedNodes?: string[];
   rows?: TaskWithTree[];
   weights?: { kind: string; phase_key: string; source: string; skip: boolean; multiplier: number; updated_at: string }[];
   answer?: object;
@@ -111,6 +112,7 @@ export function setup(options: Options = {}) {
       searches.push(body);
       return json(context?.related ?? []);
     }
+    if (table === "fm_protected_link_nodes") return json((options.linkedNodes ?? []).map(id => ({ id })));
     if (table === "fm_group_task_links") return json([]);
     if (table === "fm_task_questions") {
       if (init.method === "POST") {
@@ -147,7 +149,7 @@ export function setup(options: Options = {}) {
       if (options.failPlan === "database") return Promise.resolve(new Response(null, { status: 503 }));
       if (options.failPlan === "network") return Promise.reject(new TypeError("network unavailable"));
       if (task) options.beforePlan?.(task);
-      return json(fakeReplaceTree(task, body));
+      return json(fakeReplaceTree(task, body, options.linkedNodes));
     }
     if (table === "rpc/fm_create_open_task") {
       const { p_task } = z.strictObject({ p_task: z.record(z.string(), z.unknown()) }).parse(body);

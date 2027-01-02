@@ -32,8 +32,10 @@ export const taskLinkInput = z.strictObject({
 });
 
 const result = z.enum(["confirmed", "candidate", "rejected", "invalid_link", "endpoint_not_found",
-  "task_changed", "link_conflict", "link_cycle", "expired"]);
+  "task_changed", "link_conflict", "link_cycle", "expired", "unknown"]);
 const row = z.object({
+  state: z.enum(["confirmed", "unknown"]), prerequisite: z.enum(["pending", "satisfied", "unknown"]).nullable(),
+  from_missing: z.boolean(), to_missing: z.boolean(),
   id, kind, from_task: id, from_node: id.nullable(), from_version: version,
   to_task: id, to_node: id.nullable(), to_version: version, wait_minutes: z.int32().nonnegative(),
 });
@@ -49,17 +51,17 @@ export const taskLinks = new Hono<AppEnv>()
     if (state === "invalid_link") throw new HttpError(400, state);
     if (state === "endpoint_not_found") throw new HttpError(404, state);
     if (state === "rejected") return c.json({ id: operationId, state, reason: "conflicting_fields" });
-    if (state !== "confirmed" && state !== "candidate") throw new HttpError(409, state);
+    if (state !== "confirmed" && state !== "candidate" && state !== "unknown") throw new HttpError(409, state);
     return c.json({ id: operationId, state });
   })
   .get("/tasks/:id/links", zValidator("param", normalizedId), async c => {
     const { id } = c.req.valid("param");
-    const rows = await c.var.db.selectAll("fm_task_links",
+    const rows = await c.var.db.selectAll("fm_current_task_links",
       `select=${Object.keys(row.shape).join(",")}&or=(from_task.eq.${id},to_task.eq.${id})&order=id`, row);
     return c.json({ links: rows.map(link => ({
-      id: link.id, kind: link.kind, waitMinutes: link.wait_minutes,
-      from: { taskId: link.from_task, nodeId: link.from_node, version: link.from_version },
-      to: { taskId: link.to_task, nodeId: link.to_node, version: link.to_version },
+      id: link.id, kind: link.kind, state: link.state, prerequisite: link.prerequisite, waitMinutes: link.wait_minutes,
+      from: { taskId: link.from_task, nodeId: link.from_node, version: link.from_version, missing: link.from_missing },
+      to: { taskId: link.to_task, nodeId: link.to_node, version: link.to_version, missing: link.to_missing },
     })) });
   })
   .delete("/task-links/:id", zValidator("param", normalizedId), async c => {
