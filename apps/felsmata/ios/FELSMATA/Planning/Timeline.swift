@@ -71,7 +71,7 @@ enum Timeline {
             case .start(let piece), .wait(let piece): slot.represents(piece)
             case .rest(let until): slot.kind == .rest && slot.span.upperBound == until
             case .windDown: slot.kind == .sleep
-            case .clear, .failed, .loading: false
+            case .clear, .missedApproval, .failed, .loading: false
             }
         }
         return selected ?? slots.firstIndex { $0.span.contains(now) }

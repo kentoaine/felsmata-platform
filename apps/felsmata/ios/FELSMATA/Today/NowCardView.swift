@@ -152,6 +152,7 @@ struct NowCardView: View {
         switch card {
         case .rest: "cup.and.saucer"
         case .windDown: "moon"
+        case .missedApproval: "clock.arrow.circlepath"
         case .clear: "checkmark.circle"
         default: "wifi.slash"
         }

@@ -4,7 +4,6 @@ import SwiftUI
 struct CallSessionView: View {
     @Environment(Store.self) private var store
     @Bindable var session: CallSession
-    @State private var feedbackFailed = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -18,7 +17,9 @@ struct CallSessionView: View {
                 }
             case .wrappingUp: waiting
             case .review:
-                if session.decomposeFailedCount > 0 {
+                if CallRemember.enabled {
+                    CallRememberView(session: session)
+                } else if session.decomposeFailedCount > 0 {
                     appliedReview
                 } else if let reason = session.finishFailure {
                     CallUnsavedView(session: session, reason: reason)
@@ -212,20 +213,7 @@ struct CallSessionView: View {
                             .card()
                             .accessibilityIdentifier("evening-summary")
                     }
-                    if let feedback = store.callFeedback, feedback.sessionID == session.id {
-                        let marked = feedback.outcome.response == .badTime
-                        Button {
-                            do {
-                                try store.markBadTime(sessionID: session.id)
-                                feedbackFailed = false
-                            } catch { feedbackFailed = true }
-                        } label: {
-                            Label(marked ? "記録しました" : "いまは良くなかった", systemImage: marked ? "checkmark.circle" : "phone.down")
-                                .frame(minHeight: 44)
-                        }
-                        .disabled(marked)
-                        if feedbackFailed { Text("保存できませんでした").font(.footnote) }
-                    }
+                    CallTimingFeedback(session: session)
                     CallReviewChoices(session: session)
                 }
             }
@@ -293,5 +281,28 @@ struct CallSessionView: View {
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct CallTimingFeedback: View {
+    @Environment(Store.self) private var store
+    let session: CallSession
+    @State private var feedbackFailed = false
+
+    var body: some View {
+        if let feedback = store.callFeedback, feedback.sessionID == session.id {
+            let marked = feedback.outcome.response == .badTime
+            Button {
+                do {
+                    try store.markBadTime(sessionID: session.id)
+                    feedbackFailed = false
+                } catch { feedbackFailed = true }
+            } label: {
+                Label(marked ? "記録しました" : "いまは良くなかった", systemImage: marked ? "checkmark.circle" : "phone.down")
+                    .frame(minHeight: 44)
+            }
+            .disabled(marked)
+            if feedbackFailed { Text("保存できませんでした").font(.footnote) }
+        }
     }
 }

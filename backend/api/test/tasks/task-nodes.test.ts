@@ -392,3 +392,16 @@ describe("本人のタスクの節", () => {
     expect(db.mock.calls[0]?.[0].searchParams.get("archived_at")).toBe("is.null");
   });
 });
+
+it("別の木を経由して循環する並べ替え・追加・再分解には 409 と理由を返す", async () => {
+  const { row, last, parent } = tree();
+  const state = setup({ rows: [row], failPlan: "link_cycle", answer: slides });
+  for (const response of [
+    await state.patch("/nodes/" + last.id, { position: 0 }),
+    await state.post("/tasks/" + row.id + "/nodes", { title: "追加", isAction: true, parentId: parent.id }),
+    await state.post("/tasks/" + row.id + "/decompose", { force: true }),
+  ]) {
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "link_cycle" });
+  }
+});

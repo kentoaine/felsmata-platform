@@ -231,8 +231,16 @@ test("Actions の権限・固定 SHA・本番ゲート・ステップ限定の4�
   assert.doesNotMatch(deploy, /pull_request/);
   const [verify, production] = deploy.split("\n  deploy:\n");
   assert.doesNotMatch(verify, /secrets\.|environment:/);
-  for (const job of [verify, production])
-    assert.match(job, /if: github\.repository == 'kentoaine\/felsmata-platform' && github\.ref == 'refs\/heads\/main'/);
+  const main = "github.repository == 'kentoaine/felsmata-platform' && github.ref == 'refs/heads/main'";
+  assert.match(verify, /^  push:\n    branches: \[main\]/m);
+  const target = verify.split("  workflow_dispatch:\n    inputs:\n      target:\n")[1].split("\n\n")[0];
+  assert.match(target, /type: choice/);
+  assert.match(target, /options: \[選択してください, db, api, web, all\]/);
+  assert.match(target, /required: true/);
+  assert.doesNotMatch(target, /default:/);
+  assert.equal(verify.match(/^    if: (.+)$/m)?.[1], main);
+  const gate = production.match(/^    if: >-\n((?:      .+\n)+)/m)?.[1].trim().replace(/\s+/g, " ");
+  assert.equal(gate, `${main} && github.event_name == 'workflow_dispatch' && contains(fromJSON('["db","api","web","all"]'), inputs.target)`);
   assert.match(production, /needs: verify/);
   assert.match(production, /environment: production/);
   const [install, step] = production.split("      - name: Deploy\n");
@@ -242,6 +250,7 @@ test("Actions の権限・固定 SHA・本番ゲート・ステップ限定の4�
   assert.deepEqual(bindings.map(m => m[1]).sort(), expected);
   assert.deepEqual(githubEnvSecrets().sort(), expected);
   assert.equal((deploy.match(/secrets\./g) || []).length, expected.length);
-  assert.deepEqual(deploy.split("\n").filter(line => line.includes("inputs.target")).map(s => s.trim()), ["DEPLOY_TARGET: ${{ inputs.target || 'all' }}"]);
+  assert.match(step, /^          DEPLOY_TARGET: \$\{\{ inputs\.target \}\}$/m);
+  assert.doesNotMatch(deploy, /inputs\.target \|\| 'all'/);
   assert.match(step, /run: node ops\/ci-deploy\.mjs --target "\$DEPLOY_TARGET"/);
 });

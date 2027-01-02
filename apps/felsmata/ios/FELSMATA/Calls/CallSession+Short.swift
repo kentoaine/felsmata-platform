@@ -31,7 +31,7 @@ extension Store {
         case .action:
             let piece: DayDecision.Piece?
             if let action = invitation?.actionID {
-                piece = currentPlan(at: now)?.decision?.blocks.first {
+                piece = startCallPlan(at: now)?.decision?.blocks.first {
                     $0.actionId == action && $0.end > now.timeIntervalSince1970 * 1000
                 }
             } else {

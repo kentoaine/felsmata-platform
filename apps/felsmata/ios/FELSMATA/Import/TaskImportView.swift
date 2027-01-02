@@ -330,8 +330,8 @@ struct TaskImportView: View {
     }
 
     private func applyLoadedCandidates(_ load: NotionCandidateLoad) {
-        let existing = Set(store.tasks.map(\.title) + store.inbox.map(\.title))
-        let filtered = TaskImport.filterNew(load.candidates, existingTitles: existing)
+        let existingExternalIds = Set(store.taskRows.compactMap(\.externalId))
+        let filtered = TaskImport.filterNew(load.candidates, existingExternalIds: existingExternalIds)
         candidates = filtered
         truncated = load.truncated
         notice = filtered.isEmpty ? .noCandidates : nil

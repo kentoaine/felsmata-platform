@@ -132,8 +132,12 @@ enum TaskImport {
         }
     }
 
-    static func filterNew(_ fetched: [ImportCandidate], existingTitles: Set<String>) -> [ImportCandidate] {
-        fetched.filter { !existingTitles.contains($0.title) }
+    /// 既に取り込んだ元 ID だけを除外する。題名だけでは隠さない（同名の別月・別件を残す）。
+    static func filterNew(_ fetched: [ImportCandidate], existingExternalIds: Set<String>) -> [ImportCandidate] {
+        fetched.filter { candidate in
+            guard let id = candidate.externalId, !id.isEmpty else { return true }
+            return !existingExternalIds.contains(id)
+        }
     }
 
     static func input(for candidate: ImportCandidate, categories: [TaskCategory]) -> NewTaskInput {

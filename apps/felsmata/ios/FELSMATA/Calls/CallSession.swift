@@ -14,7 +14,6 @@ final class CallSession: Identifiable {
     }
 
     private enum TranscriptSource { case live, saved }
-
     /// 抽出はモデルの応答待ちで 10 秒を超える。通常の 30 秒では長い通話が切れる。
     static let finishTimeout: TimeInterval = 90
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
@@ -40,7 +39,9 @@ final class CallSession: Identifiable {
     private(set) var applyFailure: String?
     private(set) var isApplying = false
     private(set) var decomposeFailedCount = 0
-    private var hasApplied = false
+    private(set) var hasApplied = false
+    let reviewOwner: UUID?
+    private(set) var reflected: [ReviewItem] = []
     private var acceptedReview: (selection: ReviewSelection, response: CallApplyResponse)?
     var selectionLocked: Bool { acceptedReview != nil }
     private(set) var noted: [NotedItem] = []
@@ -59,6 +60,7 @@ final class CallSession: Identifiable {
     @ObservationIgnored var slotTools = CallSlotTools()
 
     init(kind: CallKind, store: Store, callKitID: UUID? = nil, invitation: CallInvitation? = nil) {
+        reviewOwner = store.profile?.userId ?? store.database.owner
         self.kind = kind
         self.invitation = invitation
         lastFocusAtAnswer = store.focusTracker.lastStart
@@ -172,20 +174,11 @@ final class CallSession: Identifiable {
     }
 
     func keepNote(_ item: NotedItem, group: ReviewGroup) -> Bool {
+        // 同じ題名でも別件や訂正がある。候補 ID の再送だけを除き、受け取った順で終話時に渡す。
         if let candidate = item.candidateId, noted.contains(where: { $0.candidateId == candidate }) { return true }
-        let existing = noted.firstIndex { $0.group == item.group && $0.title == item.title && $0.candidateId == nil }
-        guard existing != nil || noted.count < Self.notedLimit else { return false }
+        guard noted.count < Self.notedLimit else { return false }
         if group == .plan, let start = item.startAt {
             slotTools.reserve(start: start, rest: item.title == "休息")
-        }
-        if let existing {
-            if item.candidateId != nil {
-                noted[existing] = item
-                return true
-            }
-            if let due = item.dueAt { noted[existing].dueAt = due }
-            if noted[existing].startAt == nil { noted[existing].startAt = item.startAt }
-            return true
         }
         noted.append(item)
         withAnimation(.easeOut(duration: 0.28)) { caught.append(group) }
@@ -241,6 +234,7 @@ final class CallSession: Identifiable {
 
     /// 通話の記録を送り、拾ったものを受け取る。失敗しても記録は端末に残り、同じ内容でやり直せる。
     func finish() async {
+        guard reviewIsCurrent else { phase = .review; return }
         guard let callID, let (record, source) = unfinished,
               store.summarizingCallIDs.insert(record.callId).inserted else { return }
         defer { store.summarizingCallIDs.remove(record.callId) }
@@ -251,10 +245,19 @@ final class CallSession: Identifiable {
             let input = CallFinishInput(conversationId: record.conversationId, noted: noted,
                                         transcript: record.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: marker)
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
-            guard store.summarizingCallIDs.contains(record.callId) else { callBrainToken = nil; return }
+            guard store.summarizingCallIDs.contains(record.callId) else { callBrainToken = nil; phase = .review; return }
+            if CallRemember.enabled {
+                guard reviewIsCurrent, finished.call.id == callID else { throw CancellationError() }
+                reflected = CallRemember.rows(finished.items, callID: callID)
+                    .filter { $0.accepted == true }.compactMap { ReviewItem($0) }.filter { $0.localBlock == nil }
+            }
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
             store.checkAgreements(callID: callID, at: record.at, notes: noted, reviewed: items)
-            if finished.call.id == callID { latest = store.keepCallResult(finished, reviewed: items, at: record.at) }
+            if finished.call.id == callID {
+                var result = finished
+                if CallRemember.enabled { result.items = CallRemember.rows(finished.items, callID: callID).filter { $0.accepted == nil } }
+                latest = store.keepCallResult(result, reviewed: items, at: record.at)
+            }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil
@@ -280,12 +283,6 @@ final class CallSession: Identifiable {
         unfinished = nil
     }
 
-    func refreshPauseOption() {
-        guard !isApplying, !selectionLocked, let index = items.firstIndex(where: { $0.pause != nil }),
-              items[index].pause?.isCurrent(in: store) == false else { return }
-        items[index].pause = nil
-    }
-
     private func reloadItems() async {
         guard let callID else { return }
         if unfinished != nil && !items.contains(where: { $0.group == .memory }) { return await finish() }
@@ -302,7 +299,7 @@ final class CallSession: Identifiable {
 
     /// 反映しないと決めた。全部を見送ったことをサーバーに伝える。届かなければ、通話の画面に確かめていない項目として残る。
     func skipAll() async {
-        guard let callID, phase == .review, finishFailure == nil, !items.isEmpty,
+        guard reviewIsCurrent, let callID, phase == .review, finishFailure == nil, !items.isEmpty,
               !isApplying, !selectionLocked, !hasApplied else { return }
         isApplying = true
         defer { isApplying = false }
@@ -318,6 +315,7 @@ final class CallSession: Identifiable {
     }
 
     func apply(fromWatch: Bool = false) async -> Bool {
+        guard reviewIsCurrent else { return false }
         guard !fromWatch || !requiresPhoneReview else { return false }
         guard let callID, phase == .review, finishFailure == nil, !isApplying, !hasApplied else { return false }
         refreshPauseOption()
@@ -328,10 +326,12 @@ final class CallSession: Identifiable {
             let selection = ReviewSelection(items)
             do {
                 let response = try await store.api.applyCall(callID, accepting: selection.ids, timeout: Self.finishTimeout)
+                guard reviewIsCurrent else { return false }
                 guard response.applied == selection.ids.count else {
                     applyFailure = "選んだ\(selection.ids.count)件のうち\(response.applied)件だけ反映されました"
                     return false
                 }
+                store.recordCallProgress(items, accepting: selection.ids)
                 acceptedReview = (selection, response)
             } catch APIClient.Failure.server(409, let code) {
                 if code == "conflict", items.contains(where: { $0.on && $0.isProgress }),
@@ -366,18 +366,9 @@ final class CallSession: Identifiable {
         forgetTranscript(callID)
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
-        if let pause = selection.pause, !Task.isCancelled, !store.schedulingStopped {
-            if store.failed, pause.day == Timestamp.planDay(store.sources.now()) {
-                applyFailure = "進み具合は反映しました。タスクを読み込めなかったため、休止はまだです。もう一度保存してください。"
-                return false
-            }
-            if pause.isCurrent(in: store, afterApproval: true) {
-                await store.pauseForToday(pause.taskID, paused: true, on: pause.day)
-            }
-        }
-        if !fromWatch, let start = selection.latestPlannedStart, start > .now {
-            await store.updateReminderAccess(.plannedTask)
-        }
+        applyFailure = await finishPreferences(selection, fromWatch: fromWatch)
+        guard applyFailure == nil, reviewIsCurrent else { return false }
+        if CallRemember.enabled { reflected += items.filter { $0.canApply && $0.on } }
         hasApplied = true
         decomposeFailedCount = response.decomposeFailed?.count ?? 0
         return true
