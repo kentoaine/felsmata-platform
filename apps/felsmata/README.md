@@ -64,3 +64,11 @@ open FELSMATA.xcodeproj
 ### 終話後の確認
 
 「今回覚えること」はアプリの Info.plist で `FELSMATA_CALL_REMEMBER` を Boolean の true にすると有効です。未設定時は無効です。文字列の YES は使いません。同じ用件の統合通知と取り消しはこの画面には含まれません。
+
+
+### Enablement judgment — A3 (Screen A merge notice)
+
+`Grok Bot judgment, not owner-approved.`
+
+- **Decision now:** Option 2 — ship without「同じ用件としてまとめました・元に戻す」(deferred).
+- **Before any enable:** Option 1 — ship notice+undo, or confirm no merge-adoption path remains after #189. Flag stays off until then.
