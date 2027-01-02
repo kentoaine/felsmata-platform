@@ -28,6 +28,35 @@ extension CallSession {
 }
 
 extension ReviewItem {
+    var receiptAction: String {
+        switch decision?.intake {
+        case .adopt: return "タスクに追加"
+        case .drop: return "候補から除外"
+        case nil: break
+        }
+        switch group {
+        case .task: return "タスクを追加"
+        case .plan:
+            if isRest { return "休息を追加" }
+            if localBlock != nil { return "予定を追加" }
+            if isProgress { return "進み具合を更新" }
+            if plannedStart != nil { return "開始時刻を変更" }
+            if let decision {
+                return decision.steps.isEmpty && decision.done == nil ? "プロジェクトを変更" : "手順を変更"
+            }
+            return "計画を変更"
+        case .memory:
+            if callRule != nil { return "電話の設定を変更" }
+            if isWorkStyle { return "進め方を変更" }
+            if isPlacement { return "作業を置かない時間を追加" }
+            switch memoryChange?.action {
+            case .remove: return "記憶を削除"
+            case .update: return "記憶を変更"
+            case .add, nil: return "記憶を追加"
+            }
+        }
+    }
+
     var reviewDestination: String {
         if localBlock != nil { return "このiPhone内" }
         if callRule != nil || (group == .memory && !isWorkStyle) { return "本人アカウント・このiPhone" }
@@ -157,9 +186,23 @@ struct CallRememberView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("反映済み").font(.headline)
             ForEach(session.reflected) { item in
-                Label(item.savedTitle(in: store.lifeBlocks), systemImage: item.group.symbol).font(.body.weight(.semibold))
-                Text(removed.contains(item.id) ? "取り消しました" : item.reviewDestination)
-                    .font(.caption).foregroundStyle(Theme.text2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(item.receiptAction, systemImage: item.section.symbol)
+                        .font(.subheadline.bold()).foregroundStyle(item.section.color)
+                    if let decision = item.decision {
+                        CallTaskDecisionRow(title: item.title, decision: decision, selected: true)
+                    } else if let change = item.memoryChange {
+                        MemoryChangeRow(change: change, title: item.title, question: nil)
+                    } else {
+                        Text(verbatim: item.savedTitle(in: store.lifeBlocks)).font(.body.weight(.semibold))
+                    }
+                    if !item.note.isEmpty {
+                        Text(verbatim: item.note).font(.subheadline).monospacedDigit()
+                    }
+                    Text(removed.contains(item.id) ? "取り消しました" : item.reviewDestination)
+                        .font(.caption).foregroundStyle(Theme.text2)
+                }
+                .accessibilityElement(children: .combine)
                 if item.localBlock != nil, let block = store.lifeBlocks.first(where: { $0.id == item.id }) {
                     HStack {
                         if item.canRenameBlock { Button("訂正") { editing = block } }
