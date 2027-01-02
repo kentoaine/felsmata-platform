@@ -24,11 +24,7 @@ struct NotedItemTests {
         #expect(note("task", "   ") == "ignored")
         #expect(note("task", " 水理学の課題 ") == "noted")
         #expect(note("task", "水理学の課題") == "noted")
-        // 同名でも題名だけでは結合しない（F1）。空白除去後の同一文面が2件残る。
-        #expect(session.noted == [
-            NotedItem(group: "task", title: "水理学の課題"),
-            NotedItem(group: "task", title: "水理学の課題"),
-        ])
+        #expect(session.noted == [NotedItem(group: "task", title: "水理学の課題")])
 
         #expect(note("memory", String(repeating: "👨‍👩‍👧", count: 100)).isEmpty == false)
         let emoji = try #require(session.noted.last)
@@ -55,7 +51,7 @@ struct NotedItemTests {
     }
 
     @Test(arguments: ["task", "plan"])
-    func laterNotesWithTheSameTitleStaySeparate(group: String) throws {
+    func laterNotesAddAndCorrectTheDeadlineWithoutReplacingTheFirstStart(group: String) throws {
         let session = try resumed()
         func note(_ due: String, _ start: String = "") throws {
             let body = ["group": group, "title": "図版を作る", "due": due, "start": start]
@@ -64,15 +60,10 @@ struct NotedItemTests {
         }
         try note("", "2026-12-12 10:00")
         try note("2026-12-14")
+        #expect(session.noted.first?.dueAt == "2026-12-14")
         try note("2026-12-15 18:00", "2026-12-12 14:00")
         try note("")
-        // 題名一致での上書き禁止。後着の締切が先のメモを消さない（F1）。
-        #expect(session.noted == [
-            NotedItem(group: group, title: "図版を作る", dueAt: nil, startAt: "2026-12-12 10:00"),
-            NotedItem(group: group, title: "図版を作る", dueAt: "2026-12-14"),
-            NotedItem(group: group, title: "図版を作る", dueAt: "2026-12-15 18:00", startAt: "2026-12-12 14:00"),
-            NotedItem(group: group, title: "図版を作る"),
-        ])
+        #expect(session.noted == [NotedItem(group: group, title: "図版を作る", dueAt: "2026-12-15 18:00", startAt: "2026-12-12 10:00")])
     }
 
     @Test func onlyIdentifiedDeadlineChangesAndNewTasksCanBeSelected() throws {
