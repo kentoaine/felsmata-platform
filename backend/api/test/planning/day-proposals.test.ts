@@ -7,11 +7,14 @@ import { instant } from "./student-day";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const base = "/v1/plan/today";
-const bindings = { MORNING_DRAFT_ENABLED: "true" };
+const dayStarts = vi.fn<(...args: unknown[]) => Promise<void>>();
+const scheduler = { idFromName: (name: string) => name, get: () => ({ dayStarts }) };
+const bindings = { MORNING_DRAFT_ENABLED: "true", CALL_SCHEDULER: scheduler };
 const post = (action: string, body: object) => request("POST", base + "/" + action, body, { bindings });
 const draft = () => ({ operationId: crypto.randomUUID(), day });
 
 function setup() {
+  dayStarts.mockReset().mockResolvedValue(undefined);
   vi.spyOn(Date, "now").mockReturnValue(Date.parse(instant("08:59")));
   const state = server();
   state.node.splittable = true;
@@ -23,10 +26,11 @@ function setup() {
   state.db.mockImplementation((url, init) => {
     if (!url.pathname.endsWith("day_proposal")) return original(url, init);
     const payload = z.object({
-      p_operation: z.uuid(), p_hash: z.string(), p_date: z.string(), p_action: z.string().optional(),
+      p_operation: z.uuid().nullable(), p_hash: z.string().nullable(), p_date: z.string(), p_action: z.string().optional(),
       p_snapshot: z.record(z.string(), z.unknown()).optional(),
     }).parse(JSON.parse(z.string().parse(init.body)));
     const { p_operation, p_hash, p_action, p_snapshot } = payload;
+    if (!p_operation || !p_hash) return Response.json({ current });
     const prior = receipts.get(p_operation);
     if (!p_action) return Response.json(prior
       ? { current: null, replay: prior.hash === p_hash ? prior.result : undefined, conflict: prior.hash !== p_hash }
@@ -63,7 +67,9 @@ it("作業を短縮し、残量を維持して承認。再送・競合・撤回�
   const change = { kind: "shorten", slotId: slot.id, minutes: 10 };
   const edited = proposal.parse(await (await post("adjust", { ...draft(), expected: z.object(expected.shape).parse(first), change })).json());
   expect(edited.remainingMinutes).toBe(10);
-  expect((await post("approve", { ...draft(), expected: z.object(expected.shape).parse(first) })).status).toBe(409);
+  const stale = await post("approve", { ...draft(), expected: z.object(expected.shape).parse(first) });
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ current: edited, changes: { proposal: true, inputs: false } });
   const approve = { ...draft(), expected: z.object(expected.shape).parse(edited) };
   const saved = proposal.parse(await (await post("approve", approve)).json());
   expect(saved.state).toBe("approved");
@@ -82,7 +88,9 @@ it("保護帯と変更済みの入力を拒否し、DB 保存失敗を成功と�
   const move = { kind: "move", slotId: first.slots[0]?.id, start: instant("23:59") };
   expect((await post("adjust", { ...draft(), expected: target, change: move })).status).toBe(409);
   task.updated_at = instant("09:01");
-  expect((await post("approve", { ...draft(), expected: target })).status).toBe(409);
+  const changed = await post("approve", { ...draft(), expected: target });
+  expect(changed.status).toBe(409);
+  expect(await changed.json()).toMatchObject({ current: first, changes: { proposal: false, inputs: true } });
   expect(writes).toEqual(["draft"]);
   db.mockImplementationOnce(() => Response.json({ current: first })).mockImplementationOnce(() => new Response(null, { status: 503 }));
   expect((await post("withdraw", { operationId: crypto.randomUUID(), date: first.date, expected: target })).status).toBe(502);
@@ -95,4 +103,37 @@ it("固定・開始済みの枠を動かさず、可動枠は元に戻せる", (
   expect(() => adjustSlots([original], [original], change, 100)).toThrow("protected_slot");
   const moved = adjustSlots([original], [original], change, 0);
   expect(adjustSlots([original], moved, { kind: "restore", slotId: "a" }, 0)).toEqual([original]);
+});
+
+it("機能を停止してもタスクを取り下げられ、同期失敗の再送は最新の承認枠だけを反映する", async () => {
+  const { writes, task } = setup();
+  const first = proposal.parse(await (await post("draft", draft())).json());
+  expect(dayStarts.mock.calls.at(-1)?.[3]).toEqual([]);
+  const approve = { ...draft(), expected: z.object(expected.shape).parse(first) };
+  const saved = proposal.parse(await (await post("approve", approve)).json());
+  expect(dayStarts.mock.calls.at(-1)?.[3]).toMatchObject([{ taskId: task.id }]);
+  const off = { bindings: { CALL_SCHEDULER: scheduler, MORNING_DRAFT_ENABLED: "false" } };
+  const withdraw = { operationId: crypto.randomUUID(), taskId: task.id, date: saved.date,
+    expected: z.object(expected.shape).parse(saved) };
+  const path = base + "/withdraw";
+  expect((await request("POST", path, { ...withdraw, actionId: crypto.randomUUID() }, off)).status).toBe(400);
+  dayStarts.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+  expect((await request("POST", path, withdraw, off)).status).toBe(503);
+  expect((await request("POST", path, withdraw, off)).status).toBe(200);
+  expect(await (await post("approve", approve)).json()).toEqual(saved);
+  expect(dayStarts.mock.calls.at(-1)).toEqual([saved.date, 3, approve.operationId, []]);
+  expect(writes).toEqual(["draft", "approve", "withdraw"]);
+});
+
+it("保存直前に別端末が更新したら再読込して版の差分を返す", async () => {
+  const { db } = setup();
+  const first = proposal.parse(await (await post("draft", draft())).json());
+  const newer = { ...first, version: 2, state: "withdrawn", slots: [] };
+  db.mockImplementationOnce(() => Response.json({ current: first }))
+    .mockImplementationOnce(() => Response.json({ error: "proposal_changed" }))
+    .mockImplementationOnce(() => Response.json({ current: newer }));
+  const response = await post("withdraw", { operationId: crypto.randomUUID(), date: first.date,
+    expected: z.object(expected.shape).parse(first) });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ current: newer, changes: { proposal: true, inputs: false } });
 });

@@ -379,7 +379,7 @@ Slack の本人連携は、ブッチングのチーム設定で連携コード�
 
 ## 朝の予定案
 
-Worker の `MORNING_DRAFT_ENABLED` が `"true"` の環境で使えます。初期値は無効です。有効時の `POST /v1/plan/today` は試算のみです。質問回答と通話時の計算も確定配置を更新しません。
+Worker の `MORNING_DRAFT_ENABLED` が `"true"` の環境で使えます。初期値は無効です。停止後も既存の当日案の取得と取り下げは使えます。有効時の `POST /v1/plan/today` は試算のみです。質問回答と通話時の計算も確定配置を更新しません。
 
 本人の認証で `/v1/plan/today` 配下を呼びます。計画日は日本時間の午前4時に切り替わります。変更ごとに新しい UUID を `operationId` に指定し、通信の再試行では同じ本文を使います。
 
@@ -389,6 +389,8 @@ Worker の `MORNING_DRAFT_ENABLED` が `"true"` の環境で使えます。初�
 | `POST /draft` | `day` に従来の日次入力を指定します。案を確認する時間として計算開始を5分先に置きます。作成済みの案を再計算するときは `expected` も渡します |
 | `POST /adjust` | 同じ基準時刻の `day`、`expected`、`change` を渡します。`change` は `slotId` と `kind` を持ち、`move` は `start`（日時）、`shorten` は `minutes`、`restore` は元の枠への復元です。短縮分は `remainingMinutes` に残ります |
 | `POST /approve` | `day` と `expected` を渡します。本人、入力、保護帯、タスクの版を再検査し、承認版と配置を一括保存します |
-| `POST /withdraw` | `date` と `expected` を渡します。`actionId` を指定すればその作業、省略すれば当日全体を取り下げます。作業単位の取り下げ後は残る枠を再計算してから承認します |
+| `POST /withdraw` | `date` と `expected` を渡します。`actionId` は工程、`taskId` はタスク全体を対象にし、両方を省略すると当日全体を取り下げます。工程・タスクの取り下げ後は残る枠を再計算してから承認します |
 
-`expected` は直前の応答の `proposalId`、`version`、`inputVersion` です。409 の場合は最新の案と入力を読み直します。編集後も `approvedSlots` と `approvedVersion` は再承認まで保持します。承認・取り下げは DB に配信同期待ちとして記録します。この機能から通知や着信は開始しません。
+`expected` は直前の応答の `proposalId`、`version`、`inputVersion` です。409 の応答には最新の案 `current` と、提案版・入力版それぞれの変更有無 `changes.proposal`、`changes.inputs` が含まれます。編集後も `approvedSlots` と `approvedVersion` は再承認まで保持します。
+
+予定案がある日は、既存の着手連絡の予約時と送信直前に承認枠のタスク・工程・開始時刻を照合します。取り下げた枠、時刻しか分からない旧予約、保存結果が不明な間の着手連絡は止めます。朝夕の連絡設定は保持します。503 `day_sync_pending` では同じ本文と操作 ID を再送してください。保存済みなら元の結果を返し、着手連絡の可否は最新の承認枠から復旧します。承認だけを根拠とする新規の配信は未対応で、DB の配信同期待ちを残します。

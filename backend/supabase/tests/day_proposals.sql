@@ -93,6 +93,22 @@ begin
     saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('3',64),'draft',expected,snapshot);
     expected := expected || '{"version":8}';
   end if;
+  -- 同じ工程でタスク単位と工程単位の取り下げを独立に試す。
+  begin
+    assert public.fm_save_day_proposal(d,gen_random_uuid(),repeat('8',64),'withdraw',expected,
+      jsonb_build_object('actionId',step,'taskId',task)) ? 'error';
+    assert public.fm_save_day_proposal(d,gen_random_uuid(),repeat('8',64),'withdraw',expected,
+      jsonb_build_object('taskId',gen_random_uuid())) ? 'error';
+    saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('8',64),'withdraw',expected,
+      jsonb_build_object('taskId',task));
+    assert saved->'withdrawnTasks' = jsonb_build_array(task) and saved->'withdrawn' = '[]'::jsonb;
+    assert saved->'slots' = '[]'::jsonb and saved->'approvedSlots' = '[]'::jsonb and saved->>'state' = 'draft';
+    assert fixed or not exists (select from public.fm_placements where task_id = task and outcome = 'pending');
+    assert public.fm_save_day_proposal(d,gen_random_uuid(),repeat('9',64),'draft',
+      expected || jsonb_build_object('version',saved->'version'),snapshot)->>'error' = 'protected_slot';
+    raise sqlstate 'FM001';
+  exception when sqlstate 'FM001' then null;
+  end;
   update public.fm_tasks set title = '変更' where id = task;
   assert public.fm_save_day_proposal(d,gen_random_uuid(),repeat('d',64),'approve',expected,snapshot) ? 'error';
   saved := public.fm_save_day_proposal(d,gen_random_uuid(),repeat('4',64),'withdraw',expected,jsonb_build_object('actionId',step));

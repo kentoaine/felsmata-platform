@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { addDays, localDate, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  canNudge, canRetry, deferForFocus, focusEnd, focusReminder, focusTime, isAtRisk, nextLadderTime, placeAnchor,
+  NUDGE_AFTER_MS, canNudge, canRetry, deferForFocus, focusEnd, focusReminder, focusTime, isAtRisk, nextLadderTime, placeAnchor,
   placeNudges, planCalls, plannedStarts, reconsiderAt, reminderDelay, RETRY_AFTER_MS, retryAfter, ringPolicy, weekdayOf,
   type AnchorKind, type CallRules, type FocusSession, type FocusStart, type LadderPlan,
 } from "./call-rules";
@@ -52,6 +52,22 @@ export interface RingStatus {
   evening: string | null;
   last: RingRecord | null;
   rings: RingRecord[];
+}
+
+type ApprovedStart = { taskId: string; actionId: string; start: number };
+type DayStarts = { date: string; version: number; approved: ApprovedStart[]; pending: string[] };
+
+// 端末由来の予定と、旧版の時刻だけの予約も、管理中の計画日には承認枠との照合が必要。
+function allowsStart(day: DayStarts | undefined, call: ScheduledCall, zone: string) {
+  const { subject } = call;
+  if (!day || (subject?.type !== "action" && call.kind !== "nudge")) return true;
+  const start = subject?.type === "action" ? subject.start : call.at - NUDGE_AFTER_MS;
+  const date = start === undefined ? call.date : planDateFor(new Date(start).toISOString(), zone);
+  if (date !== day.date && call.date !== day.date) return true;
+  if (day.pending.length) return false;
+  if (!day.version) return true;
+  return subject?.type === "action" && day.approved.some(slot =>
+    slot.actionId === subject.actionId && slot.taskId === subject.taskId && slot.start === start);
 }
 
 type Contact = { until: number; updatedAt: number };
@@ -338,11 +354,36 @@ export class CallScheduler extends DurableObject<Env> {
     return { onboarded, enabled, until, anchorUntil: Math.max(until, taskUntil) };
   }
 
+  // 保存結果が不明な間は着手を促さない。競合した操作の応答や再送で新しい版を戻さない。
+  async dayStarts(date: string, version: number, operation: string, approved?: ApprovedStart[]): Promise<void> {
+    if (date !== planDateFor(new Date(Date.now()).toISOString(), this.env.TIME_ZONE)) return;
+    await this.ctx.storage.transaction(async txn => {
+      const stored = await txn.get<DayStarts>("dayStarts");
+      if (stored && stored.date > date) return;
+      const day = stored?.date === date ? stored : { date, version: 0, approved: [], pending: [] };
+      if (day.version > version) return;
+      if (!approved) {
+        day.version = version;
+        if (!day.pending.includes(operation)) day.pending.push(operation);
+      } else {
+        day.pending = version > day.version ? [] : day.pending.filter(id => id !== operation);
+        day.version = version;
+        day.approved = approved;
+      }
+      await txn.put("dayStarts", day);
+    });
+    if (approved) {
+      const now = Date.now();
+      await this.replan(await this.kept(now), now);
+    }
+  }
+
   private async permitted(calls: ScheduledCall[]) {
     const { onboarded, enabled, until, anchorUntil } = await this.permission();
+    const day = await this.ctx.storage.get<DayStarts>("dayStarts");
     return calls.filter(call => {
       if (call.test) return true;
-      if (!onboarded) return false;
+      if (!onboarded || !allowsStart(day, call, this.env.TIME_ZONE)) return false;
       if (isAnchor(call.kind)) return (enabled || call.retry !== true) && call.at < anchorUntil;
       if (call.subject?.type === "action" && call.subject.taskId) return enabled || call.subject.agreed || call.at < anchorUntil;
       return enabled && (call.subject || call.at < until);

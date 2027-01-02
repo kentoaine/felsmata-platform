@@ -86,6 +86,8 @@ declare
   approved jsonb;
   withdrawn jsonb;
   target uuid;
+  target_task uuid;
+  withdrawn_tasks jsonb;
   revision int;
   changed constant jsonb := '{"error":"proposal_changed"}';
   stale constant jsonb := '{"error":"inputs_changed"}';
@@ -109,28 +111,42 @@ begin
   revision := coalesce((prior->>'version')::int,0) + 1;
   approved := coalesce(prior->'approvedSlots','[]');
   withdrawn := coalesce(prior->'withdrawn','[]');
+  withdrawn_tasks := coalesce(prior->'withdrawnTasks','[]');
   clock_ms := floor(extract(epoch from clock_timestamp()) * 1000);
   if p_action = 'withdraw' then
     select snapshot_hash into fingerprint from public.fm_day_proposals where user_id = uid and plan_date = p_date;
+    if jsonb_typeof(p_snapshot) is distinct from 'object'
+      or p_snapshot - array['actionId','taskId'] <> '{}'
+      or p_snapshot ? 'actionId' and p_snapshot ? 'taskId'
+      or p_snapshot ? 'actionId' and p_snapshot->>'actionId' is null
+      or p_snapshot ? 'taskId' and p_snapshot->>'taskId' is null then return changed; end if;
     target := (p_snapshot->>'actionId')::uuid;
-    if target is not null then
+    target_task := (p_snapshot->>'taskId')::uuid;
+    if target_task is not null then
+      if not exists (select from jsonb_array_elements((prior->'slots') || approved) s
+        where (s->>'taskId')::uuid = target_task) then return changed; end if;
+      withdrawn_tasks := withdrawn_tasks || to_jsonb(target_task);
+    elsif target is not null then
       if not exists (select from jsonb_array_elements((prior->'slots') || approved) s
         where (s->>'actionId')::uuid = target) then return changed; end if;
       withdrawn := withdrawn || to_jsonb(target);
     end if;
     select coalesce(jsonb_agg(s),'[]') into slots from jsonb_array_elements(prior->'slots') s
-      where (s->>'actionId')::uuid <> target;
+      where (target is not null and (s->>'actionId')::uuid <> target)
+        or (target_task is not null and (s->>'taskId')::uuid <> target_task);
     select coalesce(jsonb_agg(s),'[]') into approved from jsonb_array_elements(approved) s
-      where (s->>'actionId')::uuid <> target;
+      where (target is not null and (s->>'actionId')::uuid <> target)
+        or (target_task is not null and (s->>'taskId')::uuid <> target_task);
     update public.fm_placements set outcome = 'dropped'
       where user_id = uid and plan_date = p_date and outcome = 'pending' and placed_at > clock_timestamp()
-        and (target is null or step_id = target);
+        and (target is null or step_id = target) and (target_task is null or task_id = target_task);
     result := prior || jsonb_build_object(
       'remainingMinutes',(prior->>'remainingMinutes')::int + coalesce((select sum(((s->>'end')::bigint - (s->>'start')::bigint)/60000)
-        from jsonb_array_elements(prior->'slots') s where target is null or (s->>'actionId')::uuid = target),0),
-      'state',case when target is null then 'withdrawn' else 'draft' end,
-      'version',revision,'slots',slots,'approvedSlots',approved,'withdrawn',withdrawn,
-      'approvedVersion',case when target is not null then prior->'approvedVersion' end);
+        from jsonb_array_elements(prior->'slots') s where (target is null or (s->>'actionId')::uuid = target)
+          and (target_task is null or (s->>'taskId')::uuid = target_task)),0),
+      'state',case when target is null and target_task is null then 'withdrawn' else 'draft' end,
+      'version',revision,'slots',slots,'approvedSlots',approved,'withdrawn',withdrawn,'withdrawnTasks',withdrawn_tasks,
+      'approvedVersion',case when target is not null or target_task is not null then prior->'approvedVersion' end);
   else
     if p_snapshot->>'timeZone' is distinct from 'Asia/Tokyo' or coalesce(p_snapshot->>'inputVersion','') !~ '^[0-9a-f]{64}$'
       or jsonb_typeof(slots) is distinct from 'array' or jsonb_typeof(p_snapshot->'versions') is distinct from 'array'
@@ -165,6 +181,7 @@ begin
       left join public.fm_task_steps a on a.user_id = uid and a.task_id = s."taskId" and a.id = s."actionId"
       left join public.fm_tasks t on t.user_id = uid and t.id = s."taskId" and t.status = 'open'
       where a.id is null or a.done_at is not null or t.id is null or withdrawn ? s."actionId"::text
+        or withdrawn_tasks ? s."taskId"::text
         or s."start" is null or s."end" is null or s."end" <= s."start" or s.fixed is null
         or fm_private.group_plan_day(to_timestamp(s."start"/1000.0)) <> p_date
         or fm_private.group_plan_day(to_timestamp((s."end"-1)/1000.0)) <> p_date
@@ -208,7 +225,7 @@ begin
     result := jsonb_build_object('proposalId',coalesce(prior->>'proposalId',gen_random_uuid()::text),
       'version',revision,'inputVersion',p_snapshot->>'inputVersion','date',p_date,'timeZone','Asia/Tokyo',
       'through',p_snapshot->'through','slots',slots,'remainingMinutes',p_snapshot->'remainingMinutes',
-      'state',case when p_action = 'approve' then 'approved' else 'draft' end,'withdrawn',withdrawn,
+      'state',case when p_action = 'approve' then 'approved' else 'draft' end,'withdrawn',withdrawn,'withdrawnTasks',withdrawn_tasks,
       'approvedSlots',approved,'approvedVersion',case when p_action = 'approve' then to_jsonb(revision) else prior->'approvedVersion' end);
   end if;
   insert into public.fm_day_proposals as d (user_id,plan_date,proposal,snapshot_hash,sync_pending)

@@ -14,7 +14,7 @@ const slot = z.object({
 export const expected = z.strictObject({ proposalId: id, version: z.int().positive(), inputVersion: z.hash("sha256") });
 export const proposal = expected.extend({
   date: z.iso.date(), timeZone: z.string(), through: z.iso.date(), state: z.enum(["draft", "approved", "withdrawn"]),
-  slots: slot.array(), approvedSlots: slot.array(), approvedVersion: z.int().nullable(), withdrawn: id.array(),
+  slots: slot.array(), approvedSlots: slot.array(), approvedVersion: z.int().nullable(), withdrawn: id.array(), withdrawnTasks: id.array().default([]),
   remainingMinutes: z.int().nonnegative(),
 });
 export const change = z.discriminatedUnion("kind", [
@@ -44,7 +44,7 @@ export function adjustSlots(base: Slot[], current: Slot[], edit: Change, now: nu
 }
 
 // 端末の入力は照合値にだけ含め、予定名・健康情報・位置・タスク名を提案に複製しない。
-export async function proposalSnapshot(input: DayPlanInput, previous?: Proposal, edit?: Change, withdrawn: string[] = []) {
+export async function proposalSnapshot(input: DayPlanInput, previous?: Proposal, edit?: Change, exclusions?: Proposal | null) {
   const now = Date.now();
   // 最初の枠が生成中に過去にならないよう、表示した基準時刻から5分を確保する。
   const anchor = Date.parse(input.now);
@@ -65,7 +65,8 @@ export async function proposalSnapshot(input: DayPlanInput, previous?: Proposal,
     answers: [...(input.questions?.answered ?? [])], events: input.events, future: input.future,
   }, (_, value: unknown) => value instanceof Map || value instanceof Set ? [...value] : value));
   if (previous && inputVersion !== previous.inputVersion) throw new HttpError(409, "inputs_changed");
-  const current = previous?.slots ?? base.filter(s => !withdrawn.includes(s.actionId));
+  const current = previous?.slots ?? base.filter(s => !exclusions?.withdrawn.includes(s.actionId)
+    && !exclusions?.withdrawnTasks.includes(s.taskId));
   const slots = edit ? adjustSlots(base, current, edit, now) : current;
   const blocks = slots.map(s => {
     const block = plan.decision.blocks.find(b => slotFor(b).id === s.id);
