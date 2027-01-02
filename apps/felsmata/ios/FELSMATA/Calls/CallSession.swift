@@ -14,7 +14,6 @@ final class CallSession: Identifiable {
     }
 
     private enum TranscriptSource { case live, saved }
-
     /// 抽出はモデルの応答待ちで 10 秒を超える。通常の 30 秒では長い通話が切れる。
     static let finishTimeout: TimeInterval = 90
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
@@ -332,6 +331,7 @@ final class CallSession: Identifiable {
                     applyFailure = "選んだ\(selection.ids.count)件のうち\(response.applied)件だけ反映されました"
                     return false
                 }
+                store.recordCallProgress(items, accepting: selection.ids)
                 acceptedReview = (selection, response)
             } catch APIClient.Failure.server(409, let code) {
                 if code == "conflict", items.contains(where: { $0.on && $0.isProgress }),

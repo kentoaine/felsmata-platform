@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 struct ProgressDestination: Identifiable {
-    static let enabled = Bundle.main.object(forInfoDictionaryKey: "FELSMATA_PROGRESS_TREE") as? Bool == true
+    @TaskLocal static var enabled: Bool = Bundle.main.object(forInfoDictionaryKey: "FELSMATA_PROGRESS_TREE") as? Bool == true
     static let readsLinks = Bundle.main.object(forInfoDictionaryKey: "FELSMATA_PROGRESS_LINKS") as? Bool == true
     let id = UUID()
     let owner: UUID
@@ -49,6 +49,12 @@ struct ProgressNote: Codable, FetchableRecord, PersistableRecord, Equatable {
     var waiting: String?
     var remaining: Int?
     var reportedAt: Date?
+
+    init(task: UUID, action: UUID, percent: Int) {
+        id = action
+        self.task = task
+        self.percent = percent
+    }
 
     init(task: UUID, node: TaskNode) {
         id = node.id
@@ -107,9 +113,17 @@ extension TaskNode {
 
 extension Store {
     func tomorrowStep(after now: Date, notes: [UUID: ProgressNote]) -> (TaskItem, TaskNode)? {
-        guard let tomorrow = LifeBlockSchedule.planWindow(now: now)?.upperBound,
-              let spread = currentPlan(at: now)?.spread else { return nil }
-        for plan in spread {
+        guard let tomorrow = LifeBlockSchedule.planWindow(now: now)?.upperBound else { return nil }
+        let agreed = tasks.filter { task in
+            !task.isDone && task.plannedAt.map { Timestamp.planDay($0) == Timestamp.planDay(tomorrow) } == true
+        }.sorted { ($0.plannedAt ?? .distantFuture) < ($1.plannedAt ?? .distantFuture) }
+        for task in agreed {
+            for node in task.actions where !node.done {
+                if let note = notes[node.id], note.matches(node, in: task.id), note.waiting != nil { continue }
+                return (task, node)
+            }
+        }
+        for plan in currentPlan(at: now)?.spread ?? [] {
             guard let task = task(plan.taskId), plan.matches(task),
                   let steps = plan.days.first(where: { $0.date == Timestamp.planDay(tomorrow) })?.steps else { continue }
             for step in steps where step.minutes > 0 {

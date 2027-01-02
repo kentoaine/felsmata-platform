@@ -148,6 +148,7 @@
 		5E0D89DAC10D7462CAB0371C /* CallPromptSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF447C2CB34360F046E812BC /* CallPromptSettings.swift */; };
 		6124E6441F4A8CA479967F9F /* QuestionNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDE35CF2049557B60156203F /* QuestionNoticeTests.swift */; };
 		62EBF1BC63583201370FBA83 /* WatchCaptureAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */; };
+		6471AEBF208C1CD08DB05BC0 /* ProgressDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 707F971FF73A6680AFA8F0AF /* ProgressDelivery.swift */; };
 		64AB4E88F5A2080B80170AC5 /* DeviceSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = A594D41E5CD4CFDCC34FCFE3 /* DeviceSources.swift */; };
 		650BAD486B437F79388E98BB /* RecoveryComparisonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA60068A7B69F2EFD15C8256 /* RecoveryComparisonTests.swift */; };
 		653C9AB1753F632C006376BD /* CallInvitationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223908BE17E09F5E383F9A72 /* CallInvitationTests.swift */; };
@@ -612,6 +613,7 @@
 		6FBD72E7D0998A3102D5E9B3 /* EaseSignal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EaseSignal.swift; sourceTree = "<group>"; };
 		702D95FAD9295AE039DD6440 /* DayReplies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayReplies.swift; sourceTree = "<group>"; };
 		712DFA86AD9EF86090C48FDE /* TaskAddSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskAddSheet.swift; sourceTree = "<group>"; };
+		707F971FF73A6680AFA8F0AF /* ProgressDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressDelivery.swift; sourceTree = "<group>"; };
 		7190263E7F599892B3314978 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		72E465DA3A6C3B9A747EFF73 /* MemoryRankingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryRankingTests.swift; sourceTree = "<group>"; };
 		7360AC0D4D3E1F4B5E424612 /* PersonalFact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalFact.swift; sourceTree = "<group>"; };
@@ -1111,6 +1113,7 @@
 				8097304B1EFB2CC223A4BCDE /* TaskSwipe.swift */,
 				511B6A2AB5A5A6EB1720BEEC /* TaskSwipeActions.swift */,
 				807929CDDDE544D87A8E00F9 /* TaskTree.swift */,
+				707F971FF73A6680AFA8F0AF /* ProgressDelivery.swift */,
 				A4DB3B585C876D8BE49A2BD6 /* TaskTreeProgress.swift */,
 				143C91D2F38BB1A1DD939F1D /* TaskTreeProgressView.swift */,
 				41DF4A6B8EC36D6572CB05A5 /* WorkSession.swift */,
@@ -1972,6 +1975,7 @@
 				C4824ED05187E317A790D9E1 /* PlanningPlaces.swift in Sources */,
 				3ED53AE52F0EA94B66F861F9 /* PreparationLink.swift in Sources */,
 				663A8CC2964AC8834015855C /* ProfileModels.swift in Sources */,
+				6471AEBF208C1CD08DB05BC0 /* ProgressDelivery.swift in Sources */,
 				C007328A215AEEB1FCB27440 /* ProjectGroup.swift in Sources */,
 				FFF85273F75A62E91E7C938C /* QuestionNotices.swift in Sources */,
 				88CCF65837656A45ABAAC69F /* QuickTaskDraft.swift in Sources */,

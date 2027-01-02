@@ -263,6 +263,7 @@ final class LocalDatabase: Sendable {
         migrator.registerMigration("introductionProgress") { db in try IntroductionProgress.createTable(db) }
         migrator.registerMigration("introductionHandoff") { db in try IntroductionProgress.addHandoff(db) }
         migrator.registerMigration("progressNote") { db in try ProgressNote.createTable(db) }
+        migrator.registerMigration("pendingProgressEdit") { db in try PendingProgressEdit.createTable(db) }
         return migrator
     }
     static func migratePlanningPlaces(_ db: Database) throws {
@@ -383,6 +384,7 @@ final class LocalDatabase: Sendable {
             try UnconfirmedAgreements.deleteAll(db)
             try LocalCallReview.deleteAll(db)
             try ProgressNote.deleteAll(db)
+            try PendingProgressEdit.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try PersonalFact.deleteAll(db)
             try IntroductionProgress.deleteAll(db)
@@ -395,6 +397,4 @@ final class LocalDatabase: Sendable {
     }
 }
 
-enum LifeSettingsError: Error {
-    case invalidSchedule, invalidRoutine
-}
+enum LifeSettingsError: Error { case invalidSchedule, invalidRoutine }
