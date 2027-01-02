@@ -68,6 +68,38 @@ struct ProgressDeliveryTests {
         return (store, row, now)
     }
 
+    @Test func eveningKeepsUnfinishedHeadingsBeforeTomorrowsSlideContent() async throws {
+        try await ProgressDestination.$enabled.withValue(true) {
+            let store = try #require(SampleData.store(scene: .night, demo: .evening))
+            await store.load()
+            SampleCalls.evening.present(in: store)
+            let session = try #require(store.activeCall)
+            store.closeCall(session)
+            let now = store.sources.now()
+            let task = try #require(store.tasks.first { $0.title == "発表資料の作成" })
+            #expect(task.plannedAt == nil)
+            let headings = try #require(task.actions.first { $0.title == "スライドの見出しを3つ書く" })
+            let content = try #require(task.actions.first { $0.title == "各ページに要点を書き込む" })
+            let tomorrow = try #require(LifeBlockSchedule.planWindow(now: now)?.upperBound)
+            // 残り時間や休息の判定に左右されず、今夜に見出し、明日に本文を割り当てる。
+            let tonight = SpreadDayDTO(date: Timestamp.planDay(now), steps: [
+                SpreadStepDTO(actionId: headings.id, minutes: 25, continued: false)
+            ])
+            let next = SpreadDayDTO(date: Timestamp.planDay(tomorrow), steps: [
+                SpreadStepDTO(actionId: content.id, minutes: 50, continued: false)
+            ])
+            store.plan?.spread = [SpreadDTO(taskId: task.id, dueAt: task.dueAt, days: [tonight, next], horizonComplete: true)]
+            #expect(store.tomorrowStep(after: now, notes: [:])?.1.id == headings.id)
+
+            var wait = ProgressNote(task: task.id, node: headings)
+            wait.waiting = "返事待ち"
+            #expect(store.tomorrowStep(after: now, notes: [headings.id: wait])?.1.id == content.id)
+            var alsoWaiting = ProgressNote(task: task.id, node: content)
+            alsoWaiting.waiting = "資料待ち"
+            #expect(store.tomorrowStep(after: now, notes: [headings.id: wait, content.id: alsoWaiting]) == nil)
+        }
+    }
+
     @Test func tomorrowAgreementWithoutDeadlineOrSpread() throws {
         let (store, row, now) = try fixture()
         #expect(row.dueAt == nil)
