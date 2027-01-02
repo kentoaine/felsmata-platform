@@ -61,11 +61,6 @@ open FELSMATA.xcodeproj
 - 照合できなかった合意は題名つきで「確認」に残り、確かめ直す案は未選択で表示します。短い電話は切った時点で画面を閉じ、まとめは「確認」に届きます。サーバーが鳴らした短い電話は、つながって 90 秒で終わります。通知の「電話で相談」など、本人が始めた相談は時間で切りません（`ShortCallTests`）。
 - `-sampleData -sampleCall reminder` で、通知から「始める」でタイマー、「今はしない」で理由と次の案を試せます。末尾を `prompts`、`duringFocus`、`recovered`、`before_event`、`action`、`at_risk`、`evening`、`decisions` に替えると、案内、集中中の別の開始、合意の確かめ直し、予定前、促し、締切、夜の確認、候補の採否と手順の確認を再生できます。
 
+### 朝の予定案と個別の着手連絡
 
-### Enablement judgment — W4 (morning draft / Screen B)
-
-`Grok Bot judgment, not owner-approved.`
-
-- **Decision:** Option 1 — keep separately agreed start calls ringing until withdrawn.
-- **Before enable:** #187 follow-up required; Screen B warning is interim only.
-- Flags stay default-off (reversible).
+個別に約束した着手の電話は、朝の予定案を作った後も、確定した後も続きます。取り下げた工程・タスクの電話はその日は止まります。当日全体を取り下げると、その日の着手の電話はすべて止まります。朝の予定を確定するだけで新しい電話が予約されることはありません。朝の予定案の機能は初期状態で無効です。

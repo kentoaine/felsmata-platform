@@ -37,9 +37,12 @@ function setup() {
       : { current });
     writes.push(p_action);
     const version = (current?.version ?? 0) + 1;
-    current = z.object(proposal.shape).parse({ ...current, ...p_snapshot, version, date: payload.p_date, withdrawn: [],
+    const taskId = p_snapshot?.taskId;
+    const actionId = p_snapshot?.actionId;
+    current = z.object(proposal.shape).parse({ ...current, ...p_snapshot, version, date: payload.p_date,
+      withdrawn: actionId ? [actionId] : [], withdrawnTasks: taskId ? [taskId] : [],
       proposalId: current?.proposalId ?? crypto.randomUUID(),
-      state: p_action === "approve" ? "approved" : p_action === "withdraw" ? "withdrawn" : "draft",
+      state: p_action === "approve" ? "approved" : p_action === "withdraw" && !taskId && !actionId ? "withdrawn" : "draft",
       approvedSlots: p_action === "approve" ? p_snapshot?.slots : [], approvedVersion: p_action === "approve" ? version : null });
     receipts.set(p_operation, { hash: p_hash, result: current });
     return Response.json(current);
@@ -76,6 +79,7 @@ it("作業を短縮し、残量を維持して承認。再送・競合・撤回�
   expect(await (await post("approve", approve)).json()).toEqual(saved);
   expect((await post("approve", { ...approve, day: { ...day, easeToday: true } })).status).toBe(409);
   expect((await post("withdraw", { operationId: crypto.randomUUID(), date: saved.date, expected: z.object(expected.shape).parse(saved) })).status).toBe(200);
+  expect(dayStarts.mock.calls.at(-1)?.[4]).toEqual({ all: true, actions: [], tasks: [] });
   expect(writes).toEqual(["draft", "adjust", "approve", "withdraw"]);
   expect(db.mock.calls.filter(([url]) => url.pathname.endsWith("fm_save_day_proposal"))
     .map(([, init]) => z.string().parse(init.body)).join("")).not.toMatch(/原稿|下書き|sleep|score/u);
@@ -108,7 +112,7 @@ it("固定・開始済みの枠を動かさず、可動枠は元に戻せる", (
 it("機能を停止してもタスクを取り下げられ、同期失敗の再送は最新の承認枠だけを反映する", async () => {
   const { writes, task } = setup();
   const first = proposal.parse(await (await post("draft", draft())).json());
-  expect(dayStarts.mock.calls.at(-1)?.[3]).toEqual([]);
+  expect(dayStarts.mock.calls.at(-1)?.slice(3)).toEqual([[], { all: false, actions: [], tasks: [] }]);
   const approve = { ...draft(), expected: z.object(expected.shape).parse(first) };
   const saved = proposal.parse(await (await post("approve", approve)).json());
   expect(dayStarts.mock.calls.at(-1)?.[3]).toMatchObject([{ taskId: task.id }]);
@@ -121,7 +125,9 @@ it("機能を停止してもタスクを取り下げられ、同期失敗の再�
   expect((await request("POST", path, withdraw, off)).status).toBe(503);
   expect((await request("POST", path, withdraw, off)).status).toBe(200);
   expect(await (await post("approve", approve)).json()).toEqual(saved);
-  expect(dayStarts.mock.calls.at(-1)).toEqual([saved.date, 3, approve.operationId, []]);
+  const removed = { all: false, actions: [], tasks: [task.id] };
+  expect(dayStarts).toHaveBeenCalledWith(saved.date, 2, withdraw.operationId, undefined, removed);
+  expect(dayStarts.mock.calls.at(-1)).toEqual([saved.date, 3, approve.operationId, [], removed]);
   expect(writes).toEqual(["draft", "approve", "withdraw"]);
 });
 
@@ -136,4 +142,18 @@ it("保存直前に別端末が更新したら再読込して版の差分を返�
     expected: z.object(expected.shape).parse(first) });
   expect(response.status).toBe(409);
   expect(await response.json()).toMatchObject({ current: newer, changes: { proposal: true, inputs: false } });
+});
+
+it("工程の取り下げでは保存前にその工程の所属を伝え、別の約束は保留しない", async () => {
+  setup();
+  const first = proposal.parse(await (await post("draft", draft())).json());
+  const slot = first.slots[0];
+  if (!slot) throw new Error("slot missing");
+  const operationId = crypto.randomUUID();
+  const response = await post("withdraw", { operationId, date: first.date, actionId: slot.actionId,
+    expected: z.object(expected.shape).parse(first) });
+  expect(response.status).toBe(200);
+  expect(dayStarts).toHaveBeenCalledWith(first.date, 1, operationId, undefined, {
+    all: false, tasks: [], actions: [slot.actionId], actionTasks: { [slot.actionId]: slot.taskId },
+  });
 });

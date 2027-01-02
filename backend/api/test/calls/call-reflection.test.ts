@@ -98,8 +98,8 @@ function fakeDb(options: {
           for (const target of targets) Object.assign(target, body);
           return json(targets);
         }
-        if (searchParams.get("select") === "planned_at") {
-          return json(tasks.flatMap((row) => (row.status === "open" && row.planned_at ? [{ planned_at: row.planned_at }] : [])));
+        if (searchParams.get("select") === "id,planned_at") {
+          return json(tasks.flatMap((row) => (row.status === "open" && row.planned_at ? [{ id: row.id, planned_at: row.planned_at }] : [])));
         }
         const matching = ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open");
         return json(searchParams.get("decompose_failed") === "eq.true" ? matching.filter((row) => row.decompose_failed) : matching);

@@ -56,8 +56,18 @@ for (const [action, schema] of Object.entries(actions)) {
     // 着手の可否だけを同期する。仮案の枠はスケジューラに一切渡さない。
     const starts = async (plan: Plan | null, hold = false) => {
       const approved = plan?.approvedSlots.map(({ taskId, actionId, start }) => ({ taskId, actionId, start })) ?? [];
+      // 保存前の保留も取り下げた範囲に限る。承認待ちの間も個別の約束は有効。
+      const withdrawing = hold && "date" in body ? body : undefined;
+      const step = withdrawing?.actionId && current
+        ? [...current.slots, ...current.approvedSlots].find(slot => slot.actionId === withdrawing.actionId) : undefined;
+      const withdrawn = {
+        all: plan?.state === "withdrawn" || !!(withdrawing && !withdrawing.taskId && !withdrawing.actionId),
+        ...(step && { actionTasks: { [step.actionId]: step.taskId } }),
+        tasks: [...(plan?.withdrawnTasks ?? []), ...(withdrawing?.taskId ? [withdrawing.taskId] : [])],
+        actions: [...(plan?.withdrawn ?? []), ...(withdrawing?.actionId ? [withdrawing.actionId] : [])],
+      };
       try {
-        await schedulerFor(c.env, user.userId).dayStarts(date, plan?.version ?? 0, body.operationId, hold ? undefined : approved);
+        await schedulerFor(c.env, user.userId).dayStarts(date, plan?.version ?? 0, body.operationId, hold ? undefined : approved, withdrawn);
       } catch {
         throw new HttpError(503, "day_sync_pending");
       }

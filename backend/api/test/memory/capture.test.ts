@@ -108,7 +108,7 @@ function setup(candidates = [candidate()]) {
       const id = query.get("capture_id")?.slice(3).toLowerCase() ?? "";
       return Promise.resolve(Response.json(captures.has(id) ? [{ capture_id: id }] : []));
     }
-    if (endpoint === tasksURL && init.method === "GET" && query.get("select") === "planned_at") return Promise.resolve(Response.json([]));
+    if (endpoint === tasksURL && init.method === "GET" && query.get("select") === "id,planned_at") return Promise.resolve(Response.json([]));
     if (endpoint === tasksURL && init.method === "GET") return Promise.resolve(Response.json(savedTasks()));
     if (endpoint === tasksURL && init.method === "DELETE") {
       const id = query.get("id")?.slice(3);

@@ -55,19 +55,40 @@ export interface RingStatus {
 }
 
 type ApprovedStart = { taskId: string; actionId: string; start: number };
-type DayStarts = { date: string; version: number; approved: ApprovedStart[]; pending: string[] };
+type Withdrawals = { all: boolean; tasks: string[]; actions: string[]; actionTasks?: Record<string, string> };
+type DayStarts = {
+  date: string; version: number; approved: ApprovedStart[]; withdrawn?: Withdrawals;
+  pending: (string | { operation: string; withdrawn: Withdrawals })[];
+};
+type Agreement = { taskId?: string; start: number };
 
-// 端末由来の予定と、旧版の時刻だけの予約も、管理中の計画日には承認枠との照合が必要。
-function allowsStart(day: DayStarts | undefined, call: ScheduledCall, zone: string) {
+function excluded(withdrawn: Withdrawals, taskId?: string, actionId?: string) {
+  return withdrawn.all || (taskId ? withdrawn.tasks.includes(taskId) : withdrawn.tasks.length > 0)
+    || (actionId ? withdrawn.actions.includes(actionId) : withdrawn.actions.some(id =>
+      !taskId || !withdrawn.actionTasks?.[id] || withdrawn.actionTasks[id] === taskId));
+}
+
+// DB で個別に合意した開始は朝の案から独立。取り下げは予約時にも送信直前にも優先する。
+function allowsStart(day: DayStarts, call: ScheduledCall, zone: string, agreements: Agreement[]) {
   const { subject } = call;
-  if (!day || (subject?.type !== "action" && call.kind !== "nudge")) return true;
-  const start = subject?.type === "action" ? subject.start : call.at - NUDGE_AFTER_MS;
+  if (subject?.type !== "action" && call.kind !== "nudge") return true;
+  const action = subject?.type === "action" ? subject : undefined;
+  const start = action ? action.start : call.at - NUDGE_AFTER_MS;
   const date = start === undefined ? call.date : planDateFor(new Date(start).toISOString(), zone);
   if (date !== day.date && call.date !== day.date) return true;
-  if (day.pending.length) return false;
+  if (day.pending.some(hold => typeof hold === "string")) return false;
+  const blocked = (taskId?: string) => (day.withdrawn && excluded(day.withdrawn, taskId, action?.actionId))
+    || day.pending.some(hold => typeof hold !== "string" && excluded(hold.withdrawn, taskId, action?.actionId));
+  // 旧形式の保存済み予定は取り下げの区別がつかないので、次の同期までは従来の承認枠だけを使う。
+  if ((day.withdrawn || day.pending.length) && start !== undefined && (!action || action.agreed)) {
+    return agreements.some(row => (action ? Math.abs(row.start - start) <= 60_000 : row.start === start)
+      && (!action || !row.taskId || row.taskId === action.taskId)
+      && !blocked(row.taskId ?? action?.taskId));
+  }
+  if (day.pending.length || blocked(action?.taskId)) return false;
   if (!day.version) return true;
-  return subject?.type === "action" && day.approved.some(slot =>
-    slot.actionId === subject.actionId && slot.taskId === subject.taskId && slot.start === start);
+  return !!action && day.approved.some(slot =>
+    slot.actionId === action.actionId && slot.taskId === action.taskId && slot.start === start);
 }
 
 type Contact = { until: number; updatedAt: number };
@@ -324,8 +345,10 @@ export class CallScheduler extends DurableObject<Env> {
         const rules = await txn.get<CallRules>("rules");
         if (rules && !update.taskId) {
           const agreed = await txn.get<number[]>("agreed") ?? [];
-          const otherDays = agreed.filter(at => planDateFor(new Date(at).toISOString(), rules.timeZone) !== update.plan.date);
-          await txn.put("agreed", [...otherDays, ...update.plan.blocks.map(block => block.start)]);
+          const previous = await txn.get<Agreement[]>("agreedTasks") ?? agreed.map(start => ({ start }));
+          const otherDays = previous.filter(row => planDateFor(new Date(row.start).toISOString(), rules.timeZone) !== update.plan.date);
+          const agreedTasks = [...otherDays, ...update.plan.blocks.map(({ taskId, start }) => ({ taskId, start }))];
+          await txn.put({ agreed: agreedTasks.map(row => row.start), agreedTasks });
         }
         if (rules) {
           updateAgreements(rules, update);
@@ -354,19 +377,29 @@ export class CallScheduler extends DurableObject<Env> {
     return { onboarded, enabled, until, anchorUntil: Math.max(until, taskUntil) };
   }
 
-  // 保存結果が不明な間は着手を促さない。競合した操作の応答や再送で新しい版を戻さない。
-  async dayStarts(date: string, version: number, operation: string, approved?: ApprovedStart[]): Promise<void> {
+  // 同時に届いた取り下げはそれぞれ保存が確定するまで保留し、遅い応答で新しい版を戻さない。
+  async dayStarts(date: string, version: number, operation: string, approved?: ApprovedStart[], withdrawn?: Withdrawals): Promise<void> {
     if (date !== planDateFor(new Date(Date.now()).toISOString(), this.env.TIME_ZONE)) return;
     await this.ctx.storage.transaction(async txn => {
       const stored = await txn.get<DayStarts>("dayStarts");
       if (stored && stored.date > date) return;
       const day = stored?.date === date ? stored : { date, version: 0, approved: [], pending: [] };
       if (day.version > version) return;
+      // 工程 ID のない旧予約ではタスクを照合する。取り下げ後は案から消えるので、保存前の所属を再送時も残す。
+      if (withdrawn?.actions.length) {
+        const actionTasks = { ...day.withdrawn?.actionTasks, ...withdrawn.actionTasks };
+        for (const hold of day.pending) {
+          if (typeof hold !== "string") Object.assign(actionTasks, hold.withdrawn.actionTasks);
+        }
+        withdrawn = { ...withdrawn, actionTasks };
+      }
+      const other = day.pending.filter(hold => (typeof hold === "string" ? hold : hold.operation) !== operation);
       if (!approved) {
         day.version = version;
-        if (!day.pending.includes(operation)) day.pending.push(operation);
+        day.pending = [...other, withdrawn ? { operation, withdrawn } : operation];
       } else {
-        day.pending = version > day.version ? [] : day.pending.filter(id => id !== operation);
+        day.pending = version > day.version ? [] : other;
+        day.withdrawn = withdrawn;
         day.version = version;
         day.approved = approved;
       }
@@ -381,9 +414,11 @@ export class CallScheduler extends DurableObject<Env> {
   private async permitted(calls: ScheduledCall[]) {
     const { onboarded, enabled, until, anchorUntil } = await this.permission();
     const day = await this.ctx.storage.get<DayStarts>("dayStarts");
+    const agreements = day ? await this.ctx.storage.get<Agreement[]>("agreedTasks")
+      ?? (await this.ctx.storage.get<number[]>("agreed") ?? []).map(start => ({ start })) : [];
     return calls.filter(call => {
       if (call.test) return true;
-      if (!onboarded || !allowsStart(day, call, this.env.TIME_ZONE)) return false;
+      if (!onboarded || (day && !allowsStart(day, call, this.env.TIME_ZONE, agreements))) return false;
       if (isAnchor(call.kind)) return (enabled || call.retry !== true) && call.at < anchorUntil;
       if (call.subject?.type === "action" && call.subject.taskId) return enabled || call.subject.agreed || call.at < anchorUntil;
       return enabled && (call.subject || call.at < until);
@@ -391,8 +426,9 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /** 通話で合意した開始時刻（エポックミリ秒）。DB の planned_at を API が読んで渡す。 */
-  async setAgreed(starts: number[]): Promise<void> {
-    await this.ctx.storage.put("agreed", starts);
+  async setAgreed(starts: number[], taskIds?: string[]): Promise<void> {
+    const agreedTasks = starts.map((start, i) => ({ start, taskId: taskIds?.[i] }));
+    await this.ctx.storage.put({ agreed: starts, agreedTasks });
     const now = Date.now();
     await this.replan(await this.kept(now), now);
   }
@@ -540,7 +576,7 @@ export class CallScheduler extends DurableObject<Env> {
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
     this.legacyInFlight = undefined;
-    await this.ctx.storage.delete(["rules", "ringSetting", "contact", "taskContact", "done", "calls", "generation", "agreed", "focusStarts",
+    await this.ctx.storage.delete(["rules", "ringSetting", "contact", "taskContact", "done", "calls", "generation", "agreed", "agreedTasks", "focusStarts",
       "sync", "syncAttempt", "syncDone", "inboxReadAt", "intakeSync", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
     const history = await this.ctx.storage.get<RingHistory>("history");
