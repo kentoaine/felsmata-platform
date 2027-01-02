@@ -142,4 +142,13 @@ begin
     select from jsonb_array_elements(reply->'cached') c where c->>'text_hash' = fm_private.task_query_hash(title)))
     then raise exception '最後の2件のキャッシュを引かなかった'; end if;
 end $$;
+do $$
+declare
+  u uuid := md5('introduction-matching')::uuid;
+begin
+  insert into public.fm_tasks(user_id,title,status,project) values (u,'来場者むけ案内文を韓国語に訳す','inbox','展示');
+  if fm_private.mcp_title_match(u,'来場者むけ案内文を英語に訳す',null,'展示') is not null
+    or fm_private.mcp_title_match(u,'来場者むけ案内文を韓国語に訳す',null,'展示') is null
+    then raise exception '同じ所属の別言語の翻訳を区別できない'; end if;
+end $$;
 rollback;

@@ -24,6 +24,27 @@ set local request.jwt.claim.sub = '';
 
 do $$
 declare
+  a text;
+  b text;
+  x extensions.vector := '[1,0]';
+  y extensions.vector := array[0.95, sqrt(1 - 0.95^2)]::real[]::extensions.vector;
+begin
+  for a,b in values
+    ('ぽるか工房に納品書を送る','ぽるた工房に納品書を送る'),
+    ('来場者むけ案内文を韓国語に訳す','来場者むけ案内文を英語に訳す'),
+    ('春シーズンの釣り竿とリールをメンテナンスする','秋シーズンの釣り竿とリールをメンテナンスする')
+  loop
+    if fm_private.mcp_overlap(a,b) < 0.80
+      or fm_private.mcp_similarity(a,b,null,null) is distinct from 0
+      or fm_private.mcp_similarity(a,b,x,y) is distinct from 0
+      then raise exception '宛先、言語、季節の異なる用件をまとめた'; end if;
+  end loop;
+  if fm_private.mcp_similarity('英語のスライド','英語プレゼンの資料',x,'[0,1]') is distinct from 1
+    then raise exception '資料の表記違いが埋め込みに左右された'; end if;
+end $$;
+
+do $$
+declare
   token text := md5('proposal-1');
   existing uuid := md5('proposal-existing')::uuid;
   first_id uuid;

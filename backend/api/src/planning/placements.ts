@@ -78,9 +78,10 @@ export interface PlanRecord {
   plan: DayPlan;
   tasks: PlanningTask[];
   assignments?: FutureAssignment[];
+  remainingActions?: ReadonlyMap<string, number>;
 }
 
-export async function recordPlacements(db: Db, { plan, tasks, assignments }: PlanRecord, now: string): Promise<void> {
+export async function recordPlacements(db: Db, { plan, tasks, assignments, remainingActions }: PlanRecord, now: string): Promise<void> {
   const open = new Map(tasks.map(task => [task.id, { task, actions: taskActions(task) }]));
   const locations = new Map(plan.blocks.filter(b => b.where).map(b => [b.start, b.where?.kind]));
   const placements = plan.decision.blocks.flatMap(block => {
@@ -100,7 +101,7 @@ export async function recordPlacements(db: Db, { plan, tasks, assignments }: Pla
     const item = open.get(result.taskId);
     if (!item) return [];
     return [{
-      task_id: result.taskId, task_updated_at: item.task.updated_at, remaining_actions: item.actions.length,
+      task_id: result.taskId, task_updated_at: item.task.updated_at, remaining_actions: remainingActions?.get(result.taskId) ?? item.actions.length,
       remaining_minutes: result.remainingMinutes, today_minutes: result.todayMinutes, shortage_minutes: result.shortageMinutes,
       outlook: result.outlook, estimated: result.estimated,
     }];

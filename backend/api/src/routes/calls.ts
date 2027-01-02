@@ -72,7 +72,7 @@ export const calls = new Hono<AppEnv>()
       supported ? undefined : credential(c.env.ELEVENLABS_AGENT_ID),
       listCallTasks(db),
     ]);
-    const { slotContext, assignments, profile, selection, callProjection, ...context } = today;
+    const { slotContext, assignments, remainingActions, profile, selection, callProjection, ...context } = today;
     const { plan, tasks } = context;
     const version = grantedAIVersion(profile);
     const personalFacts = version === AI_CONSENT_VERSION ? facts : [];
@@ -113,7 +113,7 @@ export const calls = new Hono<AppEnv>()
         offers: material.projection ? recordedOffers(brief.offers, material.projection.engine) : [],
         summary_from_approval: material.events.some(event => event.title),
       }, callRow),
-      recordPlacements(db, { plan, tasks, assignments }, input.now),
+      recordPlacements(db, { plan, tasks, assignments, remainingActions }, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
     const scheduler = schedulerFor(c.env, c.var.user.userId);

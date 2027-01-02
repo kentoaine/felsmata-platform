@@ -4,6 +4,7 @@ import {
 } from "@felsmata/rhythm";
 import { hasAIConsent } from "../ai/ai-consent";
 import { actionWorks } from "../tasks/action-works";
+import { sameWork } from "./same-work";
 import { agreedBlocks } from "./agreed-blocks";
 import type { DayPlanInput, SpreadItem } from "./day-plan";
 import { futureAvailabilityFor, planningWindow, type PlanWindow } from "./future-days";
@@ -61,13 +62,15 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const today = reuse?.today ?? planningWindow(input, date, input.events, spans);
   const future = reuse?.future ?? futureAvailabilityFor(input, date, today.capacity);
   const open = input.tasks.filter(task => task.status === "open" && !task.completed_at);
-  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || comparePlanIds(a.id, b.id));
+  const same = sameWork(input);
+  const ordered = [...same.remaining(open)].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || comparePlanIds(a.id, b.id));
   const days = [today, ...future];
   const through = planDayStart(addDays((future.at(-1) ?? today).date, 1), timeZone);
   const dayEnd = planDayStart(addDays(today.date, 1), timeZone);
   const declined = (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) }));
   const preparationAllowed = input.questions?.preparationGrant === true && hasAIConsent(input.profile);
-  const pauses = dayPauses(engineTasks(ordered, days, input, preparationAllowed), declined, dayEnd, timeZone);
+  const work = same.collapse(engineTasks(ordered, days, input, preparationAllowed));
+  const pauses = dayPauses(work, declined, dayEnd, timeZone);
   const tasks = pauses.tasks.map(task => ({
     ...task, horizonComplete: task.dueAt === null || (task.dueAt <= through
       && (task.dueAt <= dayEnd || input.future?.calendarChecked !== false)),

@@ -10,6 +10,7 @@ import { blocksFor } from "./pomodoro";
 import { MINUTE, prepareDay, projectDays, type FutureAssignment } from "./day-projection";
 import { deadlineRisks, type DeadlineRisk } from "./deadline-risk";
 import { chooseQuestion, type Question, type QuestionState, type Selection } from "./day-questions";
+import type { Counterpart, SameLink } from "./same-work";
 import type { PlanWindow } from "./future-days";
 import type { BusyInterval, ConditionLevel, ProfileRow, SleepNight, PlanningTask } from "../models";
 import { commonTimes, intersect, timeBandsFor, type Bands, type TimePreference } from "./time-preferences";
@@ -94,6 +95,8 @@ export interface DayPlanInput {
   meals?: MealClockMinutes;
   prepMinutes?: number;
   tasks: PlanningTask[];
+  sameLinks?: readonly SameLink[];
+  counterparts?: readonly Counterpart[];
   teamTaskIds?: ReadonlySet<string>;
   questions?: QuestionState;
   level?: ConditionLevel | null;
@@ -150,6 +153,7 @@ function availability(day: PlanWindow, time: Bands, place?: Bands) {
 
 export type CallProjection = Projection & { engine: EngineInput };
 export type BuiltDayPlan = DayPlan & CallPlanContext & {
+  remainingActions: ReadonlyMap<string, number>;
   assignments?: FutureAssignment[];
   selection?: Selection;
   callProjection?: CallProjection;
@@ -226,6 +230,7 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
       breakMinutes: BREAK_MINUTES, longBreakEvery: 2, longBreakMinutes: BREAK_MINUTES,
     },
     ...(input.future ? { spread, assignments } : {}),
+    remainingActions: new Map(tasks.map(task => [task.id, task.actions.length])),
     deadlineRisks: deadlineRisks(open, decision, spread, date, now, timeZone),
     ...(purpose === "call" ? {
       ifResting: restForecast(input, prepared, decision),
