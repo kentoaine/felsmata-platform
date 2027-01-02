@@ -3,7 +3,7 @@ import Foundation
 extension Store {
     func currentPlan(at now: Date) -> DayPlanDTO? {
         guard !planFailed, !failed, plan?.date == Timestamp.planDay(now) else { return nil }
-        return plan
+        return displayedPlan(at: now)
     }
 
     func dayPlan(for task: TaskItem) -> TaskDayPlan? {
@@ -24,7 +24,7 @@ extension Store {
 
     var resolvedCard: NowCard {
         let now = sources.now()
-        guard let plan, let decision = plan.decision, plan.date == Timestamp.planDay(now) else { return planFailed || failed ? .failed : .loading }
+        guard let plan = displayedPlan(at: now), let decision = plan.decision, plan.date == Timestamp.planDay(now) else { return planFailed || failed ? .failed : .loading }
         return NowCard.resolve(decision, tasks: tasks, declined: Set(replies.exclusions(for: tasks, at: now).map(\.actionId)), now: now)
     }
 

@@ -50,7 +50,11 @@ struct HomeView: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("home-agent-introduction")
                     }
-                    if MorningTimelineModel.enabled {
+                    if store.morningTimeline.enabledForStore {
+                        if store.morningTimeline.valid(store), let draft = store.morningTimeline.proposal,
+                           draft.state == .draft, !draft.approvedSlots.isEmpty, draft.approvedSlots != draft.slots {
+                            Text("変更した予定が確認を待っています").font(.subheadline)
+                        }
                         Button("今日の予定を確認・調整", systemImage: "calendar") { showsMorningTimeline = true }
                             .frame(minHeight: 44)
                     }

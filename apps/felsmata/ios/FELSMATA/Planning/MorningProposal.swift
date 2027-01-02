@@ -1,15 +1,15 @@
 import Foundation
 import Observation
 
-struct MorningProposal: Decodable, Equatable {
-    enum State: String, Decodable { case draft, approved, withdrawn }
-    struct Current: Decodable { let current: MorningProposal? }
+struct MorningProposal: Codable, Equatable {
+    enum State: String, Codable { case draft, approved, withdrawn }
+    struct Current: Codable { let current: MorningProposal? }
     struct Version: Codable, Equatable {
         let proposalId: UUID
         let version: Int
         let inputVersion: String
     }
-    struct Work: Decodable, Equatable, Identifiable {
+    struct Work: Codable, Equatable, Identifiable {
         let id: String
         let taskId, actionId: UUID
         let start, end: Double
@@ -52,7 +52,9 @@ struct MorningProposal: Decodable, Equatable {
 /// 端末の通知はサーバーの応答を待たずに止める。名前や予定の内容は残さない。
 struct MorningMute: Codable {
     var date: String
-    var all = false
+    var all = false // 旧版で保存した一日分の停止
+    var approved: [MorningProposal.Work]?
+    var withdrawal: MorningWithdrawal?
     var actions = Set<UUID>()
     var tasks = Set<UUID>()
 
@@ -63,7 +65,7 @@ struct MorningMute: Codable {
     static func key(_ owner: UUID) -> String { "morning.withdraw.\(owner.uuidString)" }
     static func read(_ owner: UUID?, at now: Date) -> Self {
         let day = Timestamp.planDay(now)
-        guard MorningTimelineModel.enabled, let owner, let data = UserDefaults.standard.data(forKey: key(owner)),
+        guard let owner, let data = UserDefaults.standard.data(forKey: key(owner)),
               let saved = try? JSONDecoder().decode(Self.self, from: data), saved.date == day else { return Self(date: day) }
         return saved
     }
@@ -79,6 +81,11 @@ final class MorningTimelineModel {
     static let path = "/v1/plan/today/"
     private(set) var proposal: MorningProposal?
     private(set) var previous: MorningProposal?
+    let enabledForStore: Bool
+    init(enabled: Bool = MorningTimelineModel.enabled) { enabledForStore = enabled }
+
+    private(set) var unavailable = false
+    var withdrawalPending: Bool { pending?.0 == .withdraw }
     private(set) var busy = false
     private(set) var message: String?
     private(set) var checkedAt: Date?
@@ -105,6 +112,12 @@ final class MorningTimelineModel {
             anchor = nil
             owner = store.profile?.userId
             day = Timestamp.planDay(store.sources.now())
+            unavailable = false
+            message = nil
+            if let saved = MorningMute.read(owner, at: store.sources.now()).withdrawal,
+               saved.owner == owner, saved.date == day {
+                pending = (.withdraw, saved.request)
+            }
         }
         guard valid(store) else { return }
         busy = true
@@ -112,9 +125,15 @@ final class MorningTimelineModel {
         do {
             let latest: MorningProposal.Current = try await store.api.get(Self.path + "proposal")
             guard valid(store) else { return }
+            unavailable = false
             receive(latest.current, store: store)
             if pending == nil { message = nil }
-            if latest.current != nil { await store.syncPlanReminders(at: store.sources.now(), syncCalls: false) }
+            await store.syncPlanReminders(at: store.sources.now(), syncCalls: false)
+        } catch APIClient.Failure.server(404, _) {
+            guard valid(store) else { return }
+            unavailable = true
+            message = nil
+            proposal = nil
         } catch { message = "今日の予定案を取得できませんでした。再読み込みしてください。" }
     }
 
@@ -131,12 +150,32 @@ final class MorningTimelineModel {
         }
         checkedAt = now
         proposal = value
-        guard let value else { return }
         var mute = MorningMute.read(owner, at: now)
-        mute.all = mute.all || value.state == .withdrawn
+        defer {
+            mute.save(owner)
+            store.rebuild(now: now, replaceEmptyTimeline: true)
+        }
+        if value?.state == .withdrawn {
+            mute.actions.formUnion((mute.approved ?? []).map(\.actionId))
+        }
+        mute.approved = value?.approvedSlots
+        guard let value else { return }
+        if let saved = mute.withdrawal, saved.owner == owner {
+            if value.state == .withdrawn || saved.actionId.map(value.withdrawn.contains) == true {
+                mute.withdrawal = nil
+                pending = nil
+                message = nil
+            } else if saved.expected != value.expected {
+                // 競合した版を自動で承認せず、最新の内容を表示して再送を待つ。
+                let updated = MorningWithdrawal(owner: owner, date: day, operationId: UUID(), expected: value.expected,
+                    actionId: saved.actionId, taskId: saved.taskId, slotId: saved.slotId)
+                mute.withdrawal = updated
+                pending = (.withdraw, updated.request)
+                message = "予定が変わりました。最新の内容を確認して取り下げを再送してください。"
+            }
+        }
         mute.actions.formUnion(value.withdrawn)
         mute.tasks.formUnion(value.withdrawnTasks)
-        mute.save(owner)
     }
 
     func send(_ action: MorningProposal.Action, store: Store, change: MorningProposal.Change? = nil,
@@ -149,14 +188,13 @@ final class MorningTimelineModel {
             request.date = proposal.date
             request.actionId = work?.actionId
             var mute = MorningMute.read(owner, at: now)
-            if let work {
-                mute.actions.insert(work.actionId)
-                FocusReminders.withdraw(work.taskId, actions: [work.actionId])
-            } else {
-                mute.all = true
-                for task in store.tasks { FocusReminders.withdraw(task.id, actions: task.actions.map(\.id)) }
-            }
+            mute.withdrawal = MorningWithdrawal(owner: owner, date: day, operationId: request.operationId,
+                expected: proposal.expected, actionId: work?.actionId, taskId: work?.taskId, slotId: work?.id)
+            let affected = work.map { [$0] } ?? (proposal.slots + proposal.approvedSlots)
+            mute.actions.formUnion(affected.map(\.actionId))
             mute.save(owner)
+            for slot in affected { FocusReminders.withdraw(slot.taskId, actions: [slot.actionId]) }
+            store.rebuild(now: now, replaceEmptyTimeline: true)
         } else {
             guard store.sources.calendarAvailable() else { message = "予定を確認できていません"; return }
             guard !store.failed, store.isLoaded else { message = "提案に必要な情報が足りません"; return }
@@ -191,25 +229,29 @@ final class MorningTimelineModel {
         do {
             let saved: MorningProposal = try await store.api.send("POST", Self.path + action.rawValue, request)
             guard valid(store) else { return }
-            pending = nil
+            guard saved.matches(store.sources.now()) else { return }
+            if action != .withdraw { pending = nil }
             receive(saved, store: store)
-            if action != .withdraw { anchor = request.day?.now }
-            if let latest: MorningProposal.Current = try? await store.api.get(Self.path + "proposal"), valid(store) {
-                receive(latest.current, store: store)
-            }
-            guard valid(store) else { return }
             await store.syncPlanReminders(at: store.sources.now(), syncCalls: false)
+            guard valid(store) else { return }
+            if action != .withdraw { anchor = request.day?.now }
+            if let latest: MorningProposal.Current = try? await store.api.get(Self.path + "proposal"), valid(store),
+               latest.current != saved {
+                receive(latest.current, store: store)
+                await store.syncPlanReminders(at: store.sources.now(), syncCalls: false)
+            }
         } catch APIClient.Failure.server(409, _) {
             guard valid(store) else { return }
-            pending = nil
+            if action != .withdraw { pending = nil }
             anchor = nil
             let latest: MorningProposal.Current? = try? await store.api.get(Self.path + "proposal")
             guard valid(store) else { return }
             if let latest { receive(latest.current, store: store) }
-            message = action == .withdraw ? "端末では停止しました。サーバーの取り下げは未確認です。最新の案で再度取り下げてください。"
+            if action == .withdraw && pending == nil { return }
+            message = action == .withdraw ? "最新の案を確認して取り下げを再送してください。"
                 : "予定や入力が変わったか、動かせない時間帯です。最新の案を確認して再計算してください。"
         } catch APIClient.Failure.server(let status, _) where status < 500 {
-            pending = nil
+            if action != .withdraw { pending = nil }
             message = action == .withdraw ? "端末では停止しました。サーバーには未反映です。" : "この操作は利用できません。再読み込みしてください。"
         } catch {
             message = action == .withdraw ? "端末では停止しました。サーバーは未確認です。" : "送信結果を確認できません。同じ操作を再送できます。"

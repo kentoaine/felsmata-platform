@@ -47,60 +47,74 @@ struct MorningTimeline: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Text("案を作ると、別に約束した着手の電話も、確定した作業と開始時刻が一致しない限り止まります。確定後に約束した分も同じです。")
-                        .font(.subheadline).foregroundStyle(Theme.caution)
-                    if !store.sources.calendarAvailable() { Text("予定を確認できていません") }
-                    if model.busy { ProgressView("今日の予定を確認中…") }
-                    if let message = model.message { Text(message).foregroundStyle(Theme.caution) }
-                    if let date = model.checkedAt, model.valid(store) { Text("確認時刻 \(date, style: .time)").font(.caption) }
-                    if model.pending != nil && model.valid(store) {
-                        Button("同じ操作を再送") { Task { await model.retry(store) } }
-                    }
-                    Button("再読み込み") { Task { await model.load(store) } }
+                if model.withdrawalPending && model.valid(store) {
+                    Text("端末では停止・サーバー未反映")
                 }
-                if model.valid(store), let proposal = model.proposal {
-                    if proposal.state == .withdrawn {
-                        Text("今日の予定案は取り下げました")
-                    } else {
-                        Section {
-                            summary(proposal)
-                            ForEach(Array(rows(proposal).enumerated()), id: \.offset) { _, row in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("\(time(row.start)) – \(time(row.end))").monospacedDigit().font(.subheadline)
-                                    Text(row.title).font(.body.weight(.semibold))
-                                    if let work = row.work {
-                                        controls(work, proposal: proposal)
-                                    } else {
-                                        Text("固定").font(.caption).foregroundStyle(Theme.text2)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                        } header: { Text(proposal.state == .approved ? "確定" : "仮案") }
-                        changes(proposal)
-                        Section {
-                            draftButton
-                            if proposal.state == .draft && !proposal.slots.isEmpty {
-                                Button("この予定で進める") { Task { await model.send(.approve, store: store) } }
-                                    .disabled(model.anchor == nil || !store.sources.calendarAvailable() || hasStarted(proposal))
-                            }
-                            Button("今日は使わない", role: .destructive) { withdrawDay = true }
+                if model.unavailable {
+                    Text("利用準備中")
+                } else {
+                    Section {
+                        Text("案を作ると、別に約束した着手の電話も、確定した作業と開始時刻が一致しない限り止まります。確定後に約束した分も同じです。")
+                            .font(.subheadline).foregroundStyle(Theme.caution)
+                        if store.shortage != nil { Text("今の計画では締切に間に合わない可能性があります") }
+                        if !store.sources.calendarAvailable() { Text("予定を確認できていません") }
+                        if model.busy { ProgressView("今日の予定を確認中…") }
+                        if let message = model.message { Text(message).foregroundStyle(Theme.caution) }
+                        if let date = model.checkedAt, model.valid(store) { Text("確認時刻 \(date, style: .time)").font(.caption) }
+                        if model.pending != nil && model.valid(store) {
+                            Button("同じ操作を再送") { Task { await model.retry(store) } }
                         }
-                        .disabled(model.pending != nil)
+                        Button("再読み込み") { Task { await model.load(store) } }
                     }
-                } else if model.valid(store), model.checkedAt != nil, model.message == nil {
-                    draftButton
+                    if model.valid(store), let proposal = model.proposal {
+                        if proposal.state == .withdrawn {
+                            Text("今日の予定案は取り下げました")
+                        } else {
+                            Section {
+                                summary(proposal)
+                                ForEach(Array(rows(proposal).enumerated()), id: \.offset) { _, row in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("\(time(row.start)) – \(time(row.end))").monospacedDigit().font(.subheadline)
+                                        Text(row.title).font(.body.weight(.semibold))
+                                        if let work = row.work {
+                                            controls(work, proposal: proposal)
+                                        } else {
+                                            Text("固定").font(.caption).foregroundStyle(Theme.text2)
+                                        }
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            } header: { Text(model.withdrawalPending ? "取り下げ送信待ち" : proposal.state == .approved ? "確定" : "仮案") }
+                            changes(proposal)
+                            Section {
+                                draftButton
+                                if proposal.state == .draft && !proposal.slots.isEmpty {
+                                    Button("この予定で進める") { Task { await model.send(.approve, store: store) } }
+                                        .disabled(model.anchor == nil || !store.sources.calendarAvailable() || hasStarted(proposal))
+                                }
+                                Button("今日は使わない", role: .destructive) { withdrawDay = true }
+                            }
+                            .disabled(model.pending != nil)
+                        }
+                    } else if model.valid(store), model.checkedAt != nil, model.message == nil {
+                        draftButton
+                    }
                 }
             }
             .disabled(model.busy)
             .privacySensitive()
             .navigationTitle("今日の予定")
             .toolbar { Button("閉じる") { dismiss() } }
-            .confirmationDialog("今日の全枠を取り下げます。今日は元に戻せません。", isPresented: $withdrawDay, titleVisibility: .visible) {
+            .confirmationDialog("今日の仮案と確定枠を取り下げ、該当する工程の通知を止めます。今日は元に戻せません。", isPresented: $withdrawDay, titleVisibility: .visible) {
                 Button("取り下げる", role: .destructive) { Task { await model.send(.withdraw, store: store) } }
             }
-            .task(id: store.profile?.userId) { await model.load(store) }
+            .task(id: store.profile?.userId) {
+                await model.load(store)
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    if !model.valid(store), store.profile != nil { await model.load(store) }
+                }
+            }
         }
     }
 
@@ -119,7 +133,7 @@ struct MorningTimeline: View {
         if proposal.slots.isEmpty {
             Text("今日の作業の提案はありません")
         } else {
-            Text(proposal.state == .approved ? "今日は\(proposal.minutes)分進めます" : "今日は\(proposal.minutes)分進める案です")
+            Text(model.withdrawalPending ? "取り下げ前の予定" : proposal.state == .approved ? "今日は\(proposal.minutes)分進めます" : "今日は\(proposal.minutes)分進める案です")
             if model.anchor == nil || hasStarted(proposal) { Text("変更・確定するには再計算してください").font(.footnote) }
         }
         if proposal.remainingMinutes > 0 { Text("残りの作業に戻した時間　\(proposal.remainingMinutes)分") }
@@ -176,7 +190,7 @@ private struct MorningWorkEditor: View {
                 Button("調整を元に戻す") { adjust(.init(kind: .restore, slotId: work.id)) }
             }
             Button("この工程を今日は取り下げる", role: .destructive) { confirming = true }
-                .confirmationDialog("この工程の今日の全枠を取り下げます。今日は元に戻せません。", isPresented: $confirming, titleVisibility: .visible) {
+                .confirmationDialog("この工程の今日の仮案と確定枠を取り下げ、該当する工程の通知を止めます。今日は元に戻せません。", isPresented: $confirming, titleVisibility: .visible) {
                     Button("取り下げる", role: .destructive, action: withdraw)
                 }
         }

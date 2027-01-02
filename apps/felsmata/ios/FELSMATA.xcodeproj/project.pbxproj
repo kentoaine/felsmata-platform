@@ -68,6 +68,7 @@
 		2873FED43121ECB2D5DFDCBA /* CallFinishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 333D5310CD60C8BCA90CDFCF /* CallFinishTests.swift */; };
 		28F455985E4F98978DECE58E /* TaskTreeStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FB15C64BE1AAF1BFDB63E82 /* TaskTreeStoreTests.swift */; };
 		292D865B4BBD1DE55CDE6669 /* NameMaskWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AE8C03DC1576BB8700A623D /* NameMaskWords.swift */; };
+		292F2665BDCD834008E1F27E /* ApprovedMorningPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA2AA92854A36E3913F31B3 /* ApprovedMorningPlan.swift */; };
 		29D4CBD85A3D6FF759A1A18E /* AgentHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 756BA55C9BCFE0B08A9979AF /* AgentHandoffTests.swift */; };
 		2A209C78B294CB6AACBAA89B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00BE45D218798D49B140C374 /* Theme.swift */; };
 		2A60E1A2B65146834E14C327 /* UpcomingDayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 769D392B889CB824F66C36DF /* UpcomingDayTests.swift */; };
@@ -676,6 +677,7 @@
 		9AD22F440CEC5C8A89561670 /* CallFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFailureTests.swift; sourceTree = "<group>"; };
 		9B358BFDE4979988DFFDE01B /* FELSMATAApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAApp.swift; sourceTree = "<group>"; };
 		9C4142E74B95EC668B6ED8D2 /* SettingsCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCopy.swift; sourceTree = "<group>"; };
+		9DA2AA92854A36E3913F31B3 /* ApprovedMorningPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovedMorningPlan.swift; sourceTree = "<group>"; };
 		9E728A8DBB4F4451F1C6BB94 /* CalendarReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarReader.swift; sourceTree = "<group>"; };
 		9F33837BAECE97462FC3A8BB /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A04B1D221F46B5EC804E200E /* MetricChartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricChartTests.swift; sourceTree = "<group>"; };
@@ -1470,6 +1472,7 @@
 				024293B00FFAB436EB07AD51 /* Store+PlaceSuggestions.swift */,
 				8775D589B617CC5D588F5E56 /* Store+Plan.swift */,
 				770267E17AC83D657ED490AD /* Store+Replies.swift */,
+				9DA2AA92854A36E3913F31B3 /* ApprovedMorningPlan.swift */,
 				F0271F04661E912B45A9EB40 /* Timeline.swift */,
 			);
 			path = Planning;
@@ -1858,6 +1861,7 @@
 				19FC1CD158E56C836896404E /* AppDelegate+Push.swift in Sources */,
 				FC610EEA93DB98607ECAD3BF /* AppModel.swift in Sources */,
 				B0EA857917F7C6D0F66911C1 /* AppRoot.swift in Sources */,
+				292F2665BDCD834008E1F27E /* ApprovedMorningPlan.swift in Sources */,
 				95A4CA21040BD92DF326243C /* Auth.swift in Sources */,
 				654BEE3F496F7AA48DDFF7B5 /* BackgroundSync.swift in Sources */,
 				554AE3310F38047A5413EBDA /* BriefConfirmation.swift in Sources */,

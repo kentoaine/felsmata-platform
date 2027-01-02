@@ -10,7 +10,7 @@ final class Store {
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
-    let morningTimeline = MorningTimelineModel()
+    let morningTimeline: MorningTimelineModel
     let reminderAccess = ReminderAccess()
     let callPrompts: CallPrompts
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
@@ -98,7 +98,9 @@ final class Store {
     private(set) var dayReads = 0
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
-    init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
+    init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live,
+         morningTimeline: MorningTimelineModel = MorningTimelineModel()) {
+        self.morningTimeline = morningTimeline
         self.api = api
         callPrompts = CallPrompts(owner: database.owner)
         focusTracker = FocusTracker(api: api, owner: database.owner)
@@ -271,7 +273,7 @@ final class Store {
                 return task
             }
         inbox = taskRows.compactMap(TaskMapping.inboxItem)
-        guard let plan else { return }
+        guard let plan = displayedPlan(at: now) else { return }
         let slots = Timeline.slots(plan: plan, tasks: taskRows, now: now, sentSchedule: sentSchedule, lifeBlocks: lifeBlocks)
         if replaceEmptyTimeline || Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
             timeline = slots
