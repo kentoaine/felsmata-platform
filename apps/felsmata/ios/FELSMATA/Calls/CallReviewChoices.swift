@@ -31,6 +31,9 @@ struct CallReviewChoices: View {
                         if item.id != firstID { Divider().overlay(Theme.line) }
                         Toggle(isOn: $item.on) {
                             VStack(alignment: .leading, spacing: 2) {
+                                if CallRemember.enabled {
+                                    Text(item.reviewDestination).font(.caption).foregroundStyle(Theme.text2)
+                                }
                                 if let weight = item.weight {
                                     WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
                                 } else if let change = item.memoryChange {
@@ -64,6 +67,9 @@ struct CallReviewChoices: View {
                         .tint(section == .drop ? Theme.caution : Theme.fill)
                         .disabled(session.selectionLocked || !item.canApply)
                         .frame(minHeight: 56)
+                        if CallRemember.enabled, item.canRenameBlock, !session.selectionLocked {
+                            CallBlockCorrection(item: $item)
+                        }
                         if let pause = Binding($item.pause) {
                             CallProgressPauseRow(pause: pause)
                                 .disabled(session.selectionLocked || !item.on)

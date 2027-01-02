@@ -10,7 +10,7 @@ struct CallUnsavedView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("まだ反映できていない")
+                Text(CallRemember.enabled ? "今回覚えること・未送信" : "まだ反映できていない")
                     .font(.system(size: 24, weight: .bold))
                 Spacer()
                 Button { confirmsDiscard = true } label: {
@@ -22,6 +22,10 @@ struct CallUnsavedView: View {
                 .accessibilityLabel("この通話の記録を破棄")
             }
             .padding(.top, 28)
+            if CallRemember.enabled {
+                Text(session.hasSavedRecord ? "端末に保存済み・タスクには未反映" : "端末での保存を確認できません")
+                    .font(.subheadline)
+            }
             Text(verbatim: reason)
                 .font(.caption.monospaced())
                 .foregroundStyle(Theme.text2)

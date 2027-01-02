@@ -18,7 +18,9 @@ struct CallSessionView: View {
                 }
             case .wrappingUp: waiting
             case .review:
-                if session.decomposeFailedCount > 0 {
+                if CallRemember.enabled {
+                    CallRememberView(session: session)
+                } else if session.decomposeFailedCount > 0 {
                     appliedReview
                 } else if let reason = session.finishFailure {
                     CallUnsavedView(session: session, reason: reason)

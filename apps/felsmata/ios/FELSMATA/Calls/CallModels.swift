@@ -173,6 +173,7 @@ struct CallItemDTO: Codable, Equatable, Identifiable {
     var itemGroup: String
     var title: String
     var detail: CallItemDetail
+    var accepted: Bool?
 }
 
 struct CallFinishResponse: Codable {
