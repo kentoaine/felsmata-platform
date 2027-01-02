@@ -37,6 +37,7 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var load: String
     var status: String
     var source: String
+    var externalId: String?
     var origin: Origin?
     var createdAt: Date
     var completedAt: Date?

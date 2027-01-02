@@ -74,6 +74,7 @@ export const taskRow = z.object({
   decompose_failed: z.boolean(),
   status: z.enum(["inbox", "open", "done"]),
   source: z.enum(["manual", "call", "watch", "import", "mcp", "team"]),
+  external_id: z.string().nullish(),
   origin: taskOrigin.nullish(),
   created_at: z.string(),
   completed_at: z.string().nullable(),

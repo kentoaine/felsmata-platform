@@ -330,9 +330,7 @@ struct TaskImportView: View {
     }
 
     private func applyLoadedCandidates(_ load: NotionCandidateLoad) {
-        // TaskItem / InboxItem はまだ externalId を持たない。題名照合は禁止（F1）。
-        // 既知の元 ID が無い間は候補を隠さず、サーバー側の取込済み判定に任せる。
-        let existingExternalIds = Set<String>()
+        let existingExternalIds = Set(store.taskRows.compactMap(\.externalId))
         let filtered = TaskImport.filterNew(load.candidates, existingExternalIds: existingExternalIds)
         candidates = filtered
         truncated = load.truncated
