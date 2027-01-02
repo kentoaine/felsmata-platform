@@ -19,6 +19,27 @@ key_path=${$(field path)/#\~/$HOME}
 [[ -f $key_path ]] || { print "API キーのファイルが見つからない。"; exit 1; }
 [[ -f $ios/Config/App.xcconfig ]] || { print "Config/App.xcconfig がない。scripts/morning.sh 5 を先に。"; exit 1; }
 grep -q 'REPLACE' $ios/Config/App.xcconfig && { print "Config/App.xcconfig に REPLACE が残っている。"; exit 1; }
+# URL スキームになる値は英字で始める（ASC 90158）。CLIENT_ID の逆形と一致させる。
+python3 -c '
+import pathlib, re, sys
+vals = {}
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    s = line.strip()
+    if not s or s.startswith("//") or "=" not in s:
+        continue
+    k, v = s.split("=", 1)
+    vals[k.strip()] = v.strip()
+cid = vals.get("GOOGLE_IOS_CLIENT_ID", "")
+rev = vals.get("GOOGLE_IOS_REVERSED_CLIENT_ID", "")
+if not rev or not re.match(r"[A-Za-z]", rev):
+    sys.exit("GOOGLE_IOS_REVERSED_CLIENT_ID が URL スキームとして不正です（英字で始まる必要があります）。")
+if not rev.startswith("com.googleusercontent.apps."):
+    sys.exit("GOOGLE_IOS_REVERSED_CLIENT_ID は com.googleusercontent.apps. で始めてください。")
+if cid.endswith(".apps.googleusercontent.com"):
+    expected = "com.googleusercontent.apps." + cid[: -len(".apps.googleusercontent.com")]
+    if rev != expected:
+        sys.exit("GOOGLE_IOS_REVERSED_CLIENT_ID が GOOGLE_IOS_CLIENT_ID の逆形と一致しません。")
+' $ios/Config/App.xcconfig
 
 python3 $ios/scripts/distribute.py $config --preflight
 build=$(date +%Y%m%d%H%M)

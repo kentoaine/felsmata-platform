@@ -12,7 +12,7 @@ xcodegen generate
 open FELSMATA.xcodeproj
 ```
 
-接続先は [設定例](ios/Config/App.example.xcconfig) を参照し、手元の `Config/App.xcconfig` に指定します。接続せずに画面を確認するには Debug の起動引数に `-sampleData` を指定します。テストは Xcode の FELSMATA スキームで実行します。
+接続先は [設定例](ios/Config/App.example.xcconfig) を参照し、手元の `Config/App.xcconfig` に指定します。`GOOGLE_IOS_REVERSED_CLIENT_ID` は URL スキームになるため `com.googleusercontent.apps.` で始め、`GOOGLE_IOS_CLIENT_ID`（数字で始まる値）をそのまま入れないでください。誤ると App Store Connect が 90158 で拒否します。接続せずに画面を確認するには Debug の起動引数に `-sampleData` を指定します。テストは Xcode の FELSMATA スキームで実行します。
 
 プロジェクトの定義は [project.yml](ios/project.yml)、テストは [FELSMATATests](ios/FELSMATATests/) にあります。配信を伴うスクリプトは通常の確認では実行しません。
 
