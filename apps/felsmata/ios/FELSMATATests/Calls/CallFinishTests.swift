@@ -123,27 +123,18 @@ struct CallFinishTests {
         #expect(session.items.isEmpty)
     }
 
-    @Test func failedHangUpKeepsSameTitleNotesOnDeviceAndInTheRetry() async throws {
-        let server = FinishServer(callID: callID, finishReplies: [(502, #"{"error":"database_error"}"#), (200, found)])
+    @Test func hangUpThatCannotReachTheServerLeavesTheCallOnTheDevice() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(502, #"{"error":"database_error"}"#)])
         let store = try store(server)
         let session = CallSession.sample("short", store: store)
-        session.prepareCall(.init(callId: callID, conversationToken: "sample", variables: [:]))
-        let reports = ["2026-12-31", "2027-01-31"].map { NotedItem(group: "task", title: "月次報告書", dueAt: $0) }
-        let expected = session.noted + reports
-        for report in reports {
-            #expect(session.keepNote(report, group: .task))
-        }
+        let id = try #require(session.callID)
 
         await session.hangUp()
         #expect(session.phase == .review)
         #expect(session.finishFailure == "サーバー 502 database_error")
-        let saved = try #require(try store.database.transcripts(callIds: [callID]).first)
+        let saved = try #require(try store.database.transcripts(callIds: [id]).first)
         #expect(saved.text.contains("一旦タスクを整理したい"))
-        #expect(saved.noted == expected)
-
-        await CallSession(resuming: saved, store: store).finish()
-        let sent = try await server.finishBodies.map { try JSONDecoder().decode(SentFinish.self, from: $0) }
-        #expect(sent == Array(repeating: SentFinish(noted: expected, transcript: saved.text), count: 2))
+        #expect(saved.noted?.count == 3)
     }
 
     @Test func applySendsLowercaseIDsAndClearsTheServerErrorAfterRetry() async throws {

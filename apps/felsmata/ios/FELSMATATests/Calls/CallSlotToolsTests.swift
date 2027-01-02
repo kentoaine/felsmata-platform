@@ -216,10 +216,7 @@ struct CallSlotToolsTests {
         await receive("unknown", "other", "{}")?.value
         await receive("failed-send", "find_slots", "{}")?.value
         await receive("failed-send", "find_slots", "{}")?.value
-        #expect(session.noted == [
-            NotedItem(group: "plan", title: "作業", dueAt: "2026-12-15"),
-            NotedItem(group: "plan", title: "作業", startAt: "2026-12-12 18:00"),
-        ])
+        #expect(session.noted == [NotedItem(group: "plan", title: "作業", dueAt: "2026-12-15", startAt: "2026-12-12 18:00")])
         #expect(completed == ["due", "note", "failed-send"])
         #expect(replies.map(\.isError) == [true, false, false, true, true, false])
         #expect(replies[1].text == "置ける")

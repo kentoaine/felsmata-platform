@@ -29,6 +29,48 @@ struct CallRememberTests {
 
 @MainActor
 struct EnabledCallRememberTests {
+    @Test func receiptDistinguishesDecisionsAndOmitsDeselectedStart() async throws {
+        try await CallRemember.$enabled.withValue(true) {
+            let store = try #require(SampleData.store(scene: .firstPlan, demo: .decisions))
+            await store.load()
+            SampleCalls.decisions.present(in: store)
+            let session = try #require(store.activeCall)
+            let start = try #require(session.items.firstIndex { $0.section == .start })
+            let title = session.items[start].title
+            #expect(session.items[start].receiptAction == "開始時刻を変更")
+            session.items[start].on = false
+            #expect(await session.apply())
+
+            let rows = session.reflected
+            #expect(rows.count == 4)
+            let added = try #require(rows.first { $0.decision?.intake == .adopt })
+            let removed = try #require(rows.first { $0.decision?.intake == .drop })
+            #expect(added.receiptAction == "タスクに追加")
+            #expect(added.decision?.project == "夏の実習")
+            #expect(removed.receiptAction == "候補から除外")
+            let sameTask = rows.filter { $0.title == title }
+            #expect(sameTask.map(\.receiptAction) == ["手順を変更"])
+            #expect(sameTask.first?.decision?.steps == ["図を集める", "順番を決める"])
+            #expect(rows.allSatisfy { $0.plannedStart == nil })
+            #expect(rows.contains { $0.receiptAction == "計画を変更" && $0.note == "締切なし" })
+        }
+    }
+
+    @Test func receiptNamesMemoryChangesAndPreservesRemovedValue() throws {
+        let id = UUID()
+        func item(_ change: MemoryChangeDTO) throws -> ReviewItem {
+            let row = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: "memory", title: "変更後",
+                                  detail: .init(memoryChange: change))
+            return try #require(ReviewItem(row))
+        }
+        let added = try item(.init(action: .add))
+        let changed = try item(.init(action: .update, id: id, before: "変更前"))
+        let removed = try item(.init(action: .remove, id: id, before: "変更前"))
+        #expect(added.receiptAction == "記憶を追加")
+        #expect(changed.receiptAction == "記憶を変更" && changed.title == "変更後")
+        #expect(removed.receiptAction == "記憶を削除" && removed.title == "変更前")
+    }
+
     @Test func coldLaunchAndAccountSwitch() async throws {
         try await CallRemember.$enabled.withValue(true) {
             let sample = try #require(SampleData.store())

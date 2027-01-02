@@ -114,22 +114,28 @@ extension TaskNode {
 extension Store {
     func tomorrowStep(after now: Date, notes: [UUID: ProgressNote]) -> (TaskItem, TaskNode)? {
         guard let tomorrow = LifeBlockSchedule.planWindow(now: now)?.upperBound else { return nil }
+        func available(_ node: TaskNode, in task: TaskItem) -> Bool {
+            guard !node.done else { return false }
+            guard let note = notes[node.id], note.matches(node, in: task.id) else { return true }
+            return note.waiting == nil
+        }
         let agreed = tasks.filter { task in
             !task.isDone && task.plannedAt.map { Timestamp.planDay($0) == Timestamp.planDay(tomorrow) } == true
         }.sorted { ($0.plannedAt ?? .distantFuture) < ($1.plannedAt ?? .distantFuture) }
         for task in agreed {
-            for node in task.actions where !node.done {
-                if let note = notes[node.id], note.matches(node, in: task.id), note.waiting != nil { continue }
+            if let node = task.actions.first(where: { available($0, in: task) }) {
                 return (task, node)
             }
         }
         for plan in currentPlan(at: now)?.spread ?? [] {
-            guard let task = task(plan.taskId), plan.matches(task),
+            guard let task = task(plan.taskId), !task.isDone, plan.matches(task),
                   let steps = plan.days.first(where: { $0.date == Timestamp.planDay(tomorrow) })?.steps else { continue }
             for step in steps where step.minutes > 0 {
-                guard let action = task.pendingAction(step.actionId) else { continue }
-                if let note = notes[action.id], note.matches(action, in: task.id), note.waiting != nil { continue }
-                return (task, action)
+                // 今夜の予定だけでは完了とみなさず、明日の工程までを先頭から確かめる。
+                guard let index = task.actions.firstIndex(where: { $0.id == step.actionId && !$0.done }) else { continue }
+                if let node = task.actions[...index].first(where: { available($0, in: task) }) {
+                    return (task, node)
+                }
             }
         }
         return nil
