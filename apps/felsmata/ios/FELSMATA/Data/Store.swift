@@ -53,6 +53,7 @@ final class Store {
     var unconfirmedAgreements: [UnconfirmedAgreements] = []
     var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
+    var progressDestination: ProgressDestination?
     #if DEBUG
     var sampleReminder: FocusReminders.Reminder?
     #endif

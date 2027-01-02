@@ -73,6 +73,7 @@ private struct ConnectionFailedView: View {
 struct RootView: View {
     @Environment(Store.self) private var store
     @State private var startAfterIntroduction = false
+    @State private var eveningReview: UUID?
 
     var body: some View {
         @Bindable var store = store
@@ -97,6 +98,9 @@ struct RootView: View {
                 .tag(AppTab.call)
         }
         .contextIntake()
+        .sheet(item: $store.progressDestination) { destination in
+            TaskTreeProgressView(destination: destination)
+        }
         .sheet(isPresented: $store.showsSettings) {
             SettingsView()
         }
@@ -113,8 +117,18 @@ struct RootView: View {
         }
         .onChange(of: store.profile?.hasOutdatedAIConsent, initial: true) { store.confirmOutdatedAIConsent() }
         .background {
-            Color.clear.fullScreenCover(item: $store.activeCall) { session in
+            Color.clear.fullScreenCover(item: $store.activeCall, onDismiss: {
+                defer { eveningReview = nil }
+                if eveningReview != nil, store.activeCall == nil, eveningReview == store.profile?.userId {
+                    store.openProgress()
+                }
+            }) { session in
                 CallSessionView(session: session)
+                    .onChange(of: session.phase, initial: true) {
+                        guard ProgressDestination.enabled else { return }
+                        eveningReview = session.kind == .evening && session.phase == .review && session.finishFailure == nil
+                            ? store.profile?.userId : nil
+                    }
             }
         }
     }

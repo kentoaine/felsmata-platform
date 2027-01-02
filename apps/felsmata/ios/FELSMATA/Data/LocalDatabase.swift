@@ -262,9 +262,9 @@ final class LocalDatabase: Sendable {
         migrator.registerMigration("personalFact") { db in try PersonalFact.createTable(db) }
         migrator.registerMigration("introductionProgress") { db in try IntroductionProgress.createTable(db) }
         migrator.registerMigration("introductionHandoff") { db in try IntroductionProgress.addHandoff(db) }
+        migrator.registerMigration("progressNote") { db in try ProgressNote.createTable(db) }
         return migrator
     }
-
     static func migratePlanningPlaces(_ db: Database) throws {
         try db.alter(table: SavedPlace.databaseTableName) { $0.add(column: "name", .text) }
         try db.alter(table: LifeBlock.databaseTableName) { $0.add(column: "place", .text) }
@@ -376,13 +376,13 @@ final class LocalDatabase: Sendable {
             if routine != LifeRoutine() { try routine.insert(db) }
         }
     }
-
     func eraseAll() throws {
         try queue.write { db in
             try DailyMetrics.deleteAll(db)
             try TranscriptRecord.deleteAll(db)
             try UnconfirmedAgreements.deleteAll(db)
             try LocalCallReview.deleteAll(db)
+            try ProgressNote.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try PersonalFact.deleteAll(db)
             try IntroductionProgress.deleteAll(db)

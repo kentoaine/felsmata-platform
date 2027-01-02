@@ -31,6 +31,11 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
               let intent = FocusReminders.intent(for: request, action: action, owner: store.database.owner) else { return }
         if !store.isLoaded { await model.refresh(.load) }
         guard model.store === store, store.isLoaded else { return }
+        if ProgressDestination.enabled, action == UNNotificationDefaultActionIdentifier,
+           case let .start(start) = intent, !store.showsFocus {
+            store.openProgress(after: start)
+            return
+        }
         await store.respondToReminder(intent)
     }
 
