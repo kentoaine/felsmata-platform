@@ -16,6 +16,9 @@ interface Questions<C extends string, S extends z.ZodType> {
   state: S;
   questions: Record<string, ChoicePrompt<C>>;
   timeoutMs: number;
+  onRequest?: () => void;
+  /** 全回答の形式・確率を検証後、選択に必要な信頼度に届かない場合も観測する。 */
+  onProbabilities?: (values: Record<string, Record<string, number>>) => void;
 }
 type JevEnv = Pick<Env, "TYPESAFE_API_KEY" | "JEV_MODEL">;
 type Features<S extends z.ZodType> = (signal: AbortSignal) => z.infer<S> | Promise<z.infer<S>>;
@@ -41,7 +44,7 @@ function validatedChoice<C extends string>(selected: z.infer<typeof answer>, cri
   const top = Math.max(...values);
   const derived = (top - 1 / values.length) / (1 - 1 / values.length);
   if (Math.abs(values.reduce((a, b) => a + b, 0) - 1) > 0.002 || (probabilities[choice] ?? 0) + 0.000001 < top
-    || Math.abs(confidence - derived) > 0.01 || confidence < 0.75) return;
+    || Math.abs(confidence - derived) > 0.01) return;
   return choice;
 }
 
@@ -64,6 +67,7 @@ export async function askChoice<C extends string, S extends z.ZodType>(
       [name, { type: "choice", instructions, criteria }]));
     const state = question.state.parse(await features(signal));
     signal.throwIfAborted();
+    if ("questions" in question) question.onRequest?.();
     const response = await fetch("https://api.typesafe.ai/v1/systemone", {
       method: "POST", signal, redirect: "manual",
       headers: { Authorization: "Bearer " + env.TYPESAFE_API_KEY, "Content-Type": "application/json" },
@@ -81,10 +85,18 @@ export async function askChoice<C extends string, S extends z.ZodType>(
         const selected = answers[name];
         const choice = selected && validatedChoice(selected, criteria);
         if (!choice) return;
-        if ("name" in question) question.onConfidence?.(selected.confidence);
         choices[name] = choice;
       }
-      return "name" in question ? choices[question.name] : choices;
+      if ("questions" in question) {
+        question.onProbabilities?.(Object.fromEntries(Object.entries(answers).map(([name, a]) => [name, a.probabilities])));
+      }
+      if (Object.values(answers).some(a => a.confidence < 0.75)) return;
+      if ("name" in question) {
+        const selected = answers[question.name];
+        if (selected) question.onConfidence?.(selected.confidence);
+        return choices[question.name];
+      }
+      return choices;
     }
     await response.body?.cancel();
   } catch {

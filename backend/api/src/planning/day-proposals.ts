@@ -5,6 +5,7 @@ import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
 import { logDayHarness } from "../upstream-log";
 import { runDayHarness } from "./day-harness";
+import { checkDayProbabilities, type DayTypesafeEnv } from "./day-typesafe";
 import type { DayPlanInput } from "./day-plan";
 import { MINUTE, prepareDay } from "./day-projection";
 import { placementValues } from "./placements";
@@ -49,7 +50,7 @@ export function adjustSlots(base: Slot[], current: Slot[], edit: Change, now: nu
 // 端末の入力は照合値にだけ含め、予定名・健康情報・位置・タスク名を提案に複製しない。
 export async function proposalSnapshot(
   input: DayPlanInput, current: Proposal | null,
-  operation: { draft: true; mode: Env["DAY_HARNESS_MODE"] } | { draft: false; edit?: Change },
+  operation: { draft: true; mode: Env["DAY_HARNESS_MODE"]; typesafe?: DayTypesafeEnv } | { draft: false; edit?: Change },
 ) {
   const previous = operation.draft ? null : current;
   const edit = operation.draft ? undefined : operation.edit;
@@ -105,7 +106,10 @@ export async function proposalSnapshot(
     const trace = runDayHarness(operation.mode, engine, decision);
     if (trace) {
       try {
-        logDayHarness(trace.checks, trace.outcome);
+        const jev = trace.outcome === "verified" && operation.typesafe
+          ? await checkDayProbabilities(operation.typesafe, input, engine, decision, !!plan.decision.question)
+          : undefined;
+        logDayHarness(trace.checks, trace.outcome, jev);
       } catch {
         // 検算ログの失敗で仮案の保存を止めない。
       }

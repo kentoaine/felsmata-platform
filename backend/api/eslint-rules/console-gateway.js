@@ -58,14 +58,21 @@ const [placementAlias, placementSignature, errorFieldsAlias, keyList, apnsImport
 const detailedUpstreamBody = upstreamSignature.body.body;
 const statusOnlyBody = [detailedUpstreamBody[0], detailedUpstreamBody[1], statusOutput];
 const [harnessSignature] = tseslint.parser.parseForESLint(`
-export function logDayHarness(counts: number[], result: "verified" | "rejected" | "error"): void {
+export function logDayHarness(counts: number[], result: "verified" | "rejected" | "error", jev?: {
+  calls: number; sameWork?: number; gate?: "candidate" | "confirm"; dayMode?: number; intervene?: number;
+}): void {
   const checks: number[] = [];
   for (const count of counts) {
     if (checks.length === 4 || !Number.isSafeInteger(count) || count < 0) return;
     checks.push(count);
   }
   const outcome = result === "verified" || result === "rejected" ? result : "error";
-  console.log({ event: "day_harness_shadow", checks, outcome });
+  const probability = (p?: number) => p !== undefined && Number.isFinite(p) && p >= 0 && p <= 1 ? p : undefined;
+  const metrics = jev && {
+    calls: jev.calls === 1 ? 1 : 0, sameWork: probability(jev.sameWork), dayMode: probability(jev.dayMode),
+    intervene: probability(jev.intervene), gate: jev.gate === "confirm" || jev.gate === "candidate" ? jev.gate : undefined,
+  };
+  console.log({ event: "day_harness_shadow", checks, outcome, ...(metrics && { jev: metrics }) });
 }
 `).ast.body;
 const oauthSyntax = tseslint.parser.parseForESLint(`

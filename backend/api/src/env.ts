@@ -18,6 +18,8 @@ export interface Env {
   TIME_ZONE: string;
   MORNING_DRAFT_ENABLED?: string;
   DAY_HARNESS_MODE?: "off" | "shadow" | "draft";
+  /** shadow の仮案検算に限り、区分と件数で確率を観測する。 */
+  DAY_TYPESAFE_ENABLED?: string;
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
   APNS_VOIP_TOPIC: string;

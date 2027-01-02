@@ -210,3 +210,54 @@ it("影の設定だけでは有効にせず、再送・競合・調整・承認�
   expect((await send("withdraw", { operationId: crypto.randomUUID(), date: saved.date, expected: target.parse(saved) })).status).toBe(200);
   expect(log).toHaveBeenCalledTimes(1);
 });
+
+it("同一候補を影で検算しても仮案・保存・着手連絡は同じで、再送では判定しない", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const create = draft();
+  const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as const;
+  async function run(mode: string, enabled?: string, key?: string, fail = false) {
+    const { db, tasks, task, node, profile } = setup();
+    Object.assign(profile, { ai_consent_version: "ai-v3", ai_consent_at: instant("07:00") });
+    task.id = node.task_id = ids[0];
+    node.id = ids[1];
+    const other = structuredClone(task);
+    other.id = ids[2];
+    other.planned_at = instant("12:30");
+    Object.assign(other.fm_task_nodes[0] ?? {}, { id: ids[3], task_id: ids[2] });
+    tasks.push(other);
+    const original = db.getMockImplementation();
+    if (!original) throw new Error("DB mock missing");
+    let calls = 0;
+    db.mockImplementation((url, init) => {
+      if (url.hostname !== "api.typesafe.ai") return original(url, init);
+      calls++;
+      return fail ? Response.json({}) : Response.json({ model: "jev-1.13.0", answers: {
+        sameWork: { type: "choice", choice: "yes", probabilities: { yes: 1, no: 0 }, confidence: 1 },
+      } });
+    });
+    log.mockClear();
+    const options = { bindings: { ...bindings, DAY_HARNESS_MODE: mode, DAY_TYPESAFE_ENABLED: enabled, TYPESAFE_API_KEY: key } };
+    vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(ids[4]);
+    const response = await request("POST", base + "/draft", create, options);
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(await (await request("POST", base + "/draft", create, options)).text()).toBe(body);
+    const writes = db.mock.calls.filter(([url]) => url.pathname.endsWith("fm_save_day_proposal")).map(([, init]) => init.body);
+    const result = { body, writes, starts: dayStarts.mock.calls.slice() };
+    return { result, calls, logs: log.mock.calls.slice() };
+  }
+  const baseline = await run("off");
+  expect(await run("off", "true", "mock")).toEqual(baseline);
+  const fixture = await run("shadow", undefined, "mock");
+  expect(fixture.result).toEqual(baseline.result);
+  expect(fixture.calls).toBe(0);
+  expect(await run("shadow", "false", "mock")).toEqual(fixture);
+  expect(await run("shadow", "true")).toEqual(fixture);
+  for (const fail of [false, true]) {
+    const shadow = await run("shadow", "true", "mock", fail);
+    expect(shadow.result).toEqual(baseline.result);
+    expect(shadow.calls).toBe(1);
+    expect(shadow.logs).toEqual([[{ event: "day_harness_shadow", checks: [0, 0], outcome: "verified",
+      jev: fail ? { calls: 1, gate: "candidate" } : { calls: 1, sameWork: 1, gate: "confirm" } }]]);
+  }
+});
