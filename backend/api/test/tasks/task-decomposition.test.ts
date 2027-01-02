@@ -478,3 +478,15 @@ describe("分解の検査と一度だけの直し", () => {
     expect(result.fm_task_nodes[0]).toMatchObject({ after: [result.fm_task_nodes[1]?.id], ai_assist: "none", skippable: false });
   });
 });
+
+it("別の木で参照する未完了の AI 工程と祖先を固定し、ID をモデルへ渡さない", async () => {
+  const row = taskRow();
+  const parent = fakeNode(row, "構成", { is_action: false, done_criteria: "図が揃う" });
+  const linked = fakeNode(row, "図を用意する", { parent_id: parent.id });
+  project(row);
+  const state = setup({ rows: [row], linkedNodes: [linked.id] });
+  const response = await state.post("/tasks/" + row.id + "/decompose", { force: true });
+  expect(state.modelInput().input).toMatchObject({ fixed: [{ title: parent.title }, { title: linked.title, done: false }] });
+  expect(JSON.stringify(state.modelInput().input)).not.toContain(linked.id);
+  expect((await response.json<TaskWithTree>()).fm_task_nodes).toContainEqual(expect.objectContaining({ id: linked.id, origin: "ai" }));
+});
