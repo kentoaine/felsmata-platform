@@ -21,7 +21,7 @@ const restrictedGlobals = new Set(["eval", "Function", "Reflect", "Object"]);
 const loggingModules = new Set(["node:console", "console", "hono/logger"]);
 const typeContexts = new Set(["TSTypeQuery", "TSTypeReference", "TSTypeLiteral", "TSInterfaceBody"]);
 const typeWrappers = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TSInstantiationExpression"]);
-const gatewayNames = new Set(["logPlacementFailure", "logUpstreamStatus", "logOauthRequest"]);
+const gatewayNames = new Set(["logPlacementFailure", "logUpstreamStatus", "logOauthRequest", "logDayHarness"]);
 const gatewayBuiltins = new Set(["Number", "Object", "Array", "String", "JSON", "Math", "undefined"]);
 const [placementAlias, placementSignature, errorFieldsAlias, keyList, apnsImport, apnsReasonSignature, upstreamSignature, statusOutput] = tseslint.parser.parseForESLint(`
   type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed";
@@ -57,6 +57,17 @@ const [placementAlias, placementSignature, errorFieldsAlias, keyList, apnsImport
 `).ast.body;
 const detailedUpstreamBody = upstreamSignature.body.body;
 const statusOnlyBody = [detailedUpstreamBody[0], detailedUpstreamBody[1], statusOutput];
+const [harnessSignature] = tseslint.parser.parseForESLint(`
+export function logDayHarness(counts: number[], result: "verified" | "rejected" | "error"): void {
+  const checks: number[] = [];
+  for (const count of counts) {
+    if (checks.length === 4 || !Number.isSafeInteger(count) || count < 0) return;
+    checks.push(count);
+  }
+  const outcome = result === "verified" || result === "rejected" ? result : "error";
+  console.log({ event: "day_harness_shadow", checks, outcome });
+}
+`).ast.body;
 const oauthSyntax = tseslint.parser.parseForESLint(`
   const oauthRoutes = ["register", "authorize_get", "authorize_post", "token"] as const;
   const oauthResults = ["registered", "page", "approved", "approved_again", "connected", "denied", "issued", "error"] as const;
@@ -236,7 +247,7 @@ export default {
     type: "problem",
     schema: [],
     messages: {
-      gateway: "ログは backend/api/src/upstream-log.ts の logUpstreamStatus、logPlacementFailure、logOauthRequest を通してください。console を許すファイル別の eslint 例外は足さないでください。",
+      gateway: "ログは backend/api/src/upstream-log.ts の logUpstreamStatus、logPlacementFailure、logOauthRequest、logDayHarness を通してください。console を許すファイル別の eslint 例外は足さないでください。",
     },
   },
   create(context) {
@@ -275,6 +286,7 @@ export default {
           logUpstreamStatus: checkedUpstreamConsole,
           logPlacementFailure: checkedPlacementConsole,
           logOauthRequest: checkedOauthConsole,
+          logDayHarness: checkedHarnessConsole,
         };
         const output = checks[name](fn);
         if (output && isGlobalReference(output)) {
@@ -341,6 +353,11 @@ export default {
           event.references.every(ref => ref.isReadOnly())) {
         return call.callee.object;
       }
+    }
+
+    function checkedHarnessConsole(fn) {
+      if (!sameSyntax(fn, harnessSignature.declaration)) return;
+      return fn.body.body.at(-1).expression.callee.object;
     }
 
     function checkedOauthConsole(fn) {

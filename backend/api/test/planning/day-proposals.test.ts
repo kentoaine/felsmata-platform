@@ -157,3 +157,56 @@ it("工程の取り下げでは保存前にその工程の所属を伝え、別�
     all: false, tasks: [], actions: [slot.actionId], actionTasks: { [slot.actionId]: slot.taskId },
   });
 });
+
+it("影の検算は試算・仮案・保存内容・着手連絡を変えず、外部リクエストを増やさない", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const create = draft();
+  const taskId = crypto.randomUUID();
+  const nodeId = crypto.randomUUID();
+  const proposalId = crypto.randomUUID();
+  async function run(mode?: string) {
+    const { db, task, node } = setup();
+    task.id = node.task_id = taskId;
+    node.id = nodeId;
+    const options = { bindings: { ...bindings, DAY_HARNESS_MODE: mode } };
+    const today = await request("POST", base, day, options);
+    expect(today.status).toBe(200);
+    expect(log).not.toHaveBeenCalled();
+    vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(proposalId);
+    const response = await request("POST", base + "/draft", create, options);
+    expect(response.status).toBe(200);
+    return {
+      today: await today.text(), draft: await response.text(), starts: dayStarts.mock.calls.slice(),
+      requests: db.mock.calls.map(([url, init]) => [url.href, init.method, init.body]),
+    };
+  }
+  const baseline = await run();
+  expect(await run("off")).toEqual(baseline);
+  expect(await run("draft")).toEqual(baseline);
+  expect(await run("unknown")).toEqual(baseline);
+  expect(await run("shadow")).toEqual(baseline);
+  expect(log.mock.calls).toEqual([[{ event: "day_harness_shadow", checks: [0, 0], outcome: "verified" }]]);
+  log.mockClear().mockImplementationOnce(() => { throw new Error("trace unavailable"); });
+  expect(await run("shadow")).toEqual(baseline);
+});
+
+it("影の設定だけでは有効にせず、再送・競合・調整・承認・取り下げで再実行しない", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  setup();
+  const create = draft();
+  const shadow = { DAY_HARNESS_MODE: "shadow" };
+  expect((await request("POST", base + "/draft", create, { bindings: shadow })).status).toBe(404);
+  expect(log).not.toHaveBeenCalled();
+  const send = (action: string, body: object) => request("POST", base + "/" + action, body,
+    { bindings: { ...bindings, ...shadow } });
+  const first = proposal.parse(await (await send("draft", create)).json());
+  expect(log).toHaveBeenCalledTimes(1);
+  expect((await send("draft", create)).status).toBe(200);
+  expect((await send("draft", draft())).status).toBe(409);
+  const change = { kind: "shorten", slotId: first.slots[0]?.id, minutes: 10 };
+  const target = z.object(expected.shape);
+  const edited = proposal.parse(await (await send("adjust", { ...draft(), expected: target.parse(first), change })).json());
+  const saved = proposal.parse(await (await send("approve", { ...draft(), expected: target.parse(edited) })).json());
+  expect((await send("withdraw", { operationId: crypto.randomUUID(), date: saved.date, expected: target.parse(saved) })).status).toBe(200);
+  expect(log).toHaveBeenCalledTimes(1);
+});

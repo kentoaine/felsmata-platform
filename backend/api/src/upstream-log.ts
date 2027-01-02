@@ -150,3 +150,13 @@ export function logOauthRequest(entry: OauthRequestEntry): void {
   }
   console.log(record);
 }
+
+export function logDayHarness(counts: number[], result: "verified" | "rejected" | "error"): void {
+  const checks: number[] = [];
+  for (const count of counts) {
+    if (checks.length === 4 || !Number.isSafeInteger(count) || count < 0) return;
+    checks.push(count);
+  }
+  const outcome = result === "verified" || result === "rejected" ? result : "error";
+  console.log({ event: "day_harness_shadow", checks, outcome });
+}

@@ -84,8 +84,9 @@ for (const [action, schema] of Object.entries(actions)) {
     }
     if (date !== planDateFor(new Date(Date.now()).toISOString(), c.env.TIME_ZONE)) return changed("day_changed", current);
     const prepare = async () => "day" in body
-      ? proposalSnapshot(await loadDay(db, c.env, user.userId, body.day),
-        action === "draft" ? undefined : current ?? undefined, "change" in body ? body.change : undefined, current)
+      ? proposalSnapshot(await loadDay(db, c.env, user.userId, body.day), current, action === "draft"
+        ? { draft: true, mode: c.env.DAY_HARNESS_MODE }
+        : { draft: false, edit: "change" in body ? body.change : undefined })
       : { actionId: body.actionId, taskId: body.taskId };
     let snapshot;
     try {

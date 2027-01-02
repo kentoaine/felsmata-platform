@@ -138,7 +138,7 @@ describe.each([["3引数", logger], ["4引数", withDetails]])("%s の上流ロ�
   });
 });
 
-describe.each(["logPlacementFailure", "logUpstreamStatus", "logOauthRequest"])("%s の宣言", name => {
+describe.each(["logPlacementFailure", "logUpstreamStatus", "logOauthRequest", "logDayHarness"])("%s の宣言", name => {
   it.each([
     ["オーバーロード", `export function ${name}(value: string): void;`],
     ["declare function", `export declare function ${name}(value: string): void;`],
@@ -209,4 +209,9 @@ describe("OAuth ログの項目と出力", () => {
     const lines = code.split("\n");
     expect(messages?.map(message => lines[message.line - 1]?.[message.column - 1])).toEqual(["{", "{"]);
   });
+});
+
+it("影の検算ログに入力や例外を追加する変更を拒否する", async () => {
+  const unsafe = withDetails.replace('event: "day_harness_shadow", checks', 'event: "day_harness_shadow", counts');
+  expect(await lint(unsafe, loggerPath)).toContainEqual(gatewayError);
 });

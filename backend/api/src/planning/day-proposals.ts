@@ -1,7 +1,10 @@
 import { planDateFor, verifyDecision, type DayDecision, type Placed } from "@felsmata/rhythm";
 import { z } from "zod";
+import type { Env } from "../env";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
+import { logDayHarness } from "../upstream-log";
+import { runDayHarness } from "./day-harness";
 import type { DayPlanInput } from "./day-plan";
 import { MINUTE, prepareDay } from "./day-projection";
 import { placementValues } from "./placements";
@@ -44,7 +47,12 @@ export function adjustSlots(base: Slot[], current: Slot[], edit: Change, now: nu
 }
 
 // 端末の入力は照合値にだけ含め、予定名・健康情報・位置・タスク名を提案に複製しない。
-export async function proposalSnapshot(input: DayPlanInput, previous?: Proposal, edit?: Change, exclusions?: Proposal | null) {
+export async function proposalSnapshot(
+  input: DayPlanInput, current: Proposal | null,
+  operation: { draft: true; mode: Env["DAY_HARNESS_MODE"] } | { draft: false; edit?: Change },
+) {
+  const previous = operation.draft ? null : current;
+  const edit = operation.draft ? undefined : operation.edit;
   const now = Date.now();
   // 最初の枠が生成中に過去にならないよう、表示した基準時刻から5分を確保する。
   const anchor = Date.parse(input.now);
@@ -65,9 +73,9 @@ export async function proposalSnapshot(input: DayPlanInput, previous?: Proposal,
     answers: [...(input.questions?.answered ?? [])], events: input.events, future: input.future,
   }, (_, value: unknown) => value instanceof Map || value instanceof Set ? [...value] : value));
   if (previous && inputVersion !== previous.inputVersion) throw new HttpError(409, "inputs_changed");
-  const current = previous?.slots ?? base.filter(s => !exclusions?.withdrawn.includes(s.actionId)
-    && !exclusions?.withdrawnTasks.includes(s.taskId));
-  const slots = edit ? adjustSlots(base, current, edit, now) : current;
+  const selected = previous?.slots ?? base.filter(s => !current?.withdrawn.includes(s.actionId)
+    && !current?.withdrawnTasks.includes(s.taskId));
+  const slots = edit ? adjustSlots(base, selected, edit, now) : selected;
   const blocks = slots.map(s => {
     const block = plan.decision.blocks.find(b => slotFor(b).id === s.id);
     if (!block || block.taskId !== s.taskId || block.actionId !== s.actionId) throw new HttpError(409, "slot_changed");
@@ -91,6 +99,16 @@ export async function proposalSnapshot(input: DayPlanInput, previous?: Proposal,
     if (updated !== row.today_minutes) {
       row.today_minutes = updated;
       row.outlook = "unknown";
+    }
+  }
+  if (operation.draft) {
+    const trace = runDayHarness(operation.mode, engine, decision);
+    if (trace) {
+      try {
+        logDayHarness(trace.checks, trace.outcome);
+      } catch {
+        // 検算ログの失敗で仮案の保存を止めない。
+      }
     }
   }
   return {
