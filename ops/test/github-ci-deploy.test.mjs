@@ -235,6 +235,12 @@ test("Actions の権限・固定 SHA・本番ゲート・ステップ限定の4�
     assert.match(job, /if: github\.repository == 'kentoaine\/felsmata-platform' && github\.ref == 'refs\/heads\/main'/);
   assert.match(production, /needs: verify/);
   assert.match(production, /environment: production/);
+  // push では deploy しない。手動 dispatch だけが本番へ進む。
+  assert.match(production, /github\.event_name == 'workflow_dispatch'/);
+  assert.doesNotMatch(
+    [...verify.matchAll(/^\s*if:.*$/gm)].map(m => m[0]).join("\n"),
+    /workflow_dispatch/,
+  );
   const [install, step] = production.split("      - name: Deploy\n");
   assert.doesNotMatch(install, /secrets\./);
   const bindings = [...step.matchAll(/^          (\w+): \$\{\{ secrets\.(\w+) \}\}$/gm)];
@@ -242,6 +248,8 @@ test("Actions の権限・固定 SHA・本番ゲート・ステップ限定の4�
   assert.deepEqual(bindings.map(m => m[1]).sort(), expected);
   assert.deepEqual(githubEnvSecrets().sort(), expected);
   assert.equal((deploy.match(/secrets\./g) || []).length, expected.length);
-  assert.deepEqual(deploy.split("\n").filter(line => line.includes("inputs.target")).map(s => s.trim()), ["DEPLOY_TARGET: ${{ inputs.target || 'all' }}"]);
+  // 対象の省略で all に落ちない（dispatch の choice をそのまま渡す）。
+  assert.deepEqual(deploy.split("\n").filter(line => line.includes("inputs.target")).map(s => s.trim()), ["DEPLOY_TARGET: ${{ inputs.target }}"]);
+  assert.doesNotMatch(deploy, /inputs\.target \|\| 'all'/);
   assert.match(step, /run: node ops\/ci-deploy\.mjs --target "\$DEPLOY_TARGET"/);
 });

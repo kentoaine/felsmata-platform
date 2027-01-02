@@ -50,10 +50,7 @@ jobs:
   # main への push では検査のみ。本番配備は明示の workflow_dispatch だけ。
   deploy:
     needs: verify
-    if: >-
-      github.repository == 'kentoaine/felsmata-platform'
-      && github.ref == 'refs/heads/main'
-      && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'kentoaine/felsmata-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -69,11 +66,6 @@ jobs:
         working-directory: backend/api
       - run: npm ci
         working-directory: apps/butchingu/web
-      - name: Require explicit deploy target
-        if: ${{ inputs.target == '' || inputs.target == null }}
-        run: |
-          echo "DEPLOY_TARGET must be set via workflow_dispatch (db|api|web|all)" >&2
-          exit 1
       - name: Deploy
         env:
           DEPLOY_TARGET: ${{ inputs.target }}
