@@ -58,13 +58,15 @@ extension Store {
         guard !approved.isEmpty || !state.actions.isEmpty || !state.tasks.isEmpty else { return display }
         let replaced = Set(approved.map(\.actionId)).union(state.actions)
         let excluded = replies.exclusions(for: tasks, at: now)
-        let blocks = approved.compactMap { work -> PlanBlock? in
+        let slots = approved.compactMap { work -> (block: PlanBlock, fixed: Bool)? in
             guard !state.contains(work.taskId, work.actionId), work.until > work.from,
                   !excluded.contains(where: { $0.actionId == work.actionId && work.from < $0.until }),
                   let task = task(work.taskId), !task.isDone, let action = task.pendingAction(work.actionId) else { return nil }
-            return PlanBlock(kind: "focus", start: work.start, end: work.end,
-                             taskId: work.taskId, stepId: action.id, title: action.title)
+            let block = PlanBlock(kind: "focus", start: work.start, end: work.end,
+                                  taskId: work.taskId, stepId: action.id, title: action.title)
+            return (block, work.fixed)
         }
+        let blocks = slots.map { $0.block }
         // 分割した工程は最後の確定枠が終わるまで、未完了の案内を出さない。
         let upcoming = Set(blocks.filter { $0.endDate > now }.compactMap(\.stepId))
         display.missed = blocks.contains { block in
@@ -88,13 +90,14 @@ extension Store {
             decision.blocks.removeAll {
                 replaced.contains($0.actionId) || state.tasks.contains($0.taskId) || overlaps($0.start, $0.end)
             }
-            for block in blocks where block.endDate > now {
+            for (block, fixed) in slots where block.endDate > now {
                 guard let id = block.stepId, let task = block.taskId else { continue }
                 var piece = prior.first { $0.actionId == id } ?? DayDecision.Piece(
                     actionId: id, taskId: task, title: block.title, start: block.start, end: block.end)
                 piece.start = block.start
                 piece.end = block.end
-                piece.agreed = true
+                // fixed は個別に約束した開始だけ。通常の枠は確定後も締切と進捗で声をかける。
+                piece.agreed = fixed
                 decision.blocks.append(piece)
             }
             decision.blocks.sort { $0.start < $1.start }

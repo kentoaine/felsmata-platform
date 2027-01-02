@@ -145,8 +145,15 @@ struct MorningDeliveryTests {
 @MainActor
 struct ApprovedMorningPlanTests {
     private let owner = UUID()
-    private let action = TaskNode(id: UUID(), title: "確定した工程", isAction: true, position: 0)
-    private let taskID = UUID()
+    private final class Resources {}
+    private let action: TaskNode
+    private let taskID: UUID
+
+    init() throws {
+        let id = try #require(UUID(uuidString: "10000000-0000-4000-8000-000000000001"))
+        action = TaskNode(id: id, title: "確定した工程", isAction: true, position: 0)
+        taskID = try #require(UUID(uuidString: "20000000-0000-4000-8000-000000000002"))
+    }
 
     private func fixture(at now: Date, automatic: [PlanBlock], extra: [TaskDTO] = []) throws -> Store {
         let sample = try #require(SampleData.store())
@@ -186,6 +193,55 @@ struct ApprovedMorningPlanTests {
         store.rebuild(now: now)
         #expect(!store.morningDisplay(at: now).missed)
         #expect(!store.timeline.contains { $0.kind == .task })
+    }
+
+    @Test func approvalPreservesTheOrdinaryStartCallUntilWithdrawal() throws {
+        defer { UserDefaults.standard.removeObject(forKey: MorningMute.key(owner)) }
+        let now = try #require(Timestamp.parse("2026-01-01T09:00:00+09:00"))
+        let start = try #require(Timestamp.parse("2026-01-01T10:30:00+09:00")).timeIntervalSince1970 * 1000
+        let due = try #require(Timestamp.parse("2026-01-01T17:00:00+09:00")).timeIntervalSince1970 * 1000
+        let block = PlanBlock(kind: "focus", start: start, end: start + 25 * 60_000,
+                              taskId: taskID, stepId: action.id, title: action.title)
+        let store = try fixture(at: now, automatic: [block])
+        store.plan?.decision?.blocks[0].reasons = [.init(kind: .mustToday)]
+        store.plan?.decision?.outlooks = [.init(taskId: taskID, dueAt: due, outlook: .tight)]
+        func callPlan() throws -> CallLadder.Plan {
+            let day = try #require(store.startCallPlan(at: now))
+            return CallLadder.Plan(day, tasks: store.tasks, excluding: [])
+        }
+        var approved = MorningMute.read(owner, at: now)
+        MorningMute(date: approved.date).save(owner)
+        let automatic = try callPlan()
+        approved.save(owner)
+        let confirmed = try callPlan()
+        #expect(confirmed == automatic)
+        // サーバーの placeNudges がこの送信内容で 10:45 に1件だけ配置する。
+        let url = try #require(Bundle(for: Resources.self).url(forResource: "morning-start", withExtension: "json"))
+        let expected = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? NSDictionary)
+        let actual = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(confirmed)) as? NSDictionary)
+        #expect(actual == expected)
+        approved.actions.insert(action.id)
+        approved.save(owner)
+        #expect(try callPlan().blocks.isEmpty)
+    }
+
+    @Test func movedAndShortenedSlotKeepsItsDeadlineAndUsesTheApprovedTime() throws {
+        defer { UserDefaults.standard.removeObject(forKey: MorningMute.key(owner)) }
+        let now = try #require(Timestamp.parse("2026-01-01T09:00:00+09:00"))
+        let start = now.addingTimeInterval(3600).timeIntervalSince1970 * 1000
+        let due = now.addingTimeInterval(8 * 3600).timeIntervalSince1970 * 1000
+        let block = PlanBlock(kind: "focus", start: start, end: start + 45 * 60_000,
+                              taskId: taskID, stepId: action.id, title: action.title)
+        let store = try fixture(at: now, automatic: [block])
+        store.plan?.decision?.blocks[0].reasons = [.init(kind: .mustToday)]
+        store.plan?.decision?.outlooks = [.init(taskId: taskID, dueAt: due, outlook: .tight)]
+        let day = try #require(store.startCallPlan(at: now))
+        let calls = CallLadder.Plan(day, tasks: store.tasks, excluding: [])
+        #expect(calls.blocks.map(\.start) == [Int64(start) + 30 * 60_000])
+        #expect(calls.blocks.first?.mustToday == true)
+        #expect(calls.blocks.first?.agreed == false)
+        #expect(calls.outlooks.first?.dueAt == Int64(due))
+        #expect(calls.outlooks.first?.todayMinutes == 25)
     }
 
     @Test func separatelyAgreedCallSurvivesOverlapUntilItsOwnWithdrawal() throws {

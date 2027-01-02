@@ -344,6 +344,7 @@
 		DC9BFBE8E085C159CCB0AE1F /* ReminderSettingsRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CD1CADF8FCC1DA1C6E02FBA /* ReminderSettingsRow.swift */; };
 		DD1EC0850AA2A554DD1230B5 /* CycleReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F3100295341D8E9CBE0ECAC /* CycleReader.swift */; };
 		DD7DC12A417DF329403FD581 /* AgentEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1BD660ACA396ED8DACFB15 /* AgentEntry.swift */; };
+		DE8D4C6D7275149EC938DC88 /* morning-start.json in Resources */ = {isa = PBXBuildFile; fileRef = F4715D5DED65178F6083928B /* morning-start.json */; };
 		DED430E83E243EE0731B3B39 /* FELSMATAWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E0CF25BD182D93BA5B0222 /* FELSMATAWatchApp.swift */; };
 		DF3115FF9214F242D4EED81C /* Skeleton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95267DA93CE57C974E9878FD /* Skeleton.swift */; };
 		E014200EEDDA269AF48DA846 /* IntroductionNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A77A7CCF1705E260F180683 /* IntroductionNotice.swift */; };
@@ -798,6 +799,7 @@
 		F2DF9B21F0B657F8D781EC44 /* IntroductionProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntroductionProgress.swift; sourceTree = "<group>"; };
 		F37012782A079890B3447867 /* ForegroundRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForegroundRecoveryTests.swift; sourceTree = "<group>"; };
 		F37A9F96C0E6C9ED72B5130D /* TaskBrief.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskBrief.swift; sourceTree = "<group>"; };
+		F4715D5DED65178F6083928B /* morning-start.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "morning-start.json"; path = "../../../../backend/api/test/calls/scheduling/morning-start.json"; sourceTree = "<group>"; };
 		F56AF75BE6969795F275B4AA /* WatchLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLink.swift; sourceTree = "<group>"; };
 		F5F8748892A9AC4E63F4A168 /* CallViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallViewTests.swift; sourceTree = "<group>"; };
 		F67603685BD41EF68820ABAA /* TestDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestDay.swift; sourceTree = "<group>"; };
@@ -883,6 +885,7 @@
 		0A06DE097B08AD22139625CF /* FELSMATATests */ = {
 			isa = PBXGroup;
 			children = (
+				F4715D5DED65178F6083928B /* morning-start.json */,
 				F2340A79B60EF5338D6007F3 /* Agents */,
 				D59A5E7C0AA1D1626E0DF26C /* App */,
 				57CE6ABA2148042CDA5B70CC /* Calendar */,
@@ -1455,6 +1458,7 @@
 			isa = PBXGroup;
 			children = (
 				2E214C022CE67CF357A5E5C6 /* AlternativeChoices.swift */,
+				9DA2AA92854A36E3913F31B3 /* ApprovedMorningPlan.swift */,
 				950D5AA20FF17032D8B403C8 /* DayDecision.swift */,
 				6EAE7948925A3506D370095D /* DayInput.swift */,
 				702D95FAD9295AE039DD6440 /* DayReplies.swift */,
@@ -1462,6 +1466,7 @@
 				3A864D91B01CA600E5428727 /* LifeBlock.swift */,
 				80B60662E4210CAECDE21AF5 /* LifeBlockSchedule.swift */,
 				8137A974C11FB4AD588A583F /* MorningTimeline.swift */,
+				06D9AFA60D99A2D38B5CBA0D /* MorningTimelineModel.swift */,
 				FCD2F7CBBBDD5F390E760AE8 /* PlanAlternative.swift */,
 				070E4221243B1A937C89704F /* PlanModels.swift */,
 				1F104DD908980AB372A8CC02 /* PlanningPlaces.swift */,
@@ -1471,7 +1476,6 @@
 				024293B00FFAB436EB07AD51 /* Store+PlaceSuggestions.swift */,
 				8775D589B617CC5D588F5E56 /* Store+Plan.swift */,
 				770267E17AC83D657ED490AD /* Store+Replies.swift */,
-				9DA2AA92854A36E3913F31B3 /* ApprovedMorningPlan.swift */,
 				F0271F04661E912B45A9EB40 /* Timeline.swift */,
 			);
 			path = Planning;
@@ -1479,7 +1483,6 @@
 		};
 		DDF3E1CCA7E0D179F800A5CA /* FELSMATA */ = {
 			isa = PBXGroup;
-				06D9AFA60D99A2D38B5CBA0D /* MorningTimelineModel.swift */,
 			children = (
 				3B89E7275932063C7327055E /* Agents */,
 				A5699085E2BBEBCC80384137 /* App */,
@@ -1787,6 +1790,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2103ABF86CE005734064646A /* condition-drivers.json in Resources */,
+				DE8D4C6D7275149EC938DC88 /* morning-start.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

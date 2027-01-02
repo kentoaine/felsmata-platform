@@ -54,7 +54,7 @@ struct MorningTimeline: View {
                     Text("利用準備中")
                 } else {
                     Section {
-                        Text("別に約束した着手の電話は、案を作っても確定しても続きます。確定後の約束も同じです。案の作成や確定だけで電話は増えません。")
+                        Text("別に約束した着手の電話は、仮案を作っても確定しても続きます。確定した枠で作業を始めていないときは、設定に応じて電話がかかります。")
                             .font(.subheadline).foregroundStyle(Theme.text2)
                         if store.shortage != nil { Text("今の計画では締切に間に合わない可能性があります") }
                         if !store.sources.calendarAvailable() { Text("予定を確認できていません") }

@@ -127,9 +127,9 @@ final class MorningTimelineModel {
             let latest: MorningProposal.Current = try await store.api.get(Self.path + "proposal")
             guard valid(store) else { return }
             unavailable = false
-            receive(latest.current, store: store)
+            await receive(latest.current, store: store)
+            guard valid(store) else { return }
             if pending == nil { message = nil }
-            await store.syncPlanReminders(at: store.sources.now(), syncCalls: false)
         } catch APIClient.Failure.server(404, _) {
             guard valid(store) else { return }
             unavailable = true
@@ -138,8 +138,18 @@ final class MorningTimelineModel {
         } catch { message = "今日の予定案を取得できませんでした。再読み込みしてください。" }
     }
 
-    private func receive(_ value: MorningProposal?, store: Store) {
+    private func receive(_ value: MorningProposal?, store: Store) async {
         let now = store.sources.now()
+        let previousSlots = MorningMute.read(owner, at: now).approved ?? []
+        updateProposal(value, store: store, now: now)
+        // 移動後の時刻でサーバーが照合できるよう、確定枠が変わった時だけ通話計画も同期する。
+        let slots = value?.approvedSlots ?? []
+        let syncCalls = !slots.isEmpty && slots != previousSlots && value?.matches(now) == true
+            && store.currentPlan(at: now) != nil
+        await store.syncPlanReminders(at: now, syncCalls: syncCalls)
+    }
+
+    private func updateProposal(_ value: MorningProposal?, store: Store, now: Date) {
         guard let owner, value?.matches(now) != false else {
             proposal = nil
             anchor = nil
@@ -233,14 +243,12 @@ final class MorningTimelineModel {
             guard valid(store) else { return }
             guard saved.matches(store.sources.now()) else { return }
             if action != .withdraw { pending = nil }
-            receive(saved, store: store)
-            await store.syncPlanReminders(at: store.sources.now(), syncCalls: false)
+            await receive(saved, store: store)
             guard valid(store) else { return }
             if action != .withdraw { anchor = request.day?.now }
             if let latest: MorningProposal.Current = try? await store.api.get(Self.path + "proposal"), valid(store),
                latest.current != saved {
-                receive(latest.current, store: store)
-                await store.syncPlanReminders(at: store.sources.now(), syncCalls: false)
+                await receive(latest.current, store: store)
             }
         } catch APIClient.Failure.server(409, _) {
             guard valid(store) else { return }
@@ -248,7 +256,8 @@ final class MorningTimelineModel {
             anchor = nil
             let latest: MorningProposal.Current? = try? await store.api.get(Self.path + "proposal")
             guard valid(store) else { return }
-            if let latest { receive(latest.current, store: store) }
+            if let latest { await receive(latest.current, store: store) }
+            guard valid(store) else { return }
             if action == .withdraw && pending == nil { return }
             message = action == .withdraw ? "最新の案を確認して取り下げを再送してください。"
                 : "予定や入力が変わったか、動かせない時間帯です。最新の案を確認して再計算してください。"
