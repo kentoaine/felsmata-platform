@@ -188,6 +188,34 @@ struct ApprovedMorningPlanTests {
         #expect(!store.timeline.contains { $0.kind == .task })
     }
 
+    @Test func separatelyAgreedCallSurvivesOverlapUntilItsOwnWithdrawal() throws {
+        defer { UserDefaults.standard.removeObject(forKey: MorningMute.key(owner)) }
+        let now = try #require(Timestamp.parse("2026-01-01T09:10:00+09:00"))
+        let other = TaskNode(id: UUID(), title: "別の工程", isAction: true, position: 0)
+        let at = now.addingTimeInterval(3600)
+        let extra = TaskDTO(id: UUID(), title: "別の約束", goal: "", plannedAt: at, load: "normal",
+                            status: "open", source: "manual", createdAt: now, fmTaskNodes: [other])
+        let start = at.timeIntervalSince1970 * 1000
+        let block = PlanBlock(kind: "focus", start: start, end: start + 1500_000,
+                              taskId: extra.id, stepId: other.id, title: other.title)
+        let store = try fixture(at: now, automatic: [block], extra: [extra])
+        store.plan?.decision?.blocks[0].agreed = true
+        func agreedCall() throws -> CallLadder.Block? {
+            let plan = try #require(store.startCallPlan(at: now))
+            return CallLadder.Plan(plan, tasks: store.tasks, excluding: []).blocks.first { $0.actionId == other.id }
+        }
+        #expect(store.currentPlan(at: now)?.decision?.blocks.contains { $0.actionId == other.id } == false)
+        let agreed = try #require(try agreedCall())
+        #expect(agreed.agreed && agreed.start == Int64(start))
+        var state = MorningMute.read(owner, at: now)
+        state.actions.insert(action.id)
+        state.save(owner)
+        #expect(try agreedCall() == agreed)
+        state.actions.insert(other.id)
+        state.save(owner)
+        #expect(try agreedCall() == nil)
+    }
+
     @Test func addedWorkCannotOverlapApprovalButCanStartAtItsEnd() throws {
         defer { UserDefaults.standard.removeObject(forKey: MorningMute.key(owner)) }
         let now = try #require(Timestamp.parse("2026-01-01T09:10:00+09:00"))

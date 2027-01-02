@@ -26,6 +26,25 @@ struct MorningDisplay {
 extension Store {
     func displayedPlan(at now: Date) -> DayPlanDTO? { morningDisplay(at: now).plan }
 
+    /// ホームで重なった枠を保留しても、別に約束した着手の電話には元の時刻を使う。
+    func startCallPlan(at now: Date) -> DayPlanDTO? {
+        guard var day = currentPlan(at: now) else { return nil }
+        guard morningTimeline.enabledForStore, let owner = profile?.userId,
+              database.owner == nil || database.owner == owner, var decision = day.decision else { return day }
+        let state = MorningMute.read(owner, at: now)
+        guard state.approved?.isEmpty == false else { return day }
+        let agreements = (plan?.decision?.blocks ?? []).filter {
+            $0.agreed && !state.contains($0.taskId, $0.actionId)
+        }
+        let ids = Set(agreements.map(\.actionId))
+        guard !ids.isEmpty else { return day }
+        decision.blocks.removeAll { ids.contains($0.actionId) }
+        decision.blocks.append(contentsOf: agreements)
+        decision.blocks.sort { $0.start < $1.start }
+        day.decision = decision
+        return day
+    }
+
     /// 自動計画は再計算用に残し、ホームと端末通知には同じ確定枠を渡す。
     func morningDisplay(at now: Date) -> MorningDisplay {
         var display = MorningDisplay(plan: plan)

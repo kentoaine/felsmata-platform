@@ -48,14 +48,14 @@ struct MorningTimeline: View {
         NavigationStack {
             List {
                 if model.withdrawalPending && model.valid(store) {
-                    Text("端末では停止・サーバー未反映")
+                    Text("端末では停止・サーバー未反映。着手の電話はまだ鳴ることがあります。")
                 }
                 if model.unavailable {
                     Text("利用準備中")
                 } else {
                     Section {
-                        Text("案を作ると、別に約束した着手の電話も、確定した作業と開始時刻が一致しない限り止まります。確定後に約束した分も同じです。")
-                            .font(.subheadline).foregroundStyle(Theme.caution)
+                        Text("別に約束した着手の電話は、案を作っても確定しても続きます。確定後の約束も同じです。案の作成や確定だけで電話は増えません。")
+                            .font(.subheadline).foregroundStyle(Theme.text2)
                         if store.shortage != nil { Text("今の計画では締切に間に合わない可能性があります") }
                         if !store.sources.calendarAvailable() { Text("予定を確認できていません") }
                         if model.busy { ProgressView("今日の予定を確認中…") }
@@ -105,7 +105,7 @@ struct MorningTimeline: View {
             .privacySensitive()
             .navigationTitle("今日の予定")
             .toolbar { Button("閉じる") { dismiss() } }
-            .confirmationDialog("今日の仮案と確定枠を取り下げ、該当する工程の通知を止めます。今日は元に戻せません。", isPresented: $withdrawDay, titleVisibility: .visible) {
+            .confirmationDialog("今日の全枠を取り下げます。該当する工程の端末通知と、別に約束した分を含む今日の着手の電話がすべて止まります。今日は元に戻せません。", isPresented: $withdrawDay, titleVisibility: .visible) {
                 Button("取り下げる", role: .destructive) { Task { await model.send(.withdraw, store: store) } }
             }
             .task(id: store.profile?.userId) {
@@ -190,7 +190,7 @@ private struct MorningWorkEditor: View {
                 Button("調整を元に戻す") { adjust(.init(kind: .restore, slotId: work.id)) }
             }
             Button("この工程を今日は取り下げる", role: .destructive) { confirming = true }
-                .confirmationDialog("この工程の今日の仮案と確定枠を取り下げ、該当する工程の通知を止めます。今日は元に戻せません。", isPresented: $confirming, titleVisibility: .visible) {
+                .confirmationDialog("この工程の今日の全枠を取り下げます。この工程の通知と着手の電話は今日は止まり、元に戻せません。", isPresented: $confirming, titleVisibility: .visible) {
                     Button("取り下げる", role: .destructive, action: withdraw)
                 }
         }

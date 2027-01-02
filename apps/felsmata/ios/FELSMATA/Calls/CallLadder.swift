@@ -167,7 +167,7 @@ extension Store {
             return
         }
         let excluded = Set(replies.exclusions(for: tasks, at: now).map(\.actionId))
-        let shared = currentPlan(at: now).map { CallLadder.Plan($0, tasks: tasks, excluding: excluded) }
+        let shared = startCallPlan(at: now).map { CallLadder.Plan($0, tasks: tasks, excluding: excluded) }
         rules.ladder = CallLadder(intensity: intensity, quietDate: quiet ? Timestamp.day(now) : nil,
                                   beforeEventDeviceId: callPrompts.deviceId, plan: shared)
         for index in rules.busy.indices {
