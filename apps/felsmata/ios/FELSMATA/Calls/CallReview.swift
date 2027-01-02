@@ -51,6 +51,7 @@ struct ReviewItem: Identifiable, Equatable {
     let memoryChange: MemoryChangeDTO?
     let memoryQuestion: String?
     private(set) var canApply = true
+    private(set) var reportedProgress: ProgressNote?
     private(set) var isProgress = false
     private(set) var candidateID: UUID?
     private(set) var needsConfirmation = false
@@ -101,7 +102,7 @@ struct ReviewItem: Identifiable, Equatable {
         isRest = item.detail.restMinutes != nil
         if let progress = item.detail.actionProgress {
             let action = progress.actionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard group == .plan, !action.isEmpty, item.detail.taskId != nil,
+            guard group == .plan, !action.isEmpty, let taskID = item.detail.taskId,
                   ActionCheckpoint(rawValue: progress.previous) != nil, progress.previous < progress.percent,
                   let checkpoint = ActionCheckpoint(rawValue: progress.percent),
                   count == nil, item.detail.dueAt == nil, item.detail.invalidDue != true, item.detail.startAt == nil,
@@ -109,6 +110,7 @@ struct ReviewItem: Identifiable, Equatable {
                   item.detail.callRule == nil, memoryChange == nil, item.detail.weight == nil else { return nil }
             callRule = nil
             localBlock = nil
+            reportedProgress = ProgressNote(task: taskID, action: progress.actionId, percent: progress.percent)
             isProgress = true
             title = item.title
             let label = "\(checkpoint.title)（\(progress.percent)%）"

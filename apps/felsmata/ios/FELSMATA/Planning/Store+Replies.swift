@@ -155,6 +155,7 @@ extension Store {
             let isLatest = request == planRequest
             let replanning = try place(response.structured, answering: question)
             replies.note = response.changed
+            if question.topic == .evening { openProgress() }
             if isLatest { adopt(response.plan, from: body.schedule, now: now, tasks: tasks) }
             if let replanning {
                 await replanning.value

@@ -97,11 +97,22 @@ extension Store {
 
     func reminderRows(_ rows: [TaskDTO], at now: Date) -> [TaskDTO] {
         let paused = mutedTasks(at: now)
-        return rows.filter { row in
+        let waiting = waitingActions()
+        let available = rows.filter { row in
             let fixed = row.plannedAt.flatMap { $0 > now ? $0 : nil }
             if paused.contains(row.id) && fixed == nil { return false }
             if fixed == nil && currentPlan(at: now) != nil { return true }
             return !replies.declinedWithin(row.fmTaskNodes ?? task(row.id)?.actions ?? [], at: fixed ?? now)
+        }
+        guard !waiting.isEmpty else { return available }
+        let blocks = currentPlan(at: now)?.blocks ?? []
+        return available.map { original in
+            var row = original
+            let first = blocks.first { $0.kind == "focus" && $0.taskId == row.id }?.stepId
+                ?? task(row.id)?.actions.first(where: { !$0.done })?.id
+            if let first, waiting.contains(first) { row.plannedAt = nil }
+            row.fmTaskNodes?.removeAll { waiting.contains($0.id) }
+            return row
         }
     }
 

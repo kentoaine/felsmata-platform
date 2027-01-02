@@ -185,6 +185,10 @@ extension Store {
                     throw APIClient.Failure.server(status: 409, code: "task_changed")
                 }
             }
+            if case let .edit(id, patch) = edit, let percent = patch.progressPercent, response.id == taskID,
+               response.fmTaskNodes?.contains(where: { $0.id == id && $0.progressPercent == percent }) == true {
+                recordCheckpoint(task: taskID, action: id, percent: percent, at: session?.at ?? sources.now())
+            }
             mergeTasks([response])
             if let session, let active = focusTracker.session, active.id == session.id, active.phase != .completed {
                 await leaveFocus(at: session.at)
