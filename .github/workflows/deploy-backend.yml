@@ -9,13 +9,13 @@ on:
       - 'backend/rhythm/**'
       - 'apps/butchingu/web/**'
       - 'ops/**'
+      - '.github/workflows/deploy-backend.yml'
   workflow_dispatch:
     inputs:
       target:
-        description: デプロイ対象
+        description: デプロイ対象（省略不可）
         type: choice
-        options: [all, db, api, web]
-        default: all
+        options: [db, api, web, all]
         required: true
 
 permissions:
@@ -47,9 +47,13 @@ jobs:
       - run: node --test ops/test/*.test.mjs
       - run: sh backend/supabase/tests/run.sh
 
+  # main への push では検査のみ。本番配備は明示の workflow_dispatch だけ。
   deploy:
     needs: verify
-    if: github.repository == 'kentoaine/felsmata-platform' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'kentoaine/felsmata-platform'
+      && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -65,9 +69,14 @@ jobs:
         working-directory: backend/api
       - run: npm ci
         working-directory: apps/butchingu/web
+      - name: Require explicit deploy target
+        if: ${{ inputs.target == '' || inputs.target == null }}
+        run: |
+          echo "DEPLOY_TARGET must be set via workflow_dispatch (db|api|web|all)" >&2
+          exit 1
       - name: Deploy
         env:
-          DEPLOY_TARGET: ${{ inputs.target || 'all' }}
+          DEPLOY_TARGET: ${{ inputs.target }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
