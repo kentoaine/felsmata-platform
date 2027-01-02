@@ -10,6 +10,7 @@ final class Store {
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
+    let morningTimeline = MorningTimelineModel()
     let reminderAccess = ReminderAccess()
     let callPrompts: CallPrompts
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)

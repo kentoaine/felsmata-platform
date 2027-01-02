@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showsMorningTimeline = false
     @State private var cheering = false
     @State private var scrollPosition = ScrollPosition()
     @State private var showsIntroduction = false
@@ -49,6 +50,10 @@ struct HomeView: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("home-agent-introduction")
                     }
+                    if MorningTimelineModel.enabled {
+                        Button("今日の予定を確認・調整", systemImage: "calendar") { showsMorningTimeline = true }
+                            .frame(minHeight: 44)
+                    }
                     timeline(for: card)
                     UpcomingView()
                 }
@@ -75,6 +80,7 @@ struct HomeView: View {
             await store.introduction.catchUp()
             if store.introduction.reopens() { showsIntroduction = true }
         }
+        .sheet(isPresented: $showsMorningTimeline) { MorningTimeline() }
         .sheet(isPresented: $showsIntroduction) { IntroductionSheet() }
         .onChange(of: store.cheerCount) { cheer() }
     }
