@@ -117,6 +117,17 @@ function fillMissingTimes(detail: ReviewRow["detail"], other: ReturnType<typeof 
   else if (other.invalidDue) detail.invalidDue = true;
 }
 
+/** 後着のメモが締切・開始を持っていれば上書きする（題名一致でも訂正を落とさない）。 */
+function preferLaterTimes(detail: ReviewRow["detail"], other: ReturnType<typeof reviewTimes>) {
+  if (other.dueAt) {
+    detail.dueAt = other.dueAt;
+    delete detail.invalidDue;
+  } else if (!detail.dueAt && other.invalidDue) {
+    detail.invalidDue = true;
+  }
+  if (other.startAt) detail.startAt = other.startAt;
+}
+
 function uniqueByTitle<T extends { title: string }>(tasks: readonly T[]) {
   const index = new Map<string, T | null>();
   for (const task of tasks) {
@@ -221,10 +232,23 @@ export function mergeReviewItems({
     }
     if (item.group === "task" && existing.has(title) && "summary" in result && !item.startAt && !item.dueAt) continue;
     const key = itemKey(item.group, item.title);
-    if (rowKeys.has(key)) continue;
+    const times = item.group === "memory" ? {} : reviewTimes(item, timeZone);
+    if (rowKeys.has(key)) {
+      // 同名でも別締切なら別件として残す。同じ件の訂正なら後着の時刻を採る（F1 / Opus C1）。
+      const prior = candidates.find(row => itemKey(row.item_group, row.title) === key);
+      if (prior && "dueAt" in times && times.dueAt && prior.detail.dueAt && times.dueAt !== prior.detail.dueAt) {
+        candidates.push({
+          call_id: callId, item_group: item.group, title: item.title,
+          detail: itemDetail.parse(times),
+        });
+      } else if (prior && item.group !== "memory") {
+        preferLaterTimes(prior.detail, times as ReturnType<typeof reviewTimes>);
+      }
+      continue;
+    }
     candidates.push({
       call_id: callId, item_group: item.group, title: item.title,
-      detail: itemDetail.parse(item.group === "memory" ? {} : reviewTimes(item, timeZone)),
+      detail: itemDetail.parse(item.group === "memory" ? {} : times),
     });
     rowKeys.add(key);
   }
@@ -235,7 +259,7 @@ export function mergeReviewItems({
     const match = linkedByTitle.get(key);
     const times = reviewTimes(note, timeZone);
     if (match && (!match.detail.taskId || existing.get(key) !== null)) {
-      fillMissingTimes(match.detail, times);
+      preferLaterTimes(match.detail, times);
     } else if (note.dueAt && linkedByTitle.has(key) && !linked.some(row => titleKey(row.title) === key && row.detail.dueAt)) {
       linked.push({ call_id: callId, item_group: "plan", title: note.title, detail: itemDetail.parse(times) });
     }
