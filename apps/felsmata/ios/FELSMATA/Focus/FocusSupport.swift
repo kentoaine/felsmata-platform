@@ -288,8 +288,14 @@ enum FocusReminders {
         let reminded = Set(reservations.map { key, date in
             UUID(uuidString: key).map { reservation($0, at: date) } ?? key
         })
-        let next = allowed ? reminders(plan: plan, tasks: tasks, now: now, reminded: reminded, focusing: focusing) : []
-        let retained = allowed && !focusing && plan == nil ? Set(retainedSuggestions(pending, tasks: tasks)) : []
+        let mute = MorningMute.read(owner, at: now)
+        let next = allowed ? reminders(plan: plan, tasks: tasks, now: now, reminded: reminded, focusing: focusing).filter {
+            Timestamp.planDay($0.at) != mute.date || !mute.contains($0.taskID, $0.start.nodeID)
+        } : []
+        let retained = allowed && !focusing && plan == nil ? Set(retainedSuggestions(pending.filter {
+            guard let start = Start(userInfo: $0.content.userInfo) else { return false }
+            return !mute.contains(start.taskID, start.nodeID)
+        }, tasks: tasks)) : []
         for request in pending {
             guard let start = Start(userInfo: request.content.userInfo), retained.contains(start.key),
                   belongs(request, to: owner) else { continue }

@@ -79,6 +79,7 @@ extension Store {
     }
 
     func maySuggest(_ start: FocusReminders.Start, at now: Date) -> Bool {
+        guard !MorningMute.read(database.owner, at: now).contains(start.taskID, start.nodeID) else { return false }
         guard !mutedTasks(at: now).contains(start.taskID), replies.restUntil(at: now) == nil else { return false }
         if let node = start.nodeID { return !replies.declinedActions(at: now).contains { $0.actionId == node } }
         return !replies.declinedWithin(task(start.taskID)?.actions ?? [], at: now)

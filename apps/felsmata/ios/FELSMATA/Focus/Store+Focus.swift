@@ -43,7 +43,7 @@ extension Store {
     /// 集中の長さ。いまの計画の一片、行動の見積もり、既定の順に使う。
     func focusLength(of target: FocusTarget, offered: Int? = nil) -> (minutes: Int, more: Bool) {
         let planned = nowCard.piece.flatMap { $0.target == target ? $0 : nil }
-            ?? plan?.decision?.blocks.filter { $0.target == target }.min { $0.start < $1.start }
+            ?? displayedPlan(at: sources.now())?.decision?.blocks.filter { $0.target == target }.min { $0.start < $1.start }
         let action = task(target.taskID)?.actions.first { $0.id == target.nodeID }
         let minutes = planned?.minutes ?? offered ?? action?.minutes ?? FocusSessionLog.focusMinutes
         let allowed = FocusSessionLog.allowedMinutes
